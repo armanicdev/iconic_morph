@@ -365,9 +365,10 @@ final class _PathReader {
     if (power == 0 || mantissa == 0) {
       value = mantissa;
     } else if (power < 0) {
-      value = power >= -22
-          ? mantissa / _pow10[-power]
-          : mantissa * math.pow(10.0, power);
+      value =
+          power >= -22
+              ? mantissa / _pow10[-power]
+              : mantissa * math.pow(10.0, power);
     } else {
       value = mantissa * (power <= 22 ? _pow10[power] : math.pow(10.0, power));
     }

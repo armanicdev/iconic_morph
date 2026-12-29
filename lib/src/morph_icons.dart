@@ -1,28 +1,21 @@
-/// Demo icons bundled with the package — three glyphs that work out of the box
-/// for morphing examples (`user → face → lock`). No setup required:
+/// Three icons that come with the package, so an example runs before you have
+/// any of your own.
 ///
 /// ```dart
 /// IconicMorph(MorphIcons.user, MorphIcons.face)
 /// ```
-///
-/// The engine is icon-agnostic; these are only bundled so demos run immediately.
-/// Pass any SVG via your own asset path or as a raw string using
-/// `IconicMorph.svg` / `IconImage.svg`.
-///
-/// Each value is a package-asset path that `rootBundle` resolves automatically
-/// from the consuming app's bundle.
 abstract final class MorphIcons {
   static const String _base = 'packages/iconic_morph/assets/icons';
 
-  /// A person glyph — the morph chain's start.
+  /// A person.
   static const String user = '$_base/user-01.svg';
 
-  /// A face-ID glyph — the chain's middle (smile is the hero line).
+  /// A face in a frame.
   static const String face = '$_base/face-id.svg';
 
-  /// A padlock glyph — the chain's end (shackle is the hero line).
+  /// A padlock.
   static const String lock = '$_base/lock-01.svg';
 
-  /// The bundled demo chain, in order: user → face → lock.
-  static const List<String> chain = [user, face, lock];
+  /// All three, in the order they tell a story.
+  static const List<String> chain = <String>[user, face, lock];
 }

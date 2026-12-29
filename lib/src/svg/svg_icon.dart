@@ -1,3 +1,6 @@
+// Internal: not exported, so documented where it helps rather than throughout.
+// ignore_for_file: public_member_api_docs
+
 /// Reads an SVG document down to what it draws: a list of inked shapes on a
 /// square box. Pure Dart, no `dart:ui`, so the `iconic_morph:bake` CLI and the
 /// runtime share it and a baked manifest can never drift from a live parse.
@@ -163,17 +166,17 @@ final class SvgIcon {
       final strokes = map['stroke'] as bool? ?? !fills;
       return SvgShape(
         data,
-        transform: m == null
-            ? null
-            : SvgTransform(n(0), n(1), n(2), n(3), n(4), n(5)),
+        transform:
+            m == null ? null : SvgTransform(n(0), n(1), n(2), n(3), n(4), n(5)),
         fill: fills,
         stroke: strokes,
         evenOdd: map['eo'] == true,
-        strokeWidth: !strokes
-            ? null
-            : map.containsKey('sw')
-            ? (map['sw'] as num?)?.toDouble()
-            : width,
+        strokeWidth:
+            !strokes
+                ? null
+                : map.containsKey('sw')
+                ? (map['sw'] as num?)?.toDouble()
+                : width,
         cap: _named(SvgCap.values, map['cap']) ?? SvgCap.round,
         join: _named(SvgJoin.values, map['join']) ?? SvgJoin.round,
         opacity: (map['o'] as num?)?.toDouble() ?? 1,
@@ -378,9 +381,8 @@ _Node _parseMarkup(String s) {
         valueEnd = j;
       }
       final value = s.substring(valueStart, valueEnd);
-      attributes[key == 'xlink:href' ? 'href' : key] = value.contains('&')
-          ? _unescape(value)
-          : value;
+      attributes[key == 'xlink:href' ? 'href' : key] =
+          value.contains('&') ? _unescape(value) : value;
     }
     i = j;
 
@@ -446,10 +448,11 @@ Map<String, String> _declarations(String source) {
   for (final part in source.split(';')) {
     final colon = part.indexOf(':');
     if (colon <= 0) continue;
-    out[part.substring(0, colon).trim().toLowerCase()] = part
-        .substring(colon + 1)
-        .replaceFirst(RegExp(r'\s*!important\s*$'), '')
-        .trim();
+    out[part.substring(0, colon).trim().toLowerCase()] =
+        part
+            .substring(colon + 1)
+            .replaceFirst(RegExp(r'\s*!important\s*$'), '')
+            .trim();
   }
   return out;
 }
@@ -505,11 +508,10 @@ List<_Rule> _parseRules(String css) {
   }
   // Later rules win ties, so the sort has to keep source order within a
   // specificity; Dart's list sort does not promise that.
-  final order = List<int>.generate(rules.length, (k) => k)
-    ..sort((a, b) {
-      final d = rules[a].specificity.compareTo(rules[b].specificity);
-      return d != 0 ? d : a.compareTo(b);
-    });
+  final order = List<int>.generate(rules.length, (k) => k)..sort((a, b) {
+    final d = rules[a].specificity.compareTo(rules[b].specificity);
+    return d != 0 ? d : a.compareTo(b);
+  });
   return <_Rule>[for (final k in order) rules[k]];
 }
 
@@ -725,9 +727,10 @@ final class _DocumentReader {
     final paint = _Paint(
       fill: look('fill') ?? inherited.fill,
       stroke: look('stroke') ?? inherited.stroke,
-      width: width == null
-          ? inherited.width
-          : _length(width, inherited.width ?? 1),
+      width:
+          width == null
+              ? inherited.width
+              : _length(width, inherited.width ?? 1),
       cap:
           SvgIcon._named(SvgCap.values, look('stroke-linecap')) ??
           inherited.cap,

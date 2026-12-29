@@ -47,7 +47,8 @@ class IconDetailSpin extends IconEffect with IconEffectEquality {
     turns,
     axis,
     perspective,
-    if (accentIndices != null) ...accentIndices!,
+    accentIndices == null,
+    ...?accentIndices?.toList()?..sort(),
   ];
 
   // The overlaps are the hand-offs: the body starts turning as the detail
@@ -67,9 +68,8 @@ class IconDetailSpin extends IconEffect with IconEffectEquality {
   ) {
     final chosen = accentIndices;
     // An icon of a single piece has no detail to spare: it just turns.
-    final shortest = chosen == null && geom.pieces.length > 1
-        ? _shortest(geom)
-        : -1;
+    final shortest =
+        chosen == null && geom.pieces.length > 1 ? _shortest(geom) : -1;
     bool isAccent(int i) => chosen?.contains(i) ?? i == shortest;
 
     // Quick to wind up, long to settle: snappier than a symmetric ease at the

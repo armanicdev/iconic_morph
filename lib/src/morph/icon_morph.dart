@@ -52,7 +52,39 @@ class IconicMorph extends StatefulWidget {
     this.debugTangents = false,
     this.motionBlur = false,
     this.onEnd,
-  });
+  }) : _isToggle = false;
+
+  /// An icon with two states: [off], and [on] while [isOn] is true. It morphs
+  /// whenever that changes, and turns round in mid-air if it changes back.
+  ///
+  /// ```dart
+  /// IconicMorph.toggle(
+  ///   off: 'assets/icons/search.svg',
+  ///   on: 'assets/icons/close.svg',
+  ///   isOn: searching,
+  /// )
+  /// ```
+  const IconicMorph.toggle({
+    super.key,
+    required String off,
+    required String on,
+    required bool isOn,
+    this.plan = const IconMorphPlan(),
+    this.size = 24,
+    this.color,
+    this.timeScale = 1,
+    this.strokeWidth,
+    this.semanticLabel,
+    this.motionBlur = false,
+    this.onEnd,
+  }) : from = off,
+       to = on,
+       reverse = !isOn,
+       autoplay = false,
+       controller = null,
+       scrub = null,
+       debugTangents = false,
+       _isToggle = true;
 
   /// Morphs one piece of SVG markup into another. The same as the main
   /// constructor, for code that wants to say so.
@@ -73,7 +105,7 @@ class IconicMorph extends StatefulWidget {
     this.debugTangents = false,
     this.motionBlur = false,
     this.onEnd,
-  });
+  }) : _isToggle = false;
 
   /// The icon to start from.
   final String from;
@@ -101,12 +133,11 @@ class IconicMorph extends StatefulWidget {
   /// to [from].
   ///
   /// Changing this on a morph that is already on screen turns it round from
-  /// wherever it is, which makes a two-state icon of it:
-  ///
-  /// ```dart
-  /// IconicMorph(menu, close, reverse: !isOpen)
-  /// ```
+  /// wherever it is. For an icon that stands for a state, see
+  /// [IconicMorph.toggle].
   final bool reverse;
+
+  final bool _isToggle;
 
   /// How many times slower than real time to play.
   final double timeScale;
@@ -154,6 +185,8 @@ class _IconicMorphState extends State<IconicMorph>
   bool get isReady => _geometry != null;
   @override
   bool get runsBackwards => widget.reverse;
+  @override
+  bool get isToggle => widget._isToggle;
   @override
   bool get isScrubbed => widget.scrub != null;
   @override
@@ -204,7 +237,8 @@ class _IconicMorphState extends State<IconicMorph>
     final color = widget.color ?? ambientInk(context);
     if (geometry == null) {
       return IconImage.asset(
-        widget.reverse ? widget.to : widget.from,
+        // The one it is about to show.
+        widget.reverse != widget._isToggle ? widget.to : widget.from,
         size: widget.size,
         color: color,
         strokeWidth: widget.strokeWidth,
@@ -293,14 +327,17 @@ class IconicMorphPainter extends CustomPainter {
   static const double _drainedBy = 0.22;
   static const double _floodsFrom = 0.72;
 
-  late final Paint _pen = geom.from.pen(color)
-    ..style = PaintingStyle.stroke
-    ..strokeCap = geom.from.strokeCap == geom.to.strokeCap
-        ? geom.to.strokeCap
-        : StrokeCap.round
-    ..strokeJoin = geom.from.strokeJoin == geom.to.strokeJoin
-        ? geom.to.strokeJoin
-        : StrokeJoin.round;
+  late final Paint _pen =
+      geom.from.pen(color)
+        ..style = PaintingStyle.stroke
+        ..strokeCap =
+            geom.from.strokeCap == geom.to.strokeCap
+                ? geom.to.strokeCap
+                : StrokeCap.round
+        ..strokeJoin =
+            geom.from.strokeJoin == geom.to.strokeJoin
+                ? geom.to.strokeJoin
+                : StrokeJoin.round;
 
   /// Where along the route the line's tail and head are at time [t].
   ///
@@ -329,7 +366,7 @@ class IconicMorphPainter extends CustomPainter {
     canvas.save();
     layOnBox(canvas, size, geom.viewBox);
     _paintLeaving(canvas, t);
-    _paintTraveller(canvas, t);
+    _paintTraveller(canvas, t, size.shortestSide / geom.viewBox);
     _paintArriving(canvas, t);
     if (debugTangents) _paintHeadings(canvas, t);
     canvas.restore();
@@ -337,7 +374,7 @@ class IconicMorphPainter extends CustomPainter {
 
   // ── the line that travels ─────────────────────────────────────────────────
 
-  void _paintTraveller(Canvas canvas, double t) {
+  void _paintTraveller(Canvas canvas, double t, double scale) {
     final source = geom.sourceHero, target = geom.targetHero;
     // At either end it is simply a piece of that icon, drawn as that icon
     // draws it: closed if it is a ring, filled if it is a shape.
@@ -346,12 +383,12 @@ class IconicMorphPainter extends CustomPainter {
 
     // A shape has no line to send, so its fill drains to an outline, the
     // outline flies, and the other end's fill floods in where it lands.
-    final drained = source.isFill
-        ? MorphGeometry.smooth01(t / _drainedBy)
-        : 1.0;
-    final flooded = target.isFill
-        ? MorphGeometry.smooth01((t - _floodsFrom) / (1 - _floodsFrom))
-        : 0.0;
+    final drained =
+        source.isFill ? MorphGeometry.smooth01(t / _drainedBy) : 1.0;
+    final flooded =
+        target.isFill
+            ? MorphGeometry.smooth01((t - _floodsFrom) / (1 - _floodsFrom))
+            : 0.0;
     if (drained < 1) source.paint(canvas, _pen, alpha: 1 - drained);
     if (flooded > 0) target.paint(canvas, _pen, alpha: flooded);
 
@@ -360,9 +397,8 @@ class IconicMorphPainter extends CustomPainter {
     final width = _pen.strokeWidth * weight * drained * (1 - flooded);
     if (width < 0.05) return;
 
-    final sigma = motionBlur ? _blurMax * 4 * t * (1 - t) : 0.0;
-    if (sigma > 0.02) {
-      _pen.maskFilter = MaskFilter.blur(BlurStyle.normal, sigma);
+    if (motionBlur) {
+      _pen.maskFilter = blurOf(_blurMax * 4 * t * (1 - t), scale);
     }
     final (tail, head) = _reach(t);
     final line = scratchPath();
@@ -518,10 +554,11 @@ class IconicMorphPainter extends CustomPainter {
     final (tail, head) = _reach(t);
     void mark(double at, double way, Color color) {
       final p = geom.pointAt(at);
-      final pen = Paint()
-        ..color = color
-        ..strokeWidth = 0.4
-        ..strokeCap = StrokeCap.round;
+      final pen =
+          Paint()
+            ..color = color
+            ..strokeWidth = 0.4
+            ..strokeCap = StrokeCap.round;
       canvas
         ..drawLine(p, p + geom.tangentAt(at) * way, pen)
         ..drawCircle(p, 0.6, pen);

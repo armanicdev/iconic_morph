@@ -1,3 +1,6 @@
+// Internal: not exported, so documented where it helps rather than throughout.
+// ignore_for_file: public_member_api_docs
+
 import 'dart:ui';
 
 /// How one part of an icon is inked, as its SVG authored it. Colour is not in
@@ -49,6 +52,15 @@ final class Ink {
   int get hashCode =>
       Object.hash(fill, stroke, evenOdd, weight, opacity, cap, join);
 }
+
+/// A blur of [sigma] on a canvas drawn at [scale] pixels to the unit, or null
+/// when it comes to less than half a pixel.
+///
+/// The null matters. On the web a mask blur under a third of a pixel does not
+/// come out sharp, it does not come out at all, so an animation that eased its
+/// blur in and out would blink at both ends.
+MaskFilter? blurOf(double sigma, double scale) =>
+    sigma * scale < 0.5 ? null : MaskFilter.blur(BlurStyle.normal, sigma);
 
 final Path _scratch = Path();
 

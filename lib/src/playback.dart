@@ -1,3 +1,6 @@
+// Internal: not exported, so documented where it helps rather than throughout.
+// ignore_for_file: public_member_api_docs
+
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -207,6 +210,10 @@ mixin TwoWayPlayback<W extends StatefulWidget> on IconPlayback<W> {
   /// Whether the widget wants the morph played from its far end.
   bool get runsBackwards;
 
+  /// Whether the widget stands for a state, and so shows the icon that state
+  /// ends on to begin with, and only moves when the state changes.
+  bool get isToggle;
+
   /// Whether something outside is holding the clock.
   bool get isScrubbed;
 
@@ -237,7 +244,7 @@ mixin TwoWayPlayback<W extends StatefulWidget> on IconPlayback<W> {
   @override
   void rest() {
     _setOff();
-    clock.value = runsBackwards ? 1 : 0;
+    clock.value = runsBackwards != isToggle ? 1 : 0;
   }
 
   @override
@@ -252,7 +259,7 @@ mixin TwoWayPlayback<W extends StatefulWidget> on IconPlayback<W> {
   void turnRound() {
     if (!isReady || isScrubbed) return;
     if (reducedMotion) return finish();
-    if (!playsAtOnce && !clock.isAnimating) return rest();
+    if (!isToggle && !playsAtOnce && !clock.isAnimating) return rest();
     clock.value == (runsBackwards ? 1 : 0)
         ? start()
         : _whenDone(turnTo(!runsBackwards));

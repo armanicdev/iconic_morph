@@ -147,9 +147,10 @@ class IconPiece {
       .reduce((a, b) => a.expandToInclude(b));
 
   /// The whole piece as a path, built once and shared.
-  late final Path path = contours.length == 1 && !ink.fill
-      ? contours.single.path
-      : _join(contours, ink.fillType);
+  late final Path path =
+      contours.length == 1 && !ink.fill
+          ? contours.single.path
+          : _join(contours, ink.fillType);
 
   static Path _join(List<IconContour> contours, PathFillType fillType) {
     final path = Path()..fillType = fillType;

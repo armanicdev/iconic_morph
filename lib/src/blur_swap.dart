@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'easing.dart';
 import 'icon_canvas.dart';
 import 'icon_geometry.dart';
+import 'ink.dart';
 import 'motion.dart';
 import 'playback.dart';
 
@@ -260,9 +261,11 @@ class _BlurSwapPainter extends CustomPainter {
 
   void _paint(Canvas canvas, Size size, IconGeometry icon, BlurSwapPose pose) {
     if (pose.alpha <= 0) return;
-    final pen = icon.pen(color, strokeWidth);
-    final sigma = blur * (1 - pose.focus);
-    if (sigma > 0.01) pen.maskFilter = MaskFilter.blur(BlurStyle.normal, sigma);
+    final pen = icon.pen(color, strokeWidth)
+      ..maskFilter = blurOf(
+        blur * (1 - pose.focus),
+        pose.scale * size.shortestSide / icon.viewBox,
+      );
     final c = icon.viewBox / 2;
     canvas.save();
     layOnBox(canvas, size, icon.viewBox);

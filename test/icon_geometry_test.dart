@@ -330,8 +330,12 @@ void main() {
                 '{"x":{"vb":24,"fill":false,"d":["M1 1h1","M2 2h1"]}}',
           });
           IconGeometry.useManifest('icons.json');
-          IconGeometry.resolver = (_) async =>
-              (viewBox: 24.0, isFill: false, pathData: ['M4 12h16']);
+          IconGeometry.resolver =
+              (_) async => (
+                viewBox: 24.0,
+                isFill: false,
+                pathData: ['M4 12h16'],
+              );
           expect((await IconGeometry.load('x')).pieces, hasLength(1));
           IconGeometry.evict();
           IconGeometry.useManifest('icons.json');

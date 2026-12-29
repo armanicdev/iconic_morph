@@ -1,6 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iconic_morph/iconic_morph.dart';
+
+import 'support/render.dart';
 
 /// Two synthetic SIBLING icons sharing an identical two-line "frame":
 ///  * A carries a face-ish set — two short "eyes" and a long "smile" curve.
@@ -26,7 +30,7 @@ void main() {
         g.pairs.length * 2 + g.exits.length + g.enters.length,
         (5 - 2) + (4 - 2),
       );
-      expect(g.still, isNot(equals(Path())));
+      expect(g.still, hasLength(2));
       expect(g.viewBox, 24);
     });
 
@@ -191,6 +195,182 @@ void main() {
         await tester.pump();
         expect(tester.takeException(), isNull, reason: 'ink clock at $v');
       }
+    });
+  });
+
+  final icons = <String, IconGeometry>{
+    for (final e in Icons.all.entries) e.key: IconGeometry.parse(e.value),
+  };
+
+  IconGeometry lines(String d) => IconGeometry.parse(
+    '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2" '
+    'stroke-linecap="round" stroke-linejoin="round"><path d="$d"/></svg>',
+  );
+
+  CustomPainter shape(
+    IconGeometry from,
+    IconGeometry to,
+    double t, {
+    ShapeMorphSpec spec = const ShapeMorphSpec(curve: Curves.linear),
+  }) => ShapeMorphPainter(
+    geometry: ShapeMorphGeometry.build(from, to, spec),
+    spec: spec,
+    animation: AlwaysStoppedAnimation<double>(t),
+    color: black,
+  );
+
+  group('the picture', () {
+    testWidgets('begins as one icon and ends as the other, to the pixel', (
+      tester,
+    ) async {
+      for (final a in icons.entries) {
+        for (final b in icons.entries) {
+          final start = await inkOf(tester, shape(a.value, b.value, 0));
+          final end = await inkOf(tester, shape(a.value, b.value, 1));
+          final name = '${a.key} to ${b.key}';
+          final from = await inkOf(tester, still(a.value));
+          final to = await inkOf(tester, still(b.value));
+          expect(start.differenceFrom(from), lessThan(0.01), reason: name);
+          expect(end.differenceFrom(to), lessThan(0.01), reason: name);
+        }
+      }
+    });
+
+    testWidgets('sets off from and arrives at those very pictures', (
+      tester,
+    ) async {
+      // The first and last moments of the blend are the icons too, so nothing
+      // pops as it starts or lands.
+      for (final (a, b) in const [
+        ('menu', 'close'),
+        ('heart', 'heartSolid'),
+        ('heartSolid', 'ring'),
+      ]) {
+        final start = await inkOf(tester, shape(icons[a]!, icons[b]!, 0.001));
+        final end = await inkOf(tester, shape(icons[a]!, icons[b]!, 0.999));
+        final from = await inkOf(tester, still(icons[a]!));
+        final to = await inkOf(tester, still(icons[b]!));
+        expect(start.differenceFrom(from), lessThan(0.04), reason: '$a to $b');
+        expect(end.differenceFrom(to), lessThan(0.04), reason: '$a to $b');
+      }
+    });
+
+    testWidgets('an outline fills in on its way to a solid', (tester) async {
+      final outline = icons['heart']!, solid = icons['heartSolid']!;
+      var before = 0.0;
+      for (var i = 0; i <= 8; i++) {
+        final ink = await inkOf(tester, shape(outline, solid, i / 8));
+        final middle = ink.at(48, 52);
+        expect(middle, greaterThanOrEqualTo(before - 1e-6));
+        before = middle;
+      }
+      expect(before, 1);
+    });
+
+    testWidgets('a hole with no counterpart closes', (tester) async {
+      final ring = icons['ring']!, solid = icons['heartSolid']!;
+      final g = ShapeMorphGeometry.build(ring, solid, const ShapeMorphSpec());
+      expect(g.pairs, hasLength(1));
+      expect((await inkOf(tester, shape(ring, solid, 0.2))).at(48, 48), 0);
+      expect((await inkOf(tester, shape(ring, solid, 0.99))).at(40, 52), 1);
+    });
+  });
+
+  group('choosing what becomes what', () {
+    test('a menu gives up its middle bar to become a cross', () {
+      final menu = icons['menu']!;
+      final g = ShapeMorphGeometry.build(
+        menu,
+        icons['close']!,
+        const ShapeMorphSpec(),
+      );
+      expect(g.exits, [menu.pieces[1]]);
+      expect(g.pairs, hasLength(2));
+      // And gets it back again.
+      final back = ShapeMorphGeometry.build(
+        icons['close']!,
+        menu,
+        const ShapeMorphSpec(),
+      );
+      expect(back.enters, [menu.pieces[1]]);
+    });
+
+    test('like becomes like: the head of an arrow, not its shaft', () {
+      final arrow = lines('M5 12h14M12 5l7 7-7 7');
+      final g = ShapeMorphGeometry.build(
+        arrow,
+        lines('M9 18l6-6-6-6'),
+        const ShapeMorphSpec(),
+      );
+      expect(g.pairs.single.source, same(arrow.pieces[1]));
+    });
+
+    test('rings are matched up wherever they were started', () {
+      final a = lines('M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z');
+      final b = lines('M12 21A9 9 0 1 1 12 3A9 9 0 1 1 12 21Z');
+      // The same circle, so it holds still…
+      final same = ShapeMorphGeometry.build(a, b, const ShapeMorphSpec());
+      expect(same.still, hasLength(1));
+      // …and one of another size grows evenly, without wringing.
+      final c = lines('M12 16A4 4 0 1 1 12 8A4 4 0 1 1 12 16Z');
+      final g = ShapeMorphGeometry.build(a, c, const ShapeMorphSpec());
+      final pair = g.pairs.single;
+      for (var i = 0; i < pair.from.length; i++) {
+        final x = pair.from[i] - const Offset(12, 12);
+        final y = pair.to[i] - const Offset(12, 12);
+        final cos = (x.dx * y.dx + x.dy * y.dy) / (x.distance * y.distance);
+        expect(cos, greaterThan(0.98), reason: 'point $i turned');
+      }
+    });
+
+    test('a ring without its z is still a ring', () {
+      final a = lines('M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0');
+      expect(a.contours.single.isClosed, isTrue);
+    });
+  });
+
+  group('a crossed-out icon', () {
+    // A bell-ish outline, and the same with a gap for the slash across it.
+    final on = lines('M6 17V9a6 6 0 0 1 12 0v8zM10 21h4');
+    final off = lines(
+      'M6 17V9a6 6 0 0 1 .5-2.4M9 3.8a6 6 0 0 1 9 5.2v4M14 17H6M10 21h4'
+      'M3 3l18 18',
+    );
+
+    test('is the same outline with gaps, and a stroke that arrives', () {
+      final g = ShapeMorphGeometry.build(on, off, const ShapeMorphSpec());
+      expect(g.still, hasLength(1), reason: 'the clapper');
+      expect(g.gaps, hasLength(1));
+      expect(g.gaps.single.opens, isTrue);
+      expect(g.gaps.single.parts, hasLength(3));
+      expect(g.pairs, isEmpty);
+      expect(g.enters.single.length, closeTo(18 * math.sqrt2, 1e-6));
+
+      final back = ShapeMorphGeometry.build(off, on, const ShapeMorphSpec());
+      expect(back.gaps.single.opens, isFalse);
+      expect(back.exits, hasLength(1));
+    });
+
+    testWidgets('never moves while the gaps open', (tester) async {
+      final before = await inkOf(tester, still(on));
+      for (var i = 0; i <= 4; i++) {
+        // Before the slash sets out, whatever is on screen was there already.
+        final ink = await inkOf(tester, shape(on, off, i / 10));
+        for (var y = 0; y < 96; y++) {
+          for (var x = 0; x < 96; x++) {
+            expect(ink.at(x, y), lessThanOrEqualTo(before.at(x, y) + 0.35));
+          }
+        }
+      }
+    });
+
+    test('a line that merely crosses another is not a part of it', () {
+      final g = ShapeMorphGeometry.build(
+        lines('M4 12h16'),
+        lines('M12 4v16'),
+        const ShapeMorphSpec(),
+      );
+      expect(g.gaps, isEmpty);
     });
   });
 }

@@ -97,13 +97,14 @@ class _IconImageState extends State<IconImage> with IconRequests<IconImage> {
       size: widget.size,
       label: widget.semanticLabel,
       isolated: false,
-      painter: geometry == null
-          ? null
-          : StillIconPainter(
-              geometry: geometry,
-              color: widget.color ?? ambientInk(context),
-              strokeWidth: widget.strokeWidth,
-            ),
+      painter:
+          geometry == null
+              ? null
+              : StillIconPainter(
+                geometry: geometry,
+                color: widget.color ?? ambientInk(context),
+                strokeWidth: widget.strokeWidth,
+              ),
     );
   }
 }

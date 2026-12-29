@@ -2,6 +2,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iconic_morph/iconic_morph.dart';
 
+import 'support/render.dart';
+
 void main() {
   Widget host(String icon) => Directionality(
     textDirection: TextDirection.ltr,
@@ -65,4 +67,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  // On the web a mask blur under a third of a pixel draws nothing at all, so
+  // asking for one makes the icon blink.
+  testWidgets('never asks for a blur too slight to be drawn', (tester) async {
+    await tester.pumpWidget(host(Icons.menu));
+    await tester.pumpWidget(host(Icons.close));
+    await tester.pump();
+    final swap = tester.widget<CustomPaint>(find.byType(CustomPaint)).painter!;
+    final menu = IconGeometry.parse(Icons.menu);
+    final close = IconGeometry.parse(Icons.close);
+    for (var i = 0; i <= 380; i += 2) {
+      final spy = _BlurSpy();
+      swap.paint(spy, const Size.square(24));
+      IconicMorphPainter(
+        geom: MorphGeometry.build(menu, close, const IconMorphPlan()),
+        plan: const IconMorphPlan(),
+        color: const Color(0xFF000000),
+        progress: AlwaysStoppedAnimation<double>(i / 380),
+        motionBlur: true,
+      ).paint(spy, const Size.square(24));
+      for (final sigma in spy.sigmas) {
+        expect(sigma, greaterThanOrEqualTo(0.5), reason: 'at $i ms');
+      }
+      await tester.pump(const Duration(milliseconds: 2));
+    }
+  });
+}
+
+/// Notes the blur of everything drawn on it, at one pixel to the unit.
+class _BlurSpy implements Canvas {
+  final List<double> sigmas = <double>[];
+
+  @override
+  void drawPath(Path path, Paint paint) {
+    final sigma = RegExp(r'([\d.]+)\)$').firstMatch('${paint.maskFilter}');
+    if (sigma != null) sigmas.add(double.parse(sigma.group(1)!));
+  }
+
+  @override
+  Object? noSuchMethod(Invocation invocation) => null;
 }

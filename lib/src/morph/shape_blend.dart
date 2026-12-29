@@ -1,3 +1,6 @@
+// Internal: not exported, so documented where it helps rather than throughout.
+// ignore_for_file: public_member_api_docs
+
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
@@ -313,9 +316,11 @@ final class LineGaps {
     } else if (from >= total) {
       _whole.appendRange(out, from - total, to - total);
     } else {
-      (_acrossSeam ??= _whole.startingAt(
-        total / 2,
-      )).appendRange(out, from - total / 2, to - total / 2);
+      (_acrossSeam ??= _whole.startingAt(total / 2)).appendRange(
+        out,
+        from - total / 2,
+        to - total / 2,
+      );
     }
   }
 
@@ -348,9 +353,10 @@ final class LineGaps {
         final ax = track[2 * i], ay = track[2 * i + 1];
         final dx = track[2 * i + 2] - ax, dy = track[2 * i + 3] - ay;
         final l2 = dx * dx + dy * dy;
-        final t = l2 <= 0
-            ? 0.0
-            : (((p.dx - ax) * dx + (p.dy - ay) * dy) / l2).clamp(0.0, 1.0);
+        final t =
+            l2 <= 0
+                ? 0.0
+                : (((p.dx - ax) * dx + (p.dy - ay) * dy) / l2).clamp(0.0, 1.0);
         final ex = p.dx - ax - dx * t, ey = p.dy - ay - dy * t;
         final d = ex * ex + ey * ey;
         if (d < best) {
@@ -411,9 +417,8 @@ final class PieceMatcher {
     final cost = <List<double>>[
       for (final a in from) <double>[for (final b in to) _travel(a, b)],
     ];
-    final partner = n <= m
-        ? _assign(cost)
-        : _invert(_assign(_transpose(cost)), n);
+    final partner =
+        n <= m ? _assign(cost) : _invert(_assign(_transpose(cost)), n);
 
     // Optimal for travel. If one side has parts to spare, trading a used one
     // for a spare while that lowers travel and tilt together settles which.

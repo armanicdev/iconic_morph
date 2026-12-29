@@ -1,3 +1,6 @@
+// Internal: not exported, so documented where it helps rather than throughout.
+// ignore_for_file: public_member_api_docs
+
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
@@ -126,9 +129,8 @@ final class Polybezier {
       out[k + 1] = total;
     }
     lengths = out;
-    centroid = total > 0
-        ? Offset(mx / total, my / total)
-        : Offset(xy[0], xy[1]);
+    centroid =
+        total > 0 ? Offset(mx / total, my / total) : Offset(xy[0], xy[1]);
   }
 
   static double _cubicLength(
@@ -473,7 +475,7 @@ final class Polybezier {
     final w1 = view.depth(x1, y1), w2 = view.depth(x2, y2);
     final near = math.min(math.min(w0, w1), math.min(w2, w3));
     final far = math.max(math.max(w0, w1), math.max(w2, w3));
-    if (far > near * 1.06 && depth < 4) {
+    if (far > near * 1.015 && depth < 5) {
       final ax = (x0 + x1) / 2, ay = (y0 + y1) / 2;
       final mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
       final dx = (x2 + x3) / 2, dy = (y2 + y3) / 2;
@@ -701,9 +703,8 @@ final class PolybezierBuilder extends SvgPathSink {
     this.keepDots = true,
     this.closeAll = false,
     this.closeTouching = false,
-  }) : _transform = transform == null || transform.isIdentity
-           ? null
-           : transform;
+  }) : _transform =
+           transform == null || transform.isIdentity ? null : transform;
 
   /// Length given to a zero-length subpath so its round caps have something to
   /// sit on. SVG draws `M12 17h0` as a dot, and so does this.

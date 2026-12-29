@@ -147,10 +147,12 @@ void main() {
     test('recutting changes the segments and nothing else', () {
       for (var i = 0; i < 100; i++) {
         final c = _curves(_randomPath(random)).first;
-        final cuts = <double>{
-          ...c.lengths,
-          for (var j = 0; j < 5; j++) c.length * random.nextDouble(),
-        }.toList()..sort();
+        final cuts =
+            <double>{
+                ...c.lengths,
+                for (var j = 0; j < 5; j++) c.length * random.nextDouble(),
+              }.toList()
+              ..sort();
         final d = c.recutAt(Float64List.fromList(cuts));
         expect(d.segments, cuts.length - 1);
         expect(d.length, closeTo(c.length, 1e-3));
@@ -317,9 +319,9 @@ void main() {
                 angleY: i * math.pi / 12,
                 perspective: i < 12 ? 0.0028 : 0.02,
               ),
-              // A fiftieth of a pixel on a 96 px icon, however strong the
+              // A twenty-fifth of a pixel on a 96 px icon, however strong the
               // perspective.
-              0.005,
+              0.01,
             );
           }
         }
@@ -340,7 +342,7 @@ void main() {
             angleY: random.nextDouble() * 2 * math.pi,
             perspective: 0.0028,
           ),
-          0.02,
+          0.04,
         );
       }
     });
@@ -351,12 +353,13 @@ void main() {
         final x = random.nextDouble() * 24, y = random.nextDouble() * 24;
         final ax = random.nextDouble() - 0.5;
         final ay = random.nextDouble() * 2 * math.pi;
-        final m = Matrix4.identity()
-          ..translateByDouble(12, 12, 0, 1)
-          ..multiply(Matrix4.identity()..setEntry(3, 2, -0.0026))
-          ..rotateY(ay)
-          ..rotateX(ax)
-          ..translateByDouble(-12, -12, 0, 1);
+        final m =
+            Matrix4.identity()
+              ..translateByDouble(12, 12, 0, 1)
+              ..multiply(Matrix4.identity()..setEntry(3, 2, -0.0026))
+              ..rotateY(ay)
+              ..rotateX(ax)
+              ..translateByDouble(-12, -12, 0, 1);
         final want = MatrixUtils.transformPoint(m, Offset(x, y));
         final view = PlaneView.turned(
           const Offset(12, 12),

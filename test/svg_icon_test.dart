@@ -140,16 +140,18 @@ void main() {
     });
 
     test('opacity multiplies down the tree', () {
-      final s = parse(
-        '<g opacity=".5"><path opacity="50%" fill="red" d="M1 1h1z"/></g>',
-      ).shapes.single;
+      final s =
+          parse(
+            '<g opacity=".5"><path opacity="50%" fill="red" d="M1 1h1z"/></g>',
+          ).shapes.single;
       expect(s.opacity, closeTo(0.25, 1e-9));
     });
 
     test('a tinted fill under a full outline is two inks', () {
-      final shapes = parse(
-        '<path d="M1 1h2v2z" fill="red" fill-opacity=".16" stroke="red"/>',
-      ).shapes;
+      final shapes =
+          parse(
+            '<path d="M1 1h2v2z" fill="red" fill-opacity=".16" stroke="red"/>',
+          ).shapes;
       expect(shapes, hasLength(2));
       expect((shapes[0].fill, shapes[0].opacity), (true, 0.16));
       expect((shapes[1].stroke, shapes[1].opacity), (true, 1.0));
@@ -175,16 +177,18 @@ void main() {
     });
 
     test('keeps whatever it does say about the pen', () {
-      final s = parse(
-        '<path d="M4 12h16" stroke-width="3" stroke-linecap="square"/>',
-      ).shapes.single;
+      final s =
+          parse(
+            '<path d="M4 12h16" stroke-width="3" stroke-linecap="square"/>',
+          ).shapes.single;
       expect((s.stroke, s.strokeWidth, s.cap), (true, 3.0, SvgCap.square));
     });
 
     test('an unpainted shape among painted ones is the black fill SVG means', () {
-      final shapes = parse(
-        '<path d="M4 12h16" fill="none" stroke="red"/><path d="M8 8l4 4-4 4"/>',
-      ).shapes;
+      final shapes =
+          parse(
+            '<path d="M4 12h16" fill="none" stroke="red"/><path d="M8 8l4 4-4 4"/>',
+          ).shapes;
       expect(shapes[1].fill, isTrue);
     });
 
@@ -276,10 +280,11 @@ void main() {
     });
 
     test('groups nest, and scale the stroke with them', () {
-      final s = parse(
-        '<g transform="translate(2 0)"><g transform="scale(2)">'
-        '<path fill="none" stroke="red" stroke-width="1" d="M1 1h1"/></g></g>',
-      ).shapes.single;
+      final s =
+          parse(
+            '<g transform="translate(2 0)"><g transform="scale(2)">'
+            '<path fill="none" stroke="red" stroke-width="1" d="M1 1h1"/></g></g>',
+          ).shapes.single;
       expect(s.strokeWidth, 2);
       expect((s.transform!.a, s.transform!.e), (2, 2));
     });
@@ -292,10 +297,11 @@ void main() {
 
   group('styles', () {
     test('inline style beats the attribute', () {
-      final s = parse(
-        '<path d="M1 1h1" fill="red" style="fill:none; stroke: blue;'
-        'stroke-width:3"/>',
-      ).shapes.single;
+      final s =
+          parse(
+            '<path d="M1 1h1" fill="red" style="fill:none; stroke: blue;'
+            'stroke-width:3"/>',
+          ).shapes.single;
       expect((s.fill, s.stroke, s.strokeWidth), (false, true, 3.0));
     });
 
@@ -310,29 +316,32 @@ void main() {
     });
 
     test('the more specific rule wins, then the later one', () {
-      final s = parse(
-        '<style>path{fill:none;stroke:red;stroke-width:1}'
-        '#a{stroke-width:4}.b{stroke-width:2}.c{stroke-width:3}</style>'
-        '<path class="b c" d="M1 1h1"/><path id="a" class="b" d="M2 2h1"/>',
-      ).shapes;
+      final s =
+          parse(
+            '<style>path{fill:none;stroke:red;stroke-width:1}'
+            '#a{stroke-width:4}.b{stroke-width:2}.c{stroke-width:3}</style>'
+            '<path class="b c" d="M1 1h1"/><path id="a" class="b" d="M2 2h1"/>',
+          ).shapes;
       expect(s.map((s) => s.strokeWidth), [3, 4]);
     });
 
     test('rules it cannot apply are skipped, not misapplied', () {
-      final s = parse(
-        '<style>@media print{path{fill:none}} g > path{fill:none}'
-        'path:hover{fill:none}</style><path fill="red" d="M1 1h1v1z"/>',
-      ).shapes.single;
+      final s =
+          parse(
+            '<style>@media print{path{fill:none}} g > path{fill:none}'
+            'path:hover{fill:none}</style><path fill="red" d="M1 1h1v1z"/>',
+          ).shapes.single;
       expect(s.fill, isTrue);
     });
   });
 
   group('references', () {
     test('use draws what it points at, moved', () {
-      final s = parse(
-        '<defs><path id="p" d="M1 1h1"/></defs>'
-        '<use href="#p" x="5" y="6" fill="none" stroke="red"/>',
-      ).shapes.single;
+      final s =
+          parse(
+            '<defs><path id="p" d="M1 1h1"/></defs>'
+            '<use href="#p" x="5" y="6" fill="none" stroke="red"/>',
+          ).shapes.single;
       expect((s.data, s.transform!.e, s.transform!.f), ('M1 1h1', 5, 6));
       expect(s.stroke, isTrue);
     });

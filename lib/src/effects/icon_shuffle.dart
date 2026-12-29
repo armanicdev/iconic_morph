@@ -61,9 +61,8 @@ class IconShuffle extends IconEffect with IconEffectEquality {
         continue;
       }
       // The nearest layer goes first: it is the one a hand would take.
-      final start = moving > 1
-          ? (moving - 1 - i) / (moving - 1) * (1 - span)
-          : 0.0;
+      final start =
+          moving > 1 ? (moving - 1 - i) / (moving - 1) * (1 - span) : 0.0;
       final local = ((t - start) / span).clamp(0.0, 1.0);
 
       final out = (local / _outEnd).clamp(0.0, 1.0);

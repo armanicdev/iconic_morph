@@ -88,9 +88,10 @@ class MorphGeometry {
         'visible shapes. Check its path data.',
       );
     }
-    final trip = plan.choosesHeroes
-        ? _bestTrip(from, to, plan)
-        : _plannedTrip(from, to, plan);
+    final trip =
+        plan.choosesHeroes
+            ? _bestTrip(from, to, plan)
+            : _plannedTrip(from, to, plan);
     final flight = trip.flight.toCurve();
     return MorphGeometry._(
       route: Polybezier.chain(<Polybezier>[
@@ -154,12 +155,13 @@ class MorphGeometry {
         0.35 * math.min(p.outline.length, 24);
     double joining(IconPiece p) => -0.45 * math.min(p.outline.length, 24);
     List<int> shortlist(List<IconPiece> pieces, double Function(IconPiece) by) {
-      final order = List<int>.generate(pieces.length, (i) => i)
-        ..sort((a, b) {
-          final d = by(pieces[a]).compareTo(by(pieces[b]));
-          return d != 0 ? d : a.compareTo(b);
-        });
-      return order.take(4).toList();
+      final order = List<int>.generate(pieces.length, (i) => i)..sort((a, b) {
+        final d = by(pieces[a]).compareTo(by(pieces[b]));
+        return d != 0 ? d : a.compareTo(b);
+      });
+      // A dot has nothing to travel with, so only an icon of dots offers one.
+      final lines = order.where((i) => pieces[i].outline.length > 2);
+      return (lines.isEmpty ? order : lines).take(4).toList();
     }
 
     final rough = <(double, int, int, _Gate, _Gate)>[];
@@ -169,24 +171,30 @@ class MorphGeometry {
       final out = _Gate.of(source.outline.curve, launching: true, any: true);
       for (final j in shortlist(to.pieces, joining)) {
         final target = to.pieces[j];
-        final into = landings[j] ??= _Gate.of(
-          target.outline.curve,
-          launching: false,
-          any: true,
-        );
-        var least = double.infinity;
-        var a = out.first, b = into.first;
-        for (final x in out) {
-          for (final y in into) {
-            final cost = x.costTo(y);
-            if (cost < least) {
-              least = cost;
-              a = x;
-              b = y;
-            }
-          }
-        }
-        rough.add((leaving(source) + joining(target) + least, i, j, a, b));
+        final into =
+            landings[j] ??= _Gate.of(
+              target.outline.curve,
+              launching: false,
+              any: true,
+            );
+        final worth = leaving(source) + joining(target);
+        // The best way in from each way out. The few that cost least go on to
+        // be flown: the very cheapest may turn out to have no room to turn.
+        final ways = <(double, int, int, _Gate, _Gate)>[
+          for (final a in out)
+            () {
+              var least = double.infinity;
+              var b = into.first;
+              for (final other in into) {
+                final cost = a.costTo(other);
+                if (cost >= least) continue;
+                least = cost;
+                b = other;
+              }
+              return (worth + least, i, j, a, b);
+            }(),
+        ]..sort((a, b) => a.$1.compareTo(b.$1));
+        rough.addAll(ways.take(4));
       }
     }
     rough.sort((a, b) => a.$1.compareTo(b.$1));
@@ -234,9 +242,10 @@ class MorphGeometry {
     IconGeometry to,
     IconMorphPlan plan,
   ) {
-    final trip = plan.choosesHeroes
-        ? _bestTrip(from, to, plan)
-        : _plannedTrip(from, to, plan);
+    final trip =
+        plan.choosesHeroes
+            ? _bestTrip(from, to, plan)
+            : _plannedTrip(from, to, plan);
     List<Offset> points(Polybezier c) =>
         PathMorph.resampleContour(IconContour.along(c), plan.samples);
     return (src: points(trip.source), dst: points(trip.target));
@@ -442,9 +451,10 @@ final class _Flight {
     final reach = chord.distance;
     v0 = heading * (launch.clamp(0.05, 2.0) * reach);
     v1 = arriving * (land.clamp(0.05, 2.0) * reach);
-    hump = reach < 1e-6
-        ? Offset.zero
-        : Offset(-chord.dy, chord.dx) * bow; // the chord turned a quarter
+    hump =
+        reach < 1e-6
+            ? Offset.zero
+            : Offset(-chord.dy, chord.dx) * bow; // the chord turned a quarter
   }
 
   /// The flight [plan] asks for if it can be flown gracefully, and otherwise
@@ -496,9 +506,10 @@ final class _Flight {
 
   Offset at(double u) {
     final u2 = u * u, u3 = u2 * u, u4 = u3 * u, u5 = u4 * u;
-    final swing = u <= bias
-        ? MorphGeometry.smooth01(u / bias)
-        : MorphGeometry.smooth01((1 - u) / (1 - bias));
+    final swing =
+        u <= bias
+            ? MorphGeometry.smooth01(u / bias)
+            : MorphGeometry.smooth01((1 - u) / (1 - bias));
     return p * (1 - 10 * u3 + 15 * u4 - 6 * u5) +
         v0 * (u - 6 * u3 + 8 * u4 - 3 * u5) +
         v1 * (-4 * u3 + 7 * u4 - 3 * u5) +

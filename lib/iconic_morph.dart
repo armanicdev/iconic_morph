@@ -12,8 +12,11 @@
 /// IconicAnimatedIcon('assets/lock.svg', effect: const IconSpin3D.unlock());
 ///
 /// // An outline that fills in, and empties again:
-/// IconicShapeMorph('assets/heart.svg', 'assets/heart_solid.svg',
-///     reverse: !liked);
+/// IconicShapeMorph.toggle(
+///   off: 'assets/heart.svg',
+///   on: 'assets/heart_solid.svg',
+///   isOn: liked,
+/// );
 /// ```
 ///
 /// Everywhere an icon is asked for, give the path of an SVG asset or SVG markup

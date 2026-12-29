@@ -1,70 +1,70 @@
+/// @docImport 'blur_swap.dart';
+library;
+
 import 'package:flutter/widgets.dart';
 
-/// Motion durations for the icon-animation engine. Every effect's default
-/// [duration] reads from here, so timing stays consistent and easy to tune in
-/// one place.
+/// How long things take. Every animation in the package gets its default
+/// duration from here, so that they feel like one family.
 abstract final class IconMotion {
-  /// Generic base beat (e.g. the lock-engage clunk).
+  /// A plain beat, for motion of your own that should sit with the rest.
   static const Duration base = Duration(milliseconds: 200);
 
-  /// Full 3D unlock/flip spin.
+  /// A full 3D turn.
   static const Duration iconSpin = Duration(milliseconds: 820);
 
-  /// Edge-on → flat flip-in entrance.
+  /// Swinging in from edge-on.
   static const Duration iconFlipIn = Duration(milliseconds: 560);
 
-  /// Pen draw-on of a whole glyph.
+  /// Drawing a whole icon on.
   static const Duration iconDraw = Duration(milliseconds: 720);
 
-  /// Gentle idle breathe loop.
+  /// One breath in, or out.
   static const Duration iconBreathe = Duration(milliseconds: 1600);
 
-  /// Choreographed multi-step sequence (e.g. draw → spin).
+  /// Several beats in a row, such as a lock engaging.
   static const Duration iconSequence = Duration(milliseconds: 760);
 
-  /// Button-press knock / detail spin.
+  /// Answering a press.
   static const Duration iconPress = Duration(milliseconds: 400);
 
-  /// The nav-tap press beat — quick enough to feel snappy under the finger,
-  /// with the ease-out settle carrying the elegance (curves front-load the
-  /// motion; the beat itself stays short).
+  /// Answering a press more quietly, as a navigation bar should.
   static const Duration iconPressCalm = Duration(milliseconds: 360);
 
-  /// Verify-pulse glow tracing the centerline.
+  /// Light running the length of an icon.
   static const Duration iconTrace = Duration(milliseconds: 1200);
 
-  /// Assemble / converge entrance.
+  /// An icon assembling from its pieces.
   static const Duration iconConverge = Duration(milliseconds: 640);
 
-  /// Stroke-weight emphasis pulse.
+  /// A pulse of stroke weight.
   static const Duration iconWeightPulse = Duration(milliseconds: 520);
 
-  /// One blur cross-dissolve between two icons ([IconicBlurSwap]) — a state
-  /// change on a control, so it sits between a press beat and a morph: long
-  /// enough to see the focus go, short enough to feel like the tap did it.
+  /// One icon giving way to another in an [IconicBlurSwap]. Between a press and
+  /// a morph: long enough to see the focus go, short enough to feel like the tap
+  /// did it.
   static const Duration iconSwap = Duration(milliseconds: 380);
 
-  /// Slow small-angle idle tilt (ping-pong).
+  /// One swing of an idle tilt.
   static const Duration iconIdleTilt = Duration(milliseconds: 2600);
 
-  /// Idle blink loop.
+  /// From one blink to the next.
   static const Duration iconBlink = Duration(milliseconds: 3200);
 
-  /// Cross-icon morph (the worm + flight).
+  /// A morph whose line travels.
   static const Duration iconMorph = Duration(milliseconds: 640);
 
-  /// Sibling-icon SHAPE morph (features becoming each other in place). Shorter
-  /// than [iconMorph]: nothing travels, so the beat that reads "considered" on
-  /// a flight reads "sluggish" on an in-place becoming.
+  /// A morph in place. Shorter than [iconMorph]: nothing travels, and what looks
+  /// considered in a flight looks sluggish on the spot.
   static const Duration shapeMorph = Duration(milliseconds: 460);
 
-  /// Long shimmer sweep period.
+  /// A slow sweep of light that keeps coming round.
   static const Duration shimmerSweep = Duration(milliseconds: 3600);
 
-  /// True when the OS reduce-motion accessibility setting is active. Effects
-  /// honour it by snapping to their end state instead of animating. Cache the
-  /// result in `didChangeDependencies`; never call it from async callbacks or
-  /// listeners where the widget may already be deactivated.
+  /// Whether the system asks for reduced motion. The widgets here then show
+  /// where a motion ends instead of playing it.
+  ///
+  /// Read it in `didChangeDependencies` or `build`, not in a listener or after an
+  /// await, where the widget may have left the tree.
   static bool reduced(BuildContext context) =>
       MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 }

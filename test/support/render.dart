@@ -35,11 +35,11 @@ final class Ink {
     return right == 0
         ? Rect.zero
         : Rect.fromLTRB(
-            left.toDouble(),
-            top.toDouble(),
-            right.toDouble(),
-            bottom.toDouble(),
-          );
+          left.toDouble(),
+          top.toDouble(),
+          right.toDouble(),
+          bottom.toDouble(),
+        );
   }
 
   /// How different two pictures are, as a share of the ink in the fuller one.
@@ -52,10 +52,8 @@ final class Ink {
   }
 }
 
-/// Runs [painter] on a [px] square canvas and measures the result.
-///
-/// Black ink on nothing by default; [background] fills the canvas first and is
-/// then taken as blank.
+/// Runs [painter] on a [px] square canvas, or one of [size], and measures how
+/// much it covered.
 Future<Ink> inkOf(
   WidgetTester tester,
   CustomPainter painter, {

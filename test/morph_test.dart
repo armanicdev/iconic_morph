@@ -1,0 +1,352 @@
+import 'dart:math' as math;
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:iconic_morph/iconic_morph.dart';
+
+import 'support/render.dart';
+
+IconGeometry lines(String d) => IconGeometry.parse(
+  '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2" '
+  'stroke-linecap="round" stroke-linejoin="round"><path d="$d"/></svg>',
+);
+
+void main() {
+  final icons = <String, IconGeometry>{
+    for (final e in Icons.all.entries) e.key: IconGeometry.parse(e.value),
+  };
+
+  CustomPainter worm(
+    IconGeometry from,
+    IconGeometry to,
+    double t, {
+    IconMorphPlan plan = const IconMorphPlan(),
+    bool reverse = false,
+    double? strokeWidth,
+  }) => IconicMorphPainter(
+    geom: MorphGeometry.build(from, to, plan),
+    plan: plan,
+    color: black,
+    progress: AlwaysStoppedAnimation<double>(t),
+    reverse: reverse,
+    strokeWidth: strokeWidth,
+  );
+
+  group('IconicMorph', () {
+    testWidgets('begins as one icon and ends as the other, to the pixel', (
+      tester,
+    ) async {
+      for (final a in icons.entries) {
+        for (final b in icons.entries) {
+          final start = await inkOf(tester, worm(a.value, b.value, 0));
+          final end = await inkOf(tester, worm(a.value, b.value, 1));
+          final from = await inkOf(tester, still(a.value));
+          final to = await inkOf(tester, still(b.value));
+          final name = '${a.key} to ${b.key}';
+          expect(start.differenceFrom(from), lessThan(0.002), reason: name);
+          expect(end.differenceFrom(to), lessThan(0.002), reason: name);
+        }
+      }
+    });
+
+    testWidgets('never leaves the icon\'s box, whatever the pair', (
+      tester,
+    ) async {
+      for (final a in icons.values) {
+        for (final b in icons.values) {
+          final g = MorphGeometry.build(a, b, const IconMorphPlan());
+          for (var i = 0; i <= 60; i++) {
+            final p = g.pointAt(g.lTot * i / 60);
+            expect(p.dx, inInclusiveRange(-0.5, 24.5));
+            expect(p.dy, inInclusiveRange(-0.5, 24.5));
+          }
+        }
+      }
+    });
+
+    test('the route is one unbroken line', () {
+      final g = MorphGeometry.build(
+        icons['menu']!,
+        icons['heart']!,
+        const IconMorphPlan(),
+      );
+      expect(g.lSrc, greaterThan(0));
+      expect(g.sEntry, greaterThanOrEqualTo(g.lSrc));
+      expect(g.lTot, greaterThan(g.sEntry));
+      var before = g.pointAt(0);
+      final step = g.lTot / 400;
+      for (var i = 1; i <= 400; i++) {
+        final now = g.pointAt(step * i);
+        expect((now - before).distance, lessThan(step * 1.05));
+        before = now;
+      }
+    });
+
+    test('the flight leaves and lands without a corner', () {
+      // The joints between the lines and the flight are where a corner would be.
+      for (final (a, b) in const [
+        ('menu', 'heart'),
+        ('heart', 'menu'),
+        ('primitives', 'close'),
+      ]) {
+        final g = MorphGeometry.build(
+          icons[a]!,
+          icons[b]!,
+          const IconMorphPlan(),
+        );
+        for (final joint in [g.lSrc, g.sEntry]) {
+          final before = g.tangentAt(joint - 1e-3);
+          final after = g.tangentAt(joint + 1e-3);
+          final dot = before.dx * after.dx + before.dy * after.dy;
+          expect(dot, greaterThan(0.99), reason: '$a to $b');
+        }
+      }
+    });
+
+    test('a plan that names its lines is obeyed', () {
+      final from = lines('M4 6h16M4 12h16M4 18h16');
+      final to = lines('M6 6L18 18M18 6L6 18');
+      final g = MorphGeometry.build(
+        from,
+        to,
+        const IconMorphPlan(sourceIndex: 0, heroTargetIndex: 1),
+      );
+      expect(g.sourceHero, same(from.pieces[0]));
+      expect(g.targetHero, same(to.pieces[1]));
+      expect(g.srcRest, from.pieces.sublist(1));
+      expect(g.flips, [to.pieces[0]]);
+
+      final byAnchor = MorphGeometry.build(
+        from,
+        to,
+        const IconMorphPlan(sourceAnchor: Offset(12, 6)),
+      );
+      expect(byAnchor.sourceHero, same(from.pieces[0]));
+    });
+
+    test('a named line leaves from its right, unless it is flipped', () {
+      final from = lines('M4 6h16M4 18h16');
+      final to = lines('M4 12h16');
+      Offset launch(IconMorphPlan plan) {
+        final g = MorphGeometry.build(from, to, plan);
+        return g.pointAt(g.lSrc);
+      }
+
+      expect(launch(const IconMorphPlan(sourceIndex: 0)).dx, 20);
+      expect(
+        launch(const IconMorphPlan(sourceIndex: 0, flipSource: true)).dx,
+        4,
+      );
+    });
+
+    test('left to itself it picks lines worth watching, not dots', () {
+      final alert = lines(
+        'M12 8v4M12 16h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
+      );
+      final check = lines('M20 6L9 17l-5-5M12 21h.01');
+      final g = MorphGeometry.build(alert, check, const IconMorphPlan());
+      expect(g.sourceHero.length, greaterThan(20));
+      expect(g.targetHero.length, greaterThan(20));
+    });
+
+    testWidgets('takes both ends\' stroke widths, or yours', (tester) async {
+      final thin = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24"><path fill="none" stroke="red" '
+        'stroke-width="1" d="M2 12h20"/></svg>',
+      );
+      final thick = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24"><path fill="none" stroke="red" '
+        'stroke-width="3" d="M2 12h20"/></svg>',
+      );
+      double height(Ink ink) => ink.bounds.height;
+      expect(height(await inkOf(tester, worm(thin, thick, 0))), 4);
+      expect(
+        height(await inkOf(tester, worm(thin, thick, 0.999))),
+        closeTo(12, 1),
+      );
+      expect(
+        height(await inkOf(tester, worm(thin, thick, 0, strokeWidth: 2))),
+        8,
+      );
+    });
+
+    testWidgets('every way of leaving and arriving paints', (tester) async {
+      for (final exit in MorphExit.values) {
+        for (final assemble in MorphAssemble.values) {
+          final plan = IconMorphPlan(
+            exit: exit,
+            assemble: assemble,
+            taperFloor: 0.5,
+          );
+          for (var i = 0; i <= 10; i++) {
+            for (final reverse in const [false, true]) {
+              final ink = await inkOf(
+                tester,
+                worm(
+                  icons['primitives']!,
+                  icons['duotone']!,
+                  i / 10,
+                  plan: plan,
+                  reverse: reverse,
+                ),
+                px: 48,
+              );
+              expect(ink.amount, greaterThan(5));
+            }
+          }
+        }
+      }
+    });
+
+    test('an icon with nothing in it is an error that says which', () {
+      expect(
+        () => MorphGeometry.build(
+          IconGeometry.parse('<svg/>'),
+          icons['menu']!,
+          const IconMorphPlan(),
+        ),
+        throwsA(
+          isArgumentError.having((e) => '$e', 'message', contains('source')),
+        ),
+      );
+    });
+
+    test('hero lines can be had as points, for an overlay', () {
+      final hero = MorphGeometry.resolveHeroLines(
+        icons['menu']!,
+        icons['close']!,
+        const IconMorphPlan(samples: 20),
+      );
+      expect(hero.src, hasLength(20));
+      expect(hero.dst, hasLength(20));
+    });
+
+    test('flightCurve joins its ends along their headings', () {
+      final f = MorphGeometry.flightCurve(
+        const Offset(4, 20),
+        const Offset(1, 0),
+        const Offset(20, 4),
+        const Offset(0, -1),
+        runway: 2,
+      );
+      expect(f.first, const Offset(4, 20));
+      expect(f.last, const Offset(20, 4));
+      expect(f[1].dy, closeTo(20, 1e-9));
+      expect(f[f.length - 2].dx, closeTo(20, 1e-9));
+      expect(
+        MorphGeometry.flightCurve(
+          Offset.zero,
+          const Offset(1, 0),
+          Offset.zero,
+          const Offset(1, 0),
+        ),
+        [Offset.zero, Offset.zero],
+      );
+    });
+  });
+
+  group('IconMorphPlan', () {
+    test('a copy changes only what it is told to', () {
+      const plan = IconMorphPlan(flightBow: 0.3, flipTarget: true);
+      expect(plan.copyWith(), plan);
+      expect(plan.copyWith().hashCode, plan.hashCode);
+      expect(plan.copyWith(headLead: 3), isNot(plan));
+      expect(plan.copyWith(flightContained: false), isNot(plan));
+      expect(plan.copyWith(headLead: 3).flightBow, 0.3);
+    });
+
+    test('knows whether anything in it says which lines travel', () {
+      expect(const IconMorphPlan().choosesHeroes, isTrue);
+      expect(const IconMorphPlan(flightBow: 0.2).choosesHeroes, isTrue);
+      expect(const IconMorphPlan(heroTargetIndex: 0).choosesHeroes, isFalse);
+      expect(const IconMorphPlan(flipSource: true).choosesHeroes, isFalse);
+      expect(
+        const IconMorphPlan(sourceAnchor: Offset(1, 1)).choosesHeroes,
+        isFalse,
+      );
+    });
+  });
+
+  group('PathMorph', () {
+    test('resampling keeps the ends and spaces the rest', () {
+      final c = lines('M4 4H20V20').contours.single;
+      final p = PathMorph.resampleContour(c, 5);
+      expect(p, const [
+        Offset(4, 4),
+        Offset(12, 4),
+        Offset(20, 4),
+        Offset(20, 12),
+        Offset(20, 20),
+      ]);
+      expect(PathMorph.resamplePolyline(c.points, c.cumLength, 5).last, p.last);
+      expect(PathMorph.resamplePolyline(const [], const [], 3), [
+        Offset.zero,
+        Offset.zero,
+        Offset.zero,
+      ]);
+      expect(PathMorph.resamplePolyline(c.points, c.cumLength, 1), [p.first]);
+    });
+
+    test('flattening strings the whole icon together', () {
+      final g = lines('M0 0H10M0 5H10');
+      final p = PathMorph.flatten(g, 5);
+      expect(p.first, Offset.zero);
+      expect(p.last, const Offset(10, 5));
+      expect(p[1], const Offset(5, 0));
+      expect(p[3], const Offset(5, 5));
+    });
+
+    test('alignTo turns a line round when that is the shorter way', () {
+      const a = [Offset(0, 0), Offset(10, 0)];
+      const b = [Offset(10, 1), Offset(0, 1)];
+      expect(PathMorph.alignTo(a, b), b.reversed);
+      expect(PathMorph.alignTo(a, a), a);
+      expect(PathMorph.alignTo(a, const [Offset.zero]), const [Offset.zero]);
+    });
+
+    test('trimming, centroid and a repeatable scatter', () {
+      final c = lines('M0 0H10').contours.single;
+      expect(PathMorph.trimmedContour(c, 0.5).getBounds().right, 5);
+      expect(PathMorph.trimmedRange(c, 0.2, 0.5).getBounds().left, 2);
+      expect(PathMorph.trimmedRange(c, 0.5, 0.5).getBounds(), Rect.zero);
+      expect(
+        PathMorph.centroid(const [Offset(0, 0), Offset(4, 2)]),
+        const Offset(2, 1),
+      );
+      for (var i = 0; i < 50; i++) {
+        final h = PathMorph.hash01(i);
+        expect(h, inInclusiveRange(0, 1));
+        expect(PathMorph.hash01(i), h);
+      }
+    });
+  });
+
+  group('Projector3D', () {
+    const projector = Projector3D();
+
+    test('facing forward it changes nothing', () {
+      final p = projector.project(const Offset(20, 7), 0, 12);
+      expect(p.dx, closeTo(20, 1e-9));
+      expect(p.dy, closeTo(7, 1e-9));
+      final b =
+          projector
+              .projectPolyline(
+                const [Offset(4, 12), Offset(12, 4), Offset(20, 12)],
+                0,
+                12,
+              )
+              .getBounds();
+      expect((b.left, b.right), (4, 20));
+    });
+
+    test('edge-on it folds onto its axis, whichever that is', () {
+      final v = projector.project(const Offset(24, 12), math.pi / 2, 12);
+      expect(v.dx, closeTo(12, 1e-9));
+      expect(v.dy, closeTo(12, 1e-9));
+      final h = const Projector3D(
+        axis: Spin3DAxis.horizontal,
+      ).project(const Offset(12, 24), math.pi / 2, 12);
+      expect(h.dy, closeTo(12, 1e-9));
+    });
+  });
+}

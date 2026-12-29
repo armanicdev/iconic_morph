@@ -1,76 +1,57 @@
+/// @docImport 'morph/morph_plan.dart';
+/// @docImport 'morph/shape_morph.dart';
+library;
+
 import 'dart:math' as math;
 
 import 'package:flutter/animation.dart';
+import 'package:flutter/foundation.dart' show immutable;
 
-/// The engine's easing vocabulary — the handful of velocity profiles its
-/// motion is tuned around, named by FEEL so a caller picks a word, not a
-/// four-number cubic.
-///
-/// Every timing knob in the engine that takes a [Curve] defaults to one of
-/// these, and all of them accept any curve you hand them — the vocabulary is
-/// the calibrated starting point, not a fence.
+/// Four ways to move, named for how they feel. Every animation in the package
+/// defaults to one of them, and takes any [Curve] in its place.
 abstract final class IconicEase {
-  /// Symmetric ease-in-out — accelerates in, breathes out. The calm profile:
-  /// right when a change should read as one unhurried gesture (an idle icon
-  /// re-arranging itself, a passive state change nobody triggered).
+  /// Speeds up, slows down, evenly. Calm: for a change nobody asked for just
+  /// now.
   static const Curve glide = Curves.easeInOutCubic;
 
-  /// Deceleration-only ease-out — already moving at frame one, all settle.
-  /// The workhorse of TRIGGERED single-shot detail: an ornament sliding home,
-  /// a drained stroke fading back, a lid closing. Calmer than [flight] (which
-  /// launches harder and coasts longer) and busier than [glide] (which spends
-  /// half its clock accelerating). Every effect default that decelerates rides
-  /// this name, so a re-tune is one edit here rather than a hunt.
+  /// Already moving on the first frame, and all settling after that. For detail
+  /// that answers a press.
   static const Curve arrive = Curves.easeOutCubic;
 
-  /// Fast-launch ease-out — peak velocity at the first frame, decelerating
-  /// into a long, soft settle. The worm morph's signature clock ([IconMorphPlan.curve]
-  /// defaults to it): a line LEAVING somewhere should leave decisively and
-  /// arrive gently.
+  /// Leaves decisively and lands gently. How a morph's line travels:
+  /// [IconMorphPlan.curve].
   static const Curve flight = Cubic(0.25, 1.0, 0.5, 1.0);
 
-  /// The critically-damped spring settle ([IconicSpringCurve] at its tuned
-  /// defaults) — the profile platform-native motion rides. Responds instantly
-  /// (the attack a triggered change deserves — it feels like the tap CAUSED
-  /// it), covers most of the distance in the first half, then settles on an
-  /// exponential tail that never quite hurries and never quite stops. The
-  /// shape morph's default clock ([ShapeMorphSpec.curve]).
+  /// A spring, with a real launch speed and no overshoot. How native controls
+  /// move, and how a shape morphs: [ShapeMorphSpec.curve].
   static const Curve snap = IconicSpringCurve();
 }
 
-/// A critically-damped spring as a [Curve] — the exact displacement profile a
-/// platform spring animation follows, folded into curve space so any plain
-/// `AnimationController` can ride it.
+/// A critically damped spring as a [Curve], so an ordinary
+/// [AnimationController] can move like one.
 ///
-/// Solves the critically-damped oscillator toward the target with initial
-/// displacement 1 and initial VELOCITY [velocity]:
+/// A spring can already be moving when it starts, which no cubic can. That is
+/// what makes a transition feel caused by the tap rather than scheduled after
+/// it.
 ///
 /// ```
-/// progress(t) = 1 − (1 + (ω − v)·t) · e^(−ω·t)
+/// progress(t) = 1 − (1 + (ω − v)·t) · e^(−ω·t)      scaled to reach 1 at t = 1
 /// ```
-///
-/// normalized so `transform(1) == 1`. Two knobs, both in "per animation"
-/// units:
-///
-///  * [omega] — stiffness. Higher = the spring closes the gap earlier; the
-///    exponential tail is always silk regardless.
-///  * [velocity] — how fast the motion is already moving at frame ONE. This is
-///    what cubics cannot give you: a genuine non-zero launch velocity, so a
-///    triggered transition reads as *caused* rather than *scheduled*. Keep it
-///    below [omega] and the curve is strictly monotone — no overshoot, which
-///    is the right law for stroke geometry (an overshooting line wobbles).
-///    Above [omega] it overshoots once and returns, a deliberate "pop".
+@immutable
 class IconicSpringCurve extends Curve {
+  /// A spring of stiffness [omega], launched at [velocity].
   const IconicSpringCurve({this.omega = 7.0, this.velocity = 2.5})
     : assert(omega > 0, 'a spring needs positive stiffness');
 
-  /// Stiffness (rad per animation). Default 7 lands ≈63% of the travel by
-  /// quarter-time and ≈90% by half-time.
+  /// Stiffness: higher closes the gap sooner. The default is about 63% of the
+  /// way by a quarter of the time and 90% by half.
   final double omega;
 
-  /// Normalized launch velocity at t = 0 (units of "full travels per
-  /// animation"). Default 2.5 — moving at 2.5× the average speed on the first
-  /// frame, still under [omega] so the settle is monotone.
+  /// Launch speed, where 1 is the average speed of the whole motion.
+  ///
+  /// Below [omega] the spring never overshoots, which suits line work: a line
+  /// that passes its mark and returns looks as if it wobbled. Above [omega] it
+  /// overshoots once, for a deliberate pop.
   final double velocity;
 
   @override
@@ -78,9 +59,8 @@ class IconicSpringCurve extends Curve {
     double p(double x) =>
         1 - (1 + (omega - velocity) * x) * math.exp(-omega * x);
     final end = p(1);
-    // A strongly negative velocity (launching AWAY from the target) can leave
-    // the spring short of the target at t = 1, flipping the normalization.
-    // Anticipation is fine; a spring that never arrives is not.
+    // Launched hard enough away from its target, a spring has not got there by
+    // the end, and scaling it to 1 would turn the whole curve upside down.
     assert(
       end > 0,
       'IconicSpringCurve(omega: $omega, velocity: $velocity) does not reach '
@@ -89,8 +69,6 @@ class IconicSpringCurve extends Curve {
     return p(t) / end;
   }
 
-  // Value equality so specs/plans carrying a spring compare == when tuned the
-  // same — geometry caches key on the spec.
   @override
   bool operator ==(Object other) =>
       other is IconicSpringCurve &&

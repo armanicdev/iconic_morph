@@ -87,9 +87,10 @@ class _IconicMorphSequenceState extends State<IconicMorphSequence> {
     super.didUpdateWidget(old);
     if (!listEquals(old.icons, widget.icons)) {
       // Stay on the icon that is showing if the new list still has it.
-      final kept = _index < old.icons.length
-          ? widget.icons.indexOf(old.icons[_index])
-          : -1;
+      final kept =
+          _index < old.icons.length
+              ? widget.icons.indexOf(old.icons[_index])
+              : -1;
       if (kept < 0) _resting = false; // the hero is about to go somewhere
       _index = kept < 0 ? 0 : kept;
     }

@@ -1,73 +1,62 @@
+/// @docImport 'icon_morph.dart';
+library;
+
 import 'package:flutter/widgets.dart';
 
 import '../easing.dart';
+import '../icon_contour.dart';
 import '../motion.dart';
 
-import '../icon_contour.dart';
-
-/// How a morph's ARRIVING (target non-hero) contours assemble around the
-/// travelling hero line — the bits of the NEW glyph that aren't the line that
-/// flies. Decoupled from how the OLD glyph leaves ([MorphExit]).
+/// How the rest of the new icon arrives around the line that travelled to it.
 enum MorphAssemble {
-  /// Arriving pieces **draw on via trim-path** (pen-drawn from 0 → full length) as
-  /// the hero line lands, so the whole glyph completes as one harmonious stroke.
-  /// Default.
+  /// Each piece draws itself on, as if by the same pen.
   trim,
 
-  /// Arriving pieces **scale in** from small → full about the glyph center — a
-  /// zoom/pop, not a dissolve.
+  /// Each piece grows to size as it fades in.
   scale,
 
-  /// Arriving pieces **flip in** via the constant-stroke 3D projector. The
-  /// original choreography (kept for when depth is wanted).
+  /// Each piece swings in from edge-on, in 3D and at a constant stroke.
   flip3d,
 }
 
-/// How a morph's LEAVING (source non-hero) contours disappear — the bits of the
-/// OLD glyph that aren't the source hero line. Decoupled from [MorphAssemble]
-/// (how the new glyph arrives) so entrance and exit choreograph independently.
+/// How the rest of the old icon leaves once its line has set off.
 enum MorphExit {
-  /// Leaving pieces **un-draw**: each retracts along its own length from its open
-  /// end (trim-path reversed), the pen lifting and pulling the ink back — the
-  /// temporal mirror of the target's [MorphAssemble.trim] draw-on. Not the
-  /// [fade] dissolve, which is gone from frame one: the ink retracts at its true
-  /// weight and only dissolves over the last of the exit
-  /// ([IconMorphPlan.exitFade]) — so the stroke lifts away instead of ending on
-  /// a round-cap dot. This is the default.
+  /// Each piece draws itself back off, and dissolves before what is left of it
+  /// is short enough to look like a dot.
   trim,
 
-  /// Leaving pieces **fade** their alpha to 0 — the original behavior, kept as an
-  /// escape hatch for pairs where an un-draw reads busy.
+  /// Each piece fades where it is.
   fade,
 
-  /// Leaving pieces **shrink** toward the glyph center while fading — a zoom-out.
+  /// Each piece shrinks as it fades.
   scale,
 }
 
-/// Recipe for a `IconicMorph` — how the source glyph becomes the target.
+/// How one icon becomes another as a single travelling line.
 ///
-/// The choreography the user feels — a travelling "worm", not a cross-fade:
-///  1. One real line of the SOURCE is the hero — e.g. the user's **shoulders
-///     arc**, picked by [sourceAnchor]. The worm rests on it.
-///  2. Its **head launches** along the line's own tangent and **flies a smooth
-///     quintic-Hermite curve** ([flightLaunch], [flightLand], [flightBow],
-///     [flightBias]) over to the entry of a real TARGET line — e.g. the face's
-///     **smile**, picked by [heroAnchor] — arriving along the target's tangent so
-///     it eases in, never cutting across.
-///  3. The worm **slides onto the target**, the tail catching up ([headLead])
-///     and drawing the smile on. Mechanically: a fixed-length window slides by
-///     arc length along one master path (source → flight → target).
-///  4. Meanwhile the source's other contours (the head ring) **leave** — by
-///     default they **un-draw / retract** ([MorphExit.trim]) rather than fade —
-///     and the target's others (brackets, eyes, nose) **draw on** ([MorphAssemble]
-///     — trim / scale / 3D flip), assembling the new icon around the line that
-///     travelled.
+///  1. One line of the first icon is the traveller. It is chosen by the engine,
+///     or by [sourceAnchor] or [sourceIndex].
+///  2. Its head leaves along its own direction and flies a smooth curve
+///     ([flightLaunch], [flightLand], [flightBow], [flightRunway]) to a line of
+///     the second icon, chosen likewise, or by [heroAnchor] or
+///     [heroTargetIndex].
+///  3. The tail catches up ([headLead]), and the line comes to rest as part of
+///     the new icon.
+///  4. Meanwhile the rest of the old icon leaves ([exit]) and the rest of the
+///     new one arrives ([assemble]).
 ///
-/// Everything is a tunable here so the SAME engine drives any pair of icons.
-/// This is pure data — the geometry it produces lives in `MorphGeometry`, the
-/// painting in `IconicMorphPainter`.
+/// The defaults make a good morph of any two icons. Name the lines when the
+/// story matters, as when a pair of shoulders should become a smile:
+///
+/// ```dart
+/// const IconMorphPlan(heroAnchor: Offset(12, 16))
+/// ```
+///
+/// Points and distances are on a 24-unit box, whatever box the SVG was drawn
+/// on.
 @immutable
 class IconMorphPlan {
+  /// A plan with the given settings.
   const IconMorphPlan({
     this.duration = IconMotion.iconMorph,
     this.curve = IconicEase.flight,
@@ -98,177 +87,126 @@ class IconMorphPlan {
     this.flipTarget = false,
   }) : assert(
          headLead >= 1,
-         'headLead must be >= 1 so the worm head never trails its tail '
-         '(headS < tailS makes the arc-length window degenerate).',
+         'headLead must be at least 1, or the tail would overtake the head',
        ),
-       assert(samples >= 2, 'samples must be >= 2 — a line needs two ends.');
+       assert(samples >= 2, 'a line needs two ends');
 
-  /// Total play time. Prefer [IconMotion] constants for consistent timing.
+  /// How long the morph takes.
   final Duration duration;
 
-  /// The worm's temporal ease — the velocity profile the head and tail ride
-  /// along the master path. Defaults to [IconicEase.flight] (peak velocity at
-  /// the first frame, long soft settle — the signature). Direction-aware: a
-  /// reverse play mirrors it so the worm still launches fast and lands slow
-  /// going backward. Swap in [IconicEase.snap] for a spring launch or any
-  /// [Curve] of your own.
+  /// How the line accelerates along its way. The default leaves at once and
+  /// settles slowly; [IconicEase.snap] springs instead.
   final Curve curve;
 
-  /// Points the hero source + target lines are each resampled to. More = a
-  /// smoother morph at a little more cost. >= 2.
+  /// How many points `MorphGeometry.resolveHeroLines` reports for each line. The
+  /// morph itself travels the curves and does not sample.
   final int samples;
 
-  /// Viewbox-space point used to pick the hero TARGET contour: the contour whose
-  /// centroid is nearest this anchor becomes the morph's destination line — e.g.
-  /// `Offset(12, 16)` for a mouth. Order-independent, so it's the robust selector.
+  /// Picks the line to land on: the piece of the second icon whose balance point
+  /// is nearest here.
   final Offset? heroAnchor;
 
-  /// Explicit hero target contour index — wins over [heroAnchor] when set.
+  /// Picks the line to land on by its place in the second icon's pieces. Wins
+  /// over [heroAnchor].
   final int? heroTargetIndex;
 
-  /// Viewbox-space point used to pick the hero SOURCE contour — the line that
-  /// morphs into the target. Defaults to the glyph's lower edge `Offset(12, 20)`,
-  /// e.g. the user's shoulders arc.
+  /// Picks the line that travels: the piece of the first icon whose balance
+  /// point is nearest here. The default is the lower edge of the icon.
   final Offset? sourceAnchor;
 
-  /// Explicit hero source contour index — wins over [sourceAnchor] when set.
+  /// Picks the line that travels by its place in the first icon's pieces. Wins
+  /// over [sourceAnchor].
   final int? sourceIndex;
 
-  /// **Launch breathing** — the quintic launch-velocity as a fraction of the
-  /// head→entry gap (≈0.15–0.9). Higher = the flight eases OUT more gradually off
-  /// the source tangent (a longer, gentler take-off runway).
+  /// How gradually the flight takes off, as a share of the distance it covers.
+  /// More carries it further in the direction it left before it turns.
   final double flightLaunch;
 
-  /// **Landing breathing** — the quintic landing-velocity as a fraction of the
-  /// gap (≈0.15–0.9). Higher = it eases IN more gradually onto the target tangent
-  /// (a longer, gentler touchdown). Split from [flightLaunch] so take-off and
-  /// landing can breathe independently.
+  /// How gradually it touches down, in the same way.
   final double flightLand;
 
-  /// **Lateral bow** — signed swing perpendicular to the head→entry chord, as a
-  /// fraction of the gap (≈ -0.8…0.8; 0 = no swing). When the two tangents
-  /// near-oppose, a straight flight has to reverse hard through the middle (the
-  /// "sharp turn"); a bow swings the whole path wide to ONE side instead, turning
-  /// that reversal into a single broad arc. Sign picks the side (CW vs CCW); you
-  /// own the magnitude so it never balloons. Added as a bump that's flat at both
-  /// ends, so it never disturbs the launch/landing tangents.
+  /// How far the flight swings out to one side, as a share of the distance it
+  /// covers. The sign chooses the side, and 0 flies the straightest way.
+  ///
+  /// Between two lines that face opposite ways, a flight with no bow has to
+  /// double back on itself in the middle.
   final double flightBow;
 
-  /// **Bow position** — where along the flight the [flightBow] hump peaks (0..1;
-  /// 0.5 = mid). Shift toward 0 to fatten the launch side, toward 1 the landing.
+  /// Where along the flight [flightBow] peaks, 0..1.
   final double flightBias;
 
-  /// **Runway** — a STRAIGHT breathing segment (viewBox units, e.g. ~20 at a 24
-  /// viewBox) along the tangent at EACH end before the curve is allowed to bend.
-  /// The launch leaves dead-straight for this far, then curves; the landing
-  /// arrives dead-straight for the last stretch. 0 = the curve bends immediately
-  /// off the tangent (no straight runway). Clamped to ≤ 45% of the head→entry gap.
+  /// How far the line runs dead straight at each end before the curve begins, in
+  /// viewBox units. Never more than 45% of the distance.
   final double flightRunway;
 
-  /// Whether the flight keeps to the icon's box.
+  /// Whether the engine may choose a gentler flight than the one described here
+  /// when that one would leave the icon's box or tie itself in a knot, as a
+  /// generous launch does between two lines that lie close together.
   ///
-  /// On by default: a launch, landing, bow and runway that would carry the line
-  /// outside are eased back together until they no longer do, so a morph never
-  /// draws over its neighbours. Turn it off to fly exactly what the plan says.
+  /// Turn it off to fly exactly these numbers.
   final bool flightContained;
 
-  /// How much the worm's head leads its tail in time (>1). 1 = head and tail
-  /// move together (it slides rigidly); higher = the head launches ahead and the
-  /// tail catches up, so the worm stretches out over the flight and draws the
-  /// target on as the tail lands.
+  /// How far ahead of the tail the head runs, at least 1. At 1 the line slides
+  /// along at its own length; higher stretches it out over the flight.
   final double headLead;
 
-  /// Window [0..headFade] over which the source's non-hero contours LEAVE as the
-  /// morph runs — it caps whichever [exit] choreography is active (un-draw, fade,
-  /// or shrink), NOT just a fade. Default 0.45; the trim un-draw then caps at 0.35
-  /// and fade/scale at 0.18, so a smaller headFade tightens the active exit.
+  /// The share of the timeline by which the rest of the old icon has left. Each
+  /// [exit] has a limit of its own, 0.45 for [MorphExit.trim] and 0.18 for the
+  /// others, and the smaller of the two applies.
   final double headFade;
 
-  /// When the target's non-hero contours start flipping in (0..1).
+  /// The point on the timeline at which the rest of the new icon starts to
+  /// arrive.
   final double flipStart;
 
-  /// Per-contour flip-in delay (auto-normalized to the contour count).
+  /// Delay from one arriving piece to the next. It shrinks to fit an icon of
+  /// many pieces.
   final double flipStagger;
 
-  /// **Pen-lift taper** (0..1) — the point in a leaving contour's exit after which
-  /// its STROKE WEIGHT starts easing down toward [taperFloor].
-  ///
-  /// **Inert unless [taperFloor] is lowered below 1**, which it is not by default:
-  /// weight modulation is per-contour, and a staggered exit therefore paints
-  /// neighbouring contours at different weights, so the glyph stops reading as
-  /// one balanced drawing. [exitFade] is the default vanish instead.
+  /// The point in a leaving piece's exit at which its line starts to thin.
+  /// Has no effect unless [taperFloor] is below 1.
   final double exitTaper;
 
-  /// **Dissolve span** (0..1) — a leaving contour's ALPHA fades to nothing over
-  /// the last `1 - exitFade` of the **whole animation**. **This is the whole
-  /// vanish.** Default 0.75 = a quarter of the morph, ≈160 ms at the default
-  /// [duration].
+  /// The point on the timeline measured back from which a leaving piece
+  /// dissolves: at 0.75 the dissolve lasts the remaining quarter, about 160 ms.
+  /// 1 turns it off.
   ///
-  /// Two things make it read as a fade rather than a cut, and both are easy to
-  /// get wrong:
-  ///
-  ///  * **It ends at the dot horizon**, not when the length runs out — the
-  ///    moment this contour's shrinking ink would stop reading as a line and
-  ///    start reading as a round-cap dot. Nothing is drawn past that. Fade to
-  ///    the end of the exit instead and the dot is still on screen at 30–70%
-  ///    alpha. The span is therefore honoured but slid earlier, per contour, by
-  ///    that contour's own length.
-  ///  * **It is measured in real time, not in exit progress.** Progress is
-  ///    smoothstepped across the contour's window, so a quarter of *progress*
-  ///    lands where the smoothstep is moving fastest — 43 ms, under three
-  ///    frames. A quarter of the *timeline* is 160 ms.
-  ///
-  /// Alpha, not weight, is what can remove a stroke without unbalancing the
-  /// glyph — see [taperFloor]. 1 = no fade (a hard cut when the length runs out).
+  /// It always ends just before the piece would be too short to read as a line,
+  /// so there is never a last dot left to blink out.
   final double exitFade;
 
-  /// **Emergence span** (0..1) — the share of an arriving contour's own draw
-  /// over which its ALPHA ramps from nothing to full. The mirror of [exitFade].
-  ///
-  /// Default 0.35 ≈ 100 ms at the default [duration]. Without it a drawing-on
-  /// piece is fully opaque from its first pixel: the ink pops into existence and
-  /// only then draws, which reads as a hard edge exactly the way an unfaded
-  /// exit does. It finishes at a third of the draw, so the piece is at full
-  /// strength long before the trim reaches the end. 0 = no fade in.
+  /// The share of its own draw an arriving piece takes to fade in. 0 turns it
+  /// off, and each piece then starts on a dot.
   final double assembleFade;
 
-  /// **Ink floor** (0..1) — how thin a taper may ever take the stroke, at either
-  /// end. **Default 1: stroke weight is never touched.**
+  /// How thin a line may get as it leaves or arrives, as a share of its width.
   ///
-  /// Lower it (e.g. 0.5) for a deliberate pen-lift, which enables [exitTaper],
-  /// [assembleTaper] AND the engine's no-dot clamp together. There is no middle
-  /// setting where weight is modulated only for degenerate geometry: either ink
-  /// keeps its weight everywhere, or the taper owns it.
+  /// 1, the default, never thins it. Pieces leave one after another, so thinning
+  /// them would show neighbours at different weights, and the icon would stop
+  /// looking like one drawing. Below 1 also turns on [exitTaper] and
+  /// [assembleTaper].
   final double taperFloor;
 
-  /// **Nib press-down** (0..1) — the fraction of an arriving contour's draw-on
-  /// ([MorphAssemble.trim]) over which its stroke weight ramps from [taperFloor]
-  /// up to full, the mirror of [exitTaper]. Like it, **inert unless [taperFloor]
-  /// is lowered below 1**. Default 0.18.
+  /// The share of its own draw over which an arriving piece's line reaches full
+  /// width. Has no effect unless [taperFloor] is below 1.
   final double assembleTaper;
 
-  /// 3D perspective strength for the flip-in (used only when [assemble] is
-  /// [MorphAssemble.flip3d]; see `Projector3D`).
+  /// Perspective strength for [MorphAssemble.flip3d]; see
+  /// `Projector3D.perspective`.
   final double perspective;
 
-  /// How the ARRIVING (target) non-hero contours assemble — [MorphAssemble.trim]
-  /// (draw-on, the default), [MorphAssemble.scale] (zoom in), or
-  /// [MorphAssemble.flip3d] (the 3D flip). Governs the NEW glyph only.
+  /// How the rest of the new icon arrives.
   final MorphAssemble assemble;
 
-  /// How the LEAVING (source) non-hero contours disappear — [MorphExit.trim]
-  /// (un-draw / retract, the default), [MorphExit.fade] (alpha fade), or
-  /// [MorphExit.scale] (shrink + fade). Governs the OLD glyph only, independent
-  /// of [assemble].
+  /// How the rest of the old icon leaves.
   final MorphExit exit;
 
-  /// Reverse the resolved SOURCE hero line (swap its head/tail) AFTER the default
-  /// "head on the right" orientation — so the worm launches from the other end of
-  /// the source line. Use per-direction when the default end reads wrong.
+  /// Sends the line off from its other end. By default an open line leaves from
+  /// its right-hand end. On a ring, sends it round the other way.
   final bool flipSource;
 
-  /// Reverse the resolved TARGET hero line (swap entry/head) AFTER the default
-  /// "entry on the left" orientation — so the worm lands lying the other way.
+  /// Lands the line the other way round. By default it joins an open line at the
+  /// left-hand end.
   final bool flipTarget;
 
   /// Whether the plan leaves it to the engine which lines travel: it names
@@ -284,17 +222,15 @@ class IconMorphPlan {
   /// The default [sourceAnchor]: the lower edge of the icon.
   static const Offset kSourceAnchor = Offset(12, 20);
 
-  /// Which target contour the source morphs INTO.
+  /// The place in [targets] of the line to land on.
   int resolveHeroTarget(List<IconContour> targets) =>
       _pick(targets, heroAnchor, heroTargetIndex);
 
-  /// Which source contour is the one that morphs (the rest fade out).
+  /// The place in [sources] of the line that travels.
   int resolveSource(List<IconContour> sources) =>
       _pick(sources, sourceAnchor, sourceIndex);
 
-  /// Returns a copy with selected fields overridden. Useful for tuning a base
-  /// plan without mutating it — e.g. a slider can override [flightBow] while
-  /// keeping all other fields from the original.
+  /// A copy with the given settings changed.
   IconMorphPlan copyWith({
     Duration? duration,
     Curve? curve,
@@ -336,6 +272,7 @@ class IconMorphPlan {
     flightBow: flightBow ?? this.flightBow,
     flightBias: flightBias ?? this.flightBias,
     flightRunway: flightRunway ?? this.flightRunway,
+    flightContained: flightContained ?? this.flightContained,
     headLead: headLead ?? this.headLead,
     headFade: headFade ?? this.headFade,
     flipStart: flipStart ?? this.flipStart,
@@ -352,9 +289,6 @@ class IconMorphPlan {
     flipTarget: flipTarget ?? this.flipTarget,
   );
 
-  // Value equality so that a copyWith producing identical fields compares == the
-  // original — allowing the morph to skip the geometry recompute when nothing
-  // actually changed.
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -387,9 +321,7 @@ class IconMorphPlan {
           other.flipSource == flipSource &&
           other.flipTarget == flipTarget;
 
-  // hashAll, not Object.hash: the field list is past that helper's 20-argument
-  // ceiling, and a silently truncated hash would let two plans that differ only
-  // in a late field collide.
+  // Past the twenty values Object.hash takes.
   @override
   int get hashCode => Object.hashAll([
     duration,
@@ -404,6 +336,7 @@ class IconMorphPlan {
     flightBow,
     flightBias,
     flightRunway,
+    flightContained,
     headLead,
     headFade,
     flipStart,
@@ -420,9 +353,8 @@ class IconMorphPlan {
     flipTarget,
   ]);
 
-  /// Pick a contour by explicit [index] (wins), else nearest-centroid to
-  /// [anchor], else the longest OPEN contour (closed rings de-weighted so a
-  /// frame doesn't win).
+  /// By [index] if there is one, else nearest to [anchor], else the longest,
+  /// with rings marked down so that a frame does not win by default.
   static int _pick(List<IconContour> cs, Offset? anchor, int? index) {
     if (cs.isEmpty) return 0;
     if (index != null) return index.clamp(0, cs.length - 1);

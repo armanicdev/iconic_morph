@@ -11,12 +11,13 @@ import 'package:iconic_morph/src/stroke_taper.dart';
 ///    must lose weight as it loses length, and
 ///  * `Paint.strokeWidth = 0` is Skia's HAIRLINE mode (a 1px line), not
 ///    invisibility — so a spent stroke must be skipped, never drawn at width 0.
-Paint _base({double width = kIconStrokeWidth}) => Paint()
-  ..style = PaintingStyle.stroke
-  ..strokeWidth = width
-  ..strokeCap = StrokeCap.round
-  ..strokeJoin = StrokeJoin.round
-  ..color = const Color(0xFF000000);
+Paint _base({double width = kIconStrokeWidth}) =>
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..color = const Color(0xFF000000);
 
 void main() {
   group('StrokeTaper weight — off by default (glyph balance)', () {

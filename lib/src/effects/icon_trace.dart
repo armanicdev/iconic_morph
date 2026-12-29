@@ -109,11 +109,14 @@ class IconTrace extends IconEffect with IconEffectEquality {
     for (var k = 0; k < bands; k++) {
       final from = head - tail * (1 - math.sqrt(k / bands));
       final to = head - tail * (1 - math.sqrt((k + 1) / bands));
-      paint.color = Color.lerp(
-        ink,
-        glow.withValues(alpha: ink.a),
-        intensity * strength * (k + 1) / bands,
-      )!;
+      final lit = intensity * strength * (k + 1) / bands;
+      paint.color = Color.from(
+        alpha: ink.a,
+        red: ink.r + (glow.r - ink.r) * lit,
+        green: ink.g + (glow.g - ink.g) * lit,
+        blue: ink.b + (glow.b - ink.b) * lit,
+        colorSpace: ink.colorSpace,
+      );
       final leading = k == bands - 1;
       _stroke(
         canvas,

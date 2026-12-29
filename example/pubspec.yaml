@@ -1,21 +1,19 @@
 name: iconic_morph_example
-description: A tiny showcase for the iconic_morph package — the bundled user →
-  face → lock morph, a static icon, and an animated 3D unlock spin.
-publish_to: 'none'
-version: 1.0.0+1
+description: A gallery of everything iconic_morph does.
+publish_to: none
+version: 1.0.0
 
 environment:
-  sdk: ^3.10.0
-  flutter: '>=3.24.0'
+  sdk: ^3.7.0
+  flutter: '>=3.29.0'
 
 dependencies:
   flutter:
     sdk: flutter
-  # The package under test, by path — the ONLY dependency (it pulls in nothing
-  # beyond Flutter).
   iconic_morph:
     path: ../
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  flutter_lints: ^5.0.0

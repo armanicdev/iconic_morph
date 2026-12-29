@@ -1,36 +1,35 @@
+/// @docImport 'morph/morph_hero.dart';
+/// @docImport 'morph/morph_sequence.dart';
+library;
+
 import 'package:flutter/widgets.dart';
 
 import 'icon_effect.dart';
 import 'morph/morph_plan.dart';
 
-/// A declarative animation profile for ONE icon — how it **introduces** itself,
-/// how it **idles** at rest, and the plan other glyphs use to **morph into** it.
+/// How one icon behaves wherever it appears: how it makes its entrance, what it
+/// does at rest, and how others morph into it.
 ///
-/// Pure, immutable data. Bind it to an icon once in [IconAnimations] and every
-/// animated-icon widget (`IconicMorphHero`, `IconicMorphSequence`) can resolve the right
-/// behaviour for that glyph without bespoke per-screen wiring — the icon carries
-/// its own animation identity. Leave a field null to mean "no intro / still idle"
-/// and the widgets fall back to their own defaults.
+/// Register it once with [IconAnimations] and [IconicMorphSequence] follows it.
 @immutable
 class IconAnimationProfile {
+  /// A profile with the given behaviour.
   const IconAnimationProfile({
     this.intro,
     this.idle,
     this.morphInto = const IconMorphPlan(),
   });
 
-  /// Effect for the FIRST appearance (e.g. a draw-on, a 3D tumble). Null = appear
-  /// straight into idle/still.
+  /// Played when the icon first appears, or null to simply be there.
   final IconEffect? intro;
 
-  /// Looping "alive" effect at rest (e.g. a subtle tilt, a blink). Null = still.
+  /// Played while it rests, or null to stay still.
   final IconEffect? idle;
 
-  /// The [IconMorphPlan] used when another glyph morphs INTO this icon — anchors
-  /// and flight tuned for this destination (e.g. a `heroAnchor` on a smile so a
-  /// line lands on the mouth). Defaults to a plain plan.
+  /// How other icons morph into this one.
   final IconMorphPlan morphInto;
 
+  /// A copy with the given behaviour changed.
   IconAnimationProfile copyWith({
     IconEffect? intro,
     IconEffect? idle,
@@ -40,12 +39,20 @@ class IconAnimationProfile {
     idle: idle ?? this.idle,
     morphInto: morphInto ?? this.morphInto,
   );
+
+  @override
+  bool operator ==(Object other) =>
+      other is IconAnimationProfile &&
+      other.intro == intro &&
+      other.idle == idle &&
+      other.morphInto == morphInto;
+
+  @override
+  int get hashCode => Object.hash(intro, idle, morphInto);
 }
 
-/// The central, declarative registry binding icons → [IconAnimationProfile].
+/// Which icon behaves how, for the whole app.
 ///
-/// Register an icon's animation identity once (typically at app start) and any
-/// animated-icon widget resolves intro/idle/morph for it automatically:
 /// ```dart
 /// IconAnimations.registerAll({
 ///   MorphIcons.face: const IconAnimationProfile(
@@ -55,38 +62,39 @@ class IconAnimationProfile {
 ///   MorphIcons.lock: const IconAnimationProfile(intro: IconSpin3D.unlock()),
 /// });
 /// ```
-/// This is what makes the engine *scalable*: applying a polished idle/morph to a
-/// new glyph is a one-line registration, not a new widget. Unregistered icons
-/// resolve to [fallback] (a plain, still profile by default — override it to give
-/// every glyph a baseline idle).
-class IconAnimations {
-  IconAnimations._();
+///
+/// [IconicMorphSequence] looks here. With [IconicMorphHero], pass on what you
+/// need: `idleBuilder: IconAnimations.idleFor`.
+abstract final class IconAnimations {
+  static final Map<String, IconAnimationProfile> _profiles =
+      <String, IconAnimationProfile>{};
 
-  static final Map<String, IconAnimationProfile> _profiles = {};
-
-  /// Profile returned for any unregistered icon. Override to set an app-wide
-  /// baseline (e.g. a shared subtle idle on every glyph).
+  /// The behaviour of any icon that has none of its own.
   static IconAnimationProfile fallback = const IconAnimationProfile();
 
-  /// Bind one icon to a profile (overwrites any existing).
+  /// Gives [icon] a [profile], replacing any it had.
   static void register(String icon, IconAnimationProfile profile) =>
       _profiles[icon] = profile;
 
-  /// Bind many at once — the idiomatic "configure at app start" call.
+  /// Gives many icons theirs at once, typically as the app starts.
   static void registerAll(Map<String, IconAnimationProfile> profiles) =>
       _profiles.addAll(profiles);
 
-  /// Clear all registrations (mainly for tests).
+  /// Forgets every registration. Mostly for tests.
   static void reset() => _profiles.clear();
 
-  /// Whether [icon] has an explicit profile.
+  /// Whether [icon] has a profile of its own.
   static bool has(String icon) => _profiles.containsKey(icon);
 
-  /// The profile for [icon], or [fallback] if none is registered.
+  /// The profile of [icon], or [fallback].
   static IconAnimationProfile of(String icon) => _profiles[icon] ?? fallback;
 
-  /// Convenience resolvers used by the widgets.
+  /// What [icon] does at rest.
   static IconEffect? idleFor(String icon) => of(icon).idle;
+
+  /// How [icon] first appears.
   static IconEffect? introFor(String icon) => of(icon).intro;
+
+  /// How other icons morph into [icon].
   static IconMorphPlan planFor(String icon) => of(icon).morphInto;
 }

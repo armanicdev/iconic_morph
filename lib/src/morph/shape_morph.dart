@@ -164,9 +164,9 @@ class ShapeMorphPair {
       final partner = left.reduce(
         (x, y) =>
             (y.centroid - c.centroid).distanceSquared <
-                (x.centroid - c.centroid).distanceSquared
-            ? y
-            : x,
+                    (x.centroid - c.centroid).distanceSquared
+                ? y
+                : x,
       );
       left.remove(partner);
       lines.add(
@@ -430,9 +430,9 @@ class ShapeMorphGeometry {
       pieces.reduce(
         (a, b) =>
             (b.centroid - anchor).distanceSquared <
-                (a.centroid - anchor).distanceSquared
-            ? b
-            : a,
+                    (a.centroid - anchor).distanceSquared
+                ? b
+                : a,
       );
 }
 
@@ -617,8 +617,12 @@ class ShapeMorphPainter extends CustomPainter {
 /// little in common, see [IconicMorph].
 ///
 /// ```dart
-/// IconicShapeMorph('assets/icons/heart.svg', 'assets/icons/heart-solid.svg',
-///     reverse: !liked, colorEnd: const Color(0xFFE11D48))
+/// IconicShapeMorph.toggle(
+///   off: 'assets/icons/heart.svg',
+///   on: 'assets/icons/heart_solid.svg',
+///   isOn: liked,
+///   colorEnd: const Color(0xFFE11D48),
+/// )
 /// ```
 ///
 /// Under reduced motion the second icon is simply shown.
@@ -643,7 +647,35 @@ class IconicShapeMorph extends StatefulWidget {
     this.strokeWidth,
     this.semanticLabel,
     this.onEnd,
-  });
+  }) : _isToggle = false;
+
+  /// An icon with two states: [off], and [on] while [isOn] is true. It morphs
+  /// whenever that changes, and turns round in mid-air if it changes back.
+  ///
+  /// The colours belong to the states: [color] and [chromeColor] to [off],
+  /// [colorEnd] and [chromeColorEnd] to [on].
+  const IconicShapeMorph.toggle({
+    super.key,
+    required String off,
+    required String on,
+    required bool isOn,
+    this.spec = const ShapeMorphSpec(),
+    this.size = 24,
+    this.color,
+    this.colorEnd,
+    this.chromeColor,
+    this.chromeColorEnd,
+    this.duration = IconMotion.shapeMorph,
+    this.strokeWidth,
+    this.semanticLabel,
+    this.onEnd,
+  }) : from = off,
+       to = on,
+       reverse = !isOn,
+       autoplay = false,
+       controller = null,
+       scrub = null,
+       _isToggle = true;
 
   /// The icon to start from.
   final String from;
@@ -680,8 +712,11 @@ class IconicShapeMorph extends StatefulWidget {
   /// Whether to play the morph backwards, from [to] to [from].
   ///
   /// Changing this on a morph that is already on screen turns it round from
-  /// wherever it is, which makes a two-state icon of it.
+  /// wherever it is. For an icon that stands for a state, see
+  /// [IconicShapeMorph.toggle].
   final bool reverse;
+
+  final bool _isToggle;
 
   /// Holds the morph at this point, 0..1, instead of playing it.
   final double? scrub;
@@ -722,6 +757,8 @@ class _IconicShapeMorphState extends State<IconicShapeMorph>
   bool get isReady => _geometry != null;
   @override
   bool get runsBackwards => widget.reverse;
+  @override
+  bool get isToggle => widget._isToggle;
   @override
   bool get isScrubbed => widget.scrub != null;
   @override
@@ -774,10 +811,12 @@ class _IconicShapeMorphState extends State<IconicShapeMorph>
     final geometry = _geometry;
     final color = widget.color ?? ambientInk(context);
     if (geometry == null) {
+      // The one it is about to show.
+      final far = widget.reverse != widget._isToggle;
       return IconImage.asset(
-        widget.reverse ? widget.to : widget.from,
+        far ? widget.to : widget.from,
         size: widget.size,
-        color: widget.reverse ? widget.colorEnd ?? color : color,
+        color: far ? widget.colorEnd ?? color : color,
         strokeWidth: widget.strokeWidth,
         semanticLabel: widget.semanticLabel,
       );
@@ -788,9 +827,8 @@ class _IconicShapeMorphState extends State<IconicShapeMorph>
       label: widget.semanticLabel,
       painter: ShapeMorphPainter(
         geometry: geometry,
-        animation: scrub == null
-            ? clock
-            : AlwaysStoppedAnimation<double>(scrub),
+        animation:
+            scrub == null ? clock : AlwaysStoppedAnimation<double>(scrub),
         color: color,
         colorEnd: widget.colorEnd,
         chromeColor: widget.chromeColor,

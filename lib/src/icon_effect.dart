@@ -114,9 +114,10 @@ Paint tintStroke(
   if (a >= 1.0 && !moves) return base;
   // The moved colour keeps whatever alpha it ends up with: a translucent glow
   // should stay translucent.
-  final color = moves
-      ? Color.lerp(base.color, toward, towardT.clamp(0.0, 1.0))!
-      : base.color;
+  final color =
+      moves
+          ? Color.lerp(base.color, toward, towardT.clamp(0.0, 1.0))!
+          : base.color;
   return Paint.from(base)
     ..color = color.withValues(alpha: (color.a * a).clamp(0.0, 1.0));
 }

@@ -1,5 +1,12 @@
+/// @docImport 'effects/icon_detail_spin.dart';
+/// @docImport 'effects/icon_grid_pop.dart';
+/// @docImport 'effects/icon_spin3d.dart';
+library;
+
 import 'dart:math' as math;
 import 'dart:ui';
+
+import 'package:flutter/foundation.dart' show internal;
 
 /// Which way a glyph tumbles in depth.
 enum Spin3DAxis {
@@ -103,6 +110,7 @@ class Projector3D {
   final Spin3DAxis axis;
 
   /// The view of a glyph turned by [angle] about the middle of its box.
+  @internal
   PlaneView viewAt(double angle, double center) => PlaneView.turned(
     Offset(center, center),
     angleX: axis == Spin3DAxis.horizontal ? angle : 0,

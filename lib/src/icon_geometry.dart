@@ -120,22 +120,22 @@ class IconGeometry {
   static List<T> _ranked<T>(List<T> items, int Function(T, T) compare) {
     // Dart's sort is not stable, and two pieces level with each other should
     // keep the order they were drawn in.
-    final order = List<int>.generate(items.length, (i) => i)
-      ..sort((a, b) {
-        final d = compare(items[a], items[b]);
-        return d != 0 ? d : a.compareTo(b);
-      });
+    final order = List<int>.generate(items.length, (i) => i)..sort((a, b) {
+      final d = compare(items[a], items[b]);
+      return d != 0 ? d : a.compareTo(b);
+    });
     return <T>[for (final i in order) items[i]];
   }
 
   /// A pen for drawing this icon: its own caps and joins, in [color], with
   /// lines [strokeWidth] wide or as wide as the SVG drew them.
-  Paint pen(Color color, [double? strokeWidth]) => Paint()
-    ..color = color
-    ..style = _style
-    ..strokeWidth = strokeWidth ?? this.strokeWidth
-    ..strokeCap = strokeCap
-    ..strokeJoin = strokeJoin;
+  Paint pen(Color color, [double? strokeWidth]) =>
+      Paint()
+        ..color = color
+        ..style = _style
+        ..strokeWidth = strokeWidth ?? this.strokeWidth
+        ..strokeCap = strokeCap
+        ..strokeJoin = strokeJoin;
 
   /// Paints the settled icon with [pen], faded to [alpha]: fills filled,
   /// strokes stroked, each at its authored weight and opacity.
@@ -412,9 +412,10 @@ class IconGeometry {
         fill: shape.fill,
         stroke: shape.stroke,
         evenOdd: shape.evenOdd,
-        weight: shape.stroke && width > 0
-            ? (shape.strokeWidth ?? 2 / fit) / width
-            : 1,
+        weight:
+            shape.stroke && width > 0
+                ? (shape.strokeWidth ?? 2 / fit) / width
+                : 1,
         opacity: shape.opacity,
         cap: StrokeCap.values[shape.cap.index],
         join: StrokeJoin.values[shape.join.index],

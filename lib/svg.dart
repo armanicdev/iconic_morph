@@ -1,22 +1,16 @@
-/// # iconic_morph — SVG path reader
+/// The SVG path reader behind `iconic_morph`, on its own.
 ///
-/// The zero-dependency SVG path-data reader that backs the whole engine, exposed
-/// as its own entry point for direct use. Turn a `<path d="…">` string into
-/// `moveTo` / `lineTo` / `cubicTo` / `close` calls on your own [SvgPathSink] —
-/// relative coordinates, smooth and quadratic curves, and elliptical arcs are all
-/// normalized down to absolute cubics. No pub dependency, no `flutter_svg`, no
-/// async decode.
-///
-/// This is a deliberately separate library from the main `iconic_morph.dart`
-/// barrel: the barrel is the curated icon-animation API (morph, spin, draw-on),
-/// while this is the low-level parser for consumers that just want the reader.
+/// It turns the value of a `<path d="…">` attribute into moveTo / lineTo /
+/// cubicTo / close calls on a sink of yours. Relative coordinates, smooth and
+/// quadratic curves and elliptical arcs all arrive as absolute lines and cubics.
+/// Pure Dart: no Flutter, no `dart:ui`, no dependencies.
 ///
 /// ```dart
 /// import 'dart:ui';
 /// import 'package:iconic_morph/svg.dart';
 ///
-/// class _ToPath extends SvgPathSink {
-///   _ToPath(this.path);
+/// class ToPath extends SvgPathSink {
+///   ToPath(this.path);
 ///   final Path path;
 ///   @override void moveTo(double x, double y) => path.moveTo(x, y);
 ///   @override void lineTo(double x, double y) => path.lineTo(x, y);
@@ -26,8 +20,11 @@
 /// }
 ///
 /// final path = Path();
-/// parseSvgPathData('M4 12 A 8 8 0 0 1 20 12', _ToPath(path));
+/// parseSvgPathData('M4 12A8 8 0 0 1 20 12', ToPath(path));
 /// ```
+///
+/// Kept apart from the main library so that code which only wants the reader
+/// does not bring the animations with it.
 library;
 
-export 'src/svg/svg_path.dart' show parseSvgPathData, SvgPathSink;
+export 'src/svg/svg_path.dart' show SvgPathSink, parseSvgPathData;

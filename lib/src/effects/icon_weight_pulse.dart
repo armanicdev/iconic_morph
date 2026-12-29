@@ -67,9 +67,10 @@ class IconWeightPulse extends IconEffect with IconEffectEquality {
   ) {
     // A ping-pong loop comes back by itself; a single pulse has to go up and
     // down in one pass.
-    final pulse = loops && autoReverse
-        ? IconicEase.glide.transform(t)
-        : math.sin(math.pi * t);
+    final pulse =
+        loops && autoReverse
+            ? IconicEase.glide.transform(t)
+            : math.sin(math.pi * t);
     final c = size.width / 2;
     canvas.save();
     canvas.translate(c, c);

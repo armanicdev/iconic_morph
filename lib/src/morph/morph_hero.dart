@@ -347,31 +347,32 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
     return iconCanvas(
       size: widget.size,
       label: widget.semanticLabel,
-      painter: geometry == null
-          ? null
-          : trip != null
-          ? IconicMorphPainter(
-              geom: trip.route,
-              plan: trip.plan,
-              color: color,
-              progress: _clock,
-              reverse: trip.back,
-              strokeWidth: widget.strokeWidth,
-              motionBlur: widget.motionBlur,
-            )
-          : effect != null
-          ? IconEffectPainter(
-              effect: effect,
-              geom: geometry,
-              color: color,
-              progress: _clock,
-              strokeWidth: widget.strokeWidth,
-            )
-          : StillIconPainter(
-              geometry: geometry,
-              color: color,
-              strokeWidth: widget.strokeWidth,
-            ),
+      painter:
+          geometry == null
+              ? null
+              : trip != null
+              ? IconicMorphPainter(
+                geom: trip.route,
+                plan: trip.plan,
+                color: color,
+                progress: _clock,
+                reverse: trip.back,
+                strokeWidth: widget.strokeWidth,
+                motionBlur: widget.motionBlur,
+              )
+              : effect != null
+              ? IconEffectPainter(
+                effect: effect,
+                geom: geometry,
+                color: color,
+                progress: _clock,
+                strokeWidth: widget.strokeWidth,
+              )
+              : StillIconPainter(
+                geometry: geometry,
+                color: color,
+                strokeWidth: widget.strokeWidth,
+              ),
     );
   }
 }
