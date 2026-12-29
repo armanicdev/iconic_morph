@@ -276,6 +276,82 @@ void main() {
     });
   });
 
+  group('solids', () {
+    IconGeometry solid(String d) => IconGeometry.parse(
+      '<svg viewBox="0 0 24 24"><path fill="red" fill-rule="evenodd" '
+      'd="$d"/></svg>',
+    );
+    // Two round windows, side by side and one above the other.
+    final beside = solid(
+      'M2 2h20v20H2ZM5 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0ZM13 12a3 3 0 1 0 6 0 3 3 '
+      '0 1 0-6 0Z',
+    );
+    final stacked = solid(
+      'M2 2h20v20H2ZM9 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0ZM9 17a3 3 0 1 0 6 0 3 3 0 '
+      '1 0-6 0Z',
+    );
+    final one = solid('M2 2h20v20H2ZM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z');
+    const window = math.pi * 3 * 3 * 16; // in pixels, at four to the unit
+
+    testWidgets('windows slide to windows and stay open on the way', (
+      tester,
+    ) async {
+      const whole = 80.0 * 80;
+      for (var i = 1; i < 8; i++) {
+        final ink = await inkOf(tester, shape(beside, stacked, i / 8));
+        expect(ink.amount, closeTo(whole - 2 * window, 40), reason: '$i/8');
+      }
+    });
+
+    testWidgets('a window opens where there was none', (tester) async {
+      var before = double.infinity;
+      for (final t in <double>[0, 0.25, 0.5, 0.75, 1]) {
+        final ink = await inkOf(tester, shape(one, stacked, t));
+        expect(ink.amount, lessThan(before));
+        before = ink.amount;
+      }
+    });
+
+    testWidgets('one with no counterpart grows out of its own middle', (
+      tester,
+    ) async {
+      final single = solid('M3 3h6v6H3Z');
+      final pair = solid('M3 3h6v6H3ZM15 15h6v6h-6Z');
+      final g = ShapeMorphGeometry.build(single, pair, const ShapeMorphSpec());
+      expect(g.enters, hasLength(1));
+      final half = await inkOf(tester, shape(single, pair, 0.8));
+      expect(half.at(72, 72), greaterThan(0.3), reason: 'its middle');
+      expect(half.at(61, 61), 0, reason: 'its corner is not there yet');
+      // And the same way back.
+      final back = await inkOf(tester, shape(pair, single, 0.2));
+      expect(back.at(72, 72), greaterThan(0.3));
+      expect(back.at(61, 61), 0);
+    });
+  });
+
+  test('every setting counts when specs are compared', () {
+    ShapeMorphSpec paired(double x) => ShapeMorphSpec(
+      pairs: <(Offset, Offset)>[(Offset(x, 2), const Offset(3, 4))],
+    );
+    expect(paired(1), paired(1));
+    expect(paired(1).hashCode, paired(1).hashCode);
+    final all = <ShapeMorphSpec>{
+      const ShapeMorphSpec(),
+      paired(1),
+      paired(2),
+      const ShapeMorphSpec(autoPair: false),
+      const ShapeMorphSpec(samples: 9),
+      const ShapeMorphSpec(stillTolerance: 9),
+      const ShapeMorphSpec(outShare: 0.9),
+      const ShapeMorphSpec(inStart: 0.9),
+      const ShapeMorphSpec(stagger: 0.9),
+      const ShapeMorphSpec(exitFadeStart: 0.9),
+      const ShapeMorphSpec(curve: Curves.linear),
+      const ShapeMorphSpec(colorCurve: Curves.linear),
+    };
+    expect(all, hasLength(12));
+  });
+
   group('choosing what becomes what', () {
     test('a menu gives up its middle bar to become a cross', () {
       final menu = icons['menu']!;
@@ -362,6 +438,38 @@ void main() {
           }
         }
       }
+    });
+
+    testWidgets('closes its gaps on the way back', (tester) async {
+      // Without the slash, so that the outline is all there is to see.
+      final broken = lines(
+        'M6 17V9a6 6 0 0 1 .5-2.4M9 3.8a6 6 0 0 1 9 5.2v4M14 17H6M10 21h4',
+      );
+      final whole = (await inkOf(tester, still(on))).amount;
+      var before = 0.0;
+      for (final t in <double>[0, 0.4, 0.55, 0.7, 0.85, 1]) {
+        final ink = await inkOf(tester, shape(broken, on, t));
+        expect(ink.amount, greaterThanOrEqualTo(before - 1e-6));
+        before = ink.amount;
+      }
+      expect(before, closeTo(whole, 1));
+    });
+
+    testWidgets('holds together across the place a ring was started', (
+      tester,
+    ) async {
+      // The ring starts at three o'clock, and what is left of it runs over that.
+      final ring = lines('M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z');
+      final arc = lines('M12 3A9 9 0 0 1 12 21');
+      final g = ShapeMorphGeometry.build(ring, arc, const ShapeMorphSpec());
+      expect(g.gaps, hasLength(1));
+      for (final t in <double>[0, 0.3, 0.6, 1]) {
+        final ink = await inkOf(tester, shape(ring, arc, t));
+        expect(ink.at(84, 48), 1, reason: 'no seam at $t');
+      }
+      final open = await inkOf(tester, shape(ring, arc, 0.999));
+      final done = await inkOf(tester, still(arc));
+      expect(open.differenceFrom(done), lessThan(0.01));
     });
 
     test('a line that merely crosses another is not a part of it', () {

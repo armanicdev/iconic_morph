@@ -139,6 +139,56 @@ void main() {
       );
     });
 
+    test('a ring that was named goes round the way it is told', () {
+      final ring = lines('M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z');
+      final bar = lines('M4 20h16');
+      const plan = IconMorphPlan(sourceIndex: 0, heroTargetIndex: 0);
+      void same(List<Offset> a, Iterable<Offset> b) {
+        for (final (i, p) in b.indexed) {
+          expect((a[i] - p).distance, lessThan(1e-6), reason: 'point $i');
+        }
+      }
+
+      for (final other in <IconGeometry>[bar, ring]) {
+        final out = MorphGeometry.resolveHeroLines(ring, other, plan);
+        final outFlipped = MorphGeometry.resolveHeroLines(
+          ring,
+          other,
+          plan.copyWith(flipSource: true),
+        );
+        same(outFlipped.src, out.src.reversed);
+        same(outFlipped.dst, out.dst);
+
+        final into = MorphGeometry.resolveHeroLines(other, ring, plan);
+        final intoFlipped = MorphGeometry.resolveHeroLines(
+          other,
+          ring,
+          plan.copyWith(flipTarget: true),
+        );
+        same(intoFlipped.src, into.src);
+        same(intoFlipped.dst, into.dst.reversed);
+      }
+    });
+
+    testWidgets('can show where the line is heading, to tune a plan by', (
+      tester,
+    ) async {
+      final from = icons['menu']!, to = icons['heart']!;
+      const plan = IconMorphPlan();
+      Future<Ink> ink({required bool debug}) => inkOf(
+        tester,
+        IconicMorphPainter(
+          geom: MorphGeometry.build(from, to, plan),
+          plan: plan,
+          color: black,
+          progress: const AlwaysStoppedAnimation<double>(0.1),
+          debugTangents: debug,
+        ),
+      );
+      final plain = await ink(debug: false), marked = await ink(debug: true);
+      expect(marked.amount, greaterThan(plain.amount));
+    });
+
     test('left to itself it picks lines worth watching, not dots', () {
       final alert = lines(
         'M12 8v4M12 16h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
@@ -253,6 +303,41 @@ void main() {
       expect(plan.copyWith(headLead: 3), isNot(plan));
       expect(plan.copyWith(flightContained: false), isNot(plan));
       expect(plan.copyWith(headLead: 3).flightBow, 0.3);
+    });
+
+    test('every setting counts when plans are compared, and copies', () {
+      const plan = IconMorphPlan();
+      final all = <IconMorphPlan>{
+        plan,
+        plan.copyWith(duration: Duration.zero),
+        plan.copyWith(curve: Curves.linear),
+        plan.copyWith(samples: 9),
+        plan.copyWith(heroAnchor: Offset.zero),
+        plan.copyWith(heroTargetIndex: 9),
+        plan.copyWith(sourceAnchor: Offset.zero),
+        plan.copyWith(sourceIndex: 9),
+        plan.copyWith(flightLaunch: 9),
+        plan.copyWith(flightLand: 9),
+        plan.copyWith(flightBow: 9),
+        plan.copyWith(flightBias: 9),
+        plan.copyWith(flightRunway: 9),
+        plan.copyWith(flightContained: false),
+        plan.copyWith(headLead: 9),
+        plan.copyWith(headFade: 9),
+        plan.copyWith(flipStart: 9),
+        plan.copyWith(flipStagger: 9),
+        plan.copyWith(exitTaper: 9),
+        plan.copyWith(exitFade: 9),
+        plan.copyWith(assembleFade: 9),
+        plan.copyWith(taperFloor: 9),
+        plan.copyWith(assembleTaper: 9),
+        plan.copyWith(perspective: 9),
+        plan.copyWith(assemble: MorphAssemble.scale),
+        plan.copyWith(exit: MorphExit.fade),
+        plan.copyWith(flipSource: true),
+        plan.copyWith(flipTarget: true),
+      };
+      expect(all, hasLength(28), reason: 'the plan, and its 27 settings');
     });
 
     test('knows whether anything in it says which lines travel', () {

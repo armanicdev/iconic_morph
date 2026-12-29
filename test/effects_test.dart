@@ -100,11 +100,7 @@ void main() {
   test('effects are equal when their settings are', () {
     for (final MapEntry(key: name, value: effect) in effects.entries) {
       for (final MapEntry(key: other, value: that) in effects.entries) {
-        // Two pairs of names for the very same settings.
-        final same =
-            name == other || {name, other}.containsAll(const {'spin'}) && false;
-        expect(effect == that, same, reason: '$name and $other');
-        if (same) expect(effect.hashCode, that.hashCode);
+        expect(effect == that, name == other, reason: '$name and $other');
       }
     }
     // Not only const ones, which are the same object to begin with.
@@ -117,6 +113,161 @@ void main() {
     expect(accents({1, 2}).hashCode, accents({2, 1}).hashCode);
     expect(accents({1}), isNot(accents({2})));
     expect(const IconDetailSpin(), isNot(accents({})));
+  });
+
+  test('every setting counts when effects are compared', () {
+    const other = Duration(seconds: 9);
+    const h = Spin3DAxis.horizontal;
+    const red = Color(0xFFFF0000);
+    // Each effect, and every way of changing one thing about it. One that its
+    // props forgot would be equal to the plain one, and go unnoticed on screen.
+    const variations = <(IconEffect, List<IconEffect>)>[
+      (
+        IconBlink(),
+        [
+          IconBlink(duration: other),
+          IconBlink(eyeMaxHeight: 9),
+          IconBlink(eyeRegion: 0.9),
+          IconBlink(blinkFraction: 0.9),
+          IconBlink(minOpen: 0.9),
+        ],
+      ),
+      (
+        IconBreathe(),
+        [
+          IconBreathe(duration: other),
+          IconBreathe(amplitude: 9),
+          IconBreathe(curve: Curves.bounceIn),
+        ],
+      ),
+      (
+        IconConverge(),
+        [
+          IconConverge(duration: other),
+          IconConverge(curve: Curves.bounceIn),
+          IconConverge(spread: 9),
+          IconConverge(stagger: 0.9),
+        ],
+      ),
+      (
+        IconDetailSpin(),
+        [
+          IconDetailSpin(duration: other),
+          IconDetailSpin(turns: 9),
+          IconDetailSpin(axis: h),
+          IconDetailSpin(perspective: 0.9),
+          IconDetailSpin(accentIndices: {9}),
+        ],
+      ),
+      (
+        IconGridPop(),
+        [
+          IconGridPop(duration: other),
+          IconGridPop(scaleAmp: 9),
+          IconGridPop(spinTurns: 9),
+          IconGridPop(tiltAmp: 9),
+          IconGridPop(perspective: 0.9),
+        ],
+      ),
+      (
+        IconInboxRiffle(),
+        [
+          IconInboxRiffle(duration: other),
+          IconInboxRiffle(drop: 9),
+          IconInboxRiffle(rise: 9),
+          IconInboxRiffle(holdTray: 9),
+          IconInboxRiffle(backOutEnd: 0.9),
+          IconInboxRiffle(frontOutStart: 0.9),
+          IconInboxRiffle(frontOutEnd: 0.9),
+          IconInboxRiffle(frontInEnd: 0.9),
+          IconInboxRiffle(backInStart: 0.9),
+        ],
+      ),
+      (
+        IconLineShrink(),
+        [
+          IconLineShrink(duration: other),
+          IconLineShrink(shrink: 9),
+          IconLineShrink(span: 0.9),
+        ],
+      ),
+      (
+        IconLockEngage(),
+        [
+          IconLockEngage(duration: other),
+          IconLockEngage(spinTurns: 9),
+          IconLockEngage(grow: 9),
+          IconLockEngage(bob: 9),
+          IconLockEngage(dotMaxExtent: 9),
+        ],
+      ),
+      (
+        IconShuffle(),
+        [
+          IconShuffle(duration: other),
+          IconShuffle(drop: 9),
+          IconShuffle(enter: 9),
+          IconShuffle(span: 0.9),
+          IconShuffle(holdBottom: 9),
+        ],
+      ),
+      (
+        IconSpin3D(),
+        [
+          IconSpin3D(duration: other),
+          IconSpin3D(curve: Curves.bounceIn),
+          IconSpin3D(fromAngle: 9),
+          IconSpin3D(toAngle: 9),
+          IconSpin3D(axis: h),
+          IconSpin3D(perspective: 0.9),
+          IconSpin3D(depthFade: true),
+          IconSpin3D(depthFadeFloor: 0.9),
+          IconSpin3D(fadeIn: true),
+          IconSpin3D(loops: true),
+          IconSpin3D(autoReverse: true),
+          IconSpin3D(restValue: 0.9),
+        ],
+      ),
+      (
+        IconTrace(),
+        [
+          IconTrace(duration: other),
+          IconTrace(curve: Curves.bounceIn),
+          IconTrace(tailFraction: 0.9),
+          IconTrace(intensity: 0.9),
+          IconTrace(glow: red),
+          IconTrace(loops: true),
+        ],
+      ),
+      (
+        IconTrimDraw(),
+        [
+          IconTrimDraw(duration: other),
+          IconTrimDraw(curve: Curves.bounceIn),
+          IconTrimDraw(continuous: false),
+          IconTrimDraw(reversed: true),
+          IconTrimDraw(loops: true),
+          IconTrimDraw(fade: 0.9),
+        ],
+      ),
+      (
+        IconWeightPulse(),
+        [
+          IconWeightPulse(duration: other),
+          IconWeightPulse(weightGain: 9),
+          IconWeightPulse(scaleGain: 9),
+          IconWeightPulse(loops: true),
+          IconWeightPulse(autoReverse: true),
+        ],
+      ),
+    ];
+    for (final (plain, changed) in variations) {
+      expect(
+        <IconEffect>{plain, ...changed},
+        hasLength(changed.length + 1),
+        reason: '${plain.runtimeType}',
+      );
+    }
   });
 
   group('IconSpin3D', () {
@@ -332,6 +483,35 @@ void main() {
       );
       expect(turning.differenceFrom(spin), lessThan(1e-6));
     });
+
+    test('is equal to another with the same steps at the same times', () {
+      IconSequence of(double end, {bool loops = false}) => IconSequence(
+        <IconStep>[
+          IconStep(const IconTrimDraw(), start: 0, end: end),
+          IconStep(const IconSpin3D(), start: end, end: 1),
+        ],
+        duration: const Duration(seconds: 1),
+        loops: loops,
+      );
+      expect(of(0.5), of(0.5));
+      expect(of(0.5).hashCode, of(0.5).hashCode);
+      expect(of(0.5), isNot(of(0.6)));
+      expect(of(0.5), isNot(of(0.5, loops: true)));
+    });
+  });
+
+  test('a stretch of a line can be asked for by its ends', () {
+    final bar = IconGeometry.parse(Icons.menu).contours.first;
+    Rect boxOf(void Function(Path path) draw) {
+      final path = Path();
+      draw(path);
+      return path.getBounds();
+    }
+
+    final first = boxOf((p) => appendContourUpTo(p, bar, 4));
+    expect((first.left, first.right), (4, 8));
+    final middle = boxOf((p) => appendContourRange(p, bar, 6, 10));
+    expect((middle.left, middle.right), (10, 14));
   });
 
   group('tintStroke', () {
