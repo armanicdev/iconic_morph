@@ -189,7 +189,7 @@ class _Timeline extends StatefulWidget {
 }
 
 class _TimelineState extends State<_Timeline> {
-  double _at = 0.3;
+  double _at = 0;
 
   @override
   Widget build(BuildContext context) => _Panel(
@@ -223,22 +223,24 @@ class _TimelineState extends State<_Timeline> {
               onHorizontalDragUpdate: (d) => to(d.localPosition.dx),
               child: SizedBox(
                 height: 32,
-                child: Align(
+                child: Stack(
                   alignment: Alignment(_at * 2 - 1, 0),
-                  child: Container(
-                    width: 22,
-                    height: 22,
-                    decoration: const BoxDecoration(
-                      color: accent,
-                      shape: BoxShape.circle,
+                  children: <Widget>[
+                    Center(child: Container(height: 2, color: _edge)),
+                    Container(
+                      width: 22,
+                      height: 22,
+                      decoration: const BoxDecoration(
+                        color: accent,
+                        shape: BoxShape.circle,
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ),
             );
           },
         ),
-        Container(height: 2, color: _edge),
       ],
     ),
   );
