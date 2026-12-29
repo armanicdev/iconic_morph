@@ -418,43 +418,85 @@ final class Polybezier {
   ///
   /// A cubic under perspective is a rational curve, which a path cannot hold.
   /// Scaling each projected handle by its ratio of depths gives the polynomial
-  /// cubic that leaves and arrives with the same position, direction and speed,
-  /// and at icon scale the two are indistinguishable.
+  /// cubic that leaves and arrives with the same position, direction and speed.
+  /// At the gentle perspective an icon turns in, the two are the same curve to
+  /// any eye. Where the depth changes sharply along a segment they are not, so
+  /// such a segment is halved first, and halved again.
   void appendProjected(Path out, PlaneView view) {
     final n = segments;
     var w0 = view.depth(xy[0], xy[1]);
-    var x0 = view.x(xy[0], xy[1], w0), y0 = view.y(xy[0], xy[1], w0);
-    out.moveTo(x0, y0);
+    out.moveTo(view.x(xy[0], xy[1], w0), view.y(xy[0], xy[1], w0));
     for (var k = 0; k < n; k++) {
       final i = 6 * k;
-      final ex = xy[i + 6], ey = xy[i + 7];
+      final x3 = xy[i + 6], y3 = xy[i + 7];
+      final w3 = view.depth(x3, y3);
       if (straight[k] == 1) {
         if (isClosed && k == n - 1 && n > 1) break;
-        w0 = view.depth(ex, ey);
-        x0 = view.x(ex, ey, w0);
-        y0 = view.y(ex, ey, w0);
-        out.lineTo(x0, y0);
-        continue;
+        out.lineTo(view.x(x3, y3, w3), view.y(x3, y3, w3));
+      } else {
+        _projectCubic(
+          out,
+          view,
+          xy[i],
+          xy[i + 1],
+          w0,
+          xy[i + 2],
+          xy[i + 3],
+          xy[i + 4],
+          xy[i + 5],
+          x3,
+          y3,
+          w3,
+          0,
+        );
       }
-      final ax = xy[i + 2], ay = xy[i + 3], bx = xy[i + 4], by = xy[i + 5];
-      final w1 = view.depth(ax, ay);
-      final w2 = view.depth(bx, by);
-      final w3 = view.depth(ex, ey);
-      final x3 = view.x(ex, ey, w3), y3 = view.y(ex, ey, w3);
-      final p = w1 / w0, q = w2 / w3;
-      out.cubicTo(
-        x0 + p * (view.x(ax, ay, w1) - x0),
-        y0 + p * (view.y(ax, ay, w1) - y0),
-        x3 + q * (view.x(bx, by, w2) - x3),
-        y3 + q * (view.y(bx, by, w2) - y3),
-        x3,
-        y3,
-      );
       w0 = w3;
-      x0 = x3;
-      y0 = y3;
     }
     if (isClosed) out.close();
+  }
+
+  static void _projectCubic(
+    Path out,
+    PlaneView view,
+    double x0,
+    double y0,
+    double w0,
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double x3,
+    double y3,
+    double w3,
+    int depth,
+  ) {
+    final w1 = view.depth(x1, y1), w2 = view.depth(x2, y2);
+    final near = math.min(math.min(w0, w1), math.min(w2, w3));
+    final far = math.max(math.max(w0, w1), math.max(w2, w3));
+    if (far > near * 1.06 && depth < 4) {
+      final ax = (x0 + x1) / 2, ay = (y0 + y1) / 2;
+      final mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      final dx = (x2 + x3) / 2, dy = (y2 + y3) / 2;
+      final bx = (ax + mx) / 2, by = (ay + my) / 2;
+      final cx = (mx + dx) / 2, cy = (my + dy) / 2;
+      final hx = (bx + cx) / 2, hy = (by + cy) / 2;
+      final wh = view.depth(hx, hy);
+      final d = depth + 1;
+      _projectCubic(out, view, x0, y0, w0, ax, ay, bx, by, hx, hy, wh, d);
+      _projectCubic(out, view, hx, hy, wh, cx, cy, dx, dy, x3, y3, w3, d);
+      return;
+    }
+    final px = view.x(x0, y0, w0), py = view.y(x0, y0, w0);
+    final qx = view.x(x3, y3, w3), qy = view.y(x3, y3, w3);
+    final p = w1 / w0, q = w2 / w3;
+    out.cubicTo(
+      px + p * (view.x(x1, y1, w1) - px),
+      py + p * (view.y(x1, y1, w1) - py),
+      qx + q * (view.x(x2, y2, w2) - qx),
+      qy + q * (view.y(x2, y2, w2) - qy),
+      qx,
+      qy,
+    );
   }
 
   // ── cutting ───────────────────────────────────────────────────────────────

@@ -278,26 +278,21 @@ void main() {
   });
 
   group('projection', () {
-    // The projected cubic against points of the original projected one by one.
+    // The curves that were drawn, against points of the original projected one
+    // by one.
     void check(Polybezier c, PlaneView view, double tolerance) {
-      final out = Path();
+      final out = _RecordingPath();
       c.appendProjected(out, view);
-      final metric = out
-          .transform(_CapturedPath().zoom)
-          .computeMetrics()
-          .single;
-      final drawn = [
-        for (var k = 0; k <= 3000; k++)
-          metric.getTangentForOffset(metric.length * k / 3000)!.position /
-              _zoom,
-      ];
-      for (var j = 0; j <= 12; j++) {
-        final p = c.pointAt(c.length * j / 12);
+      for (var j = 0; j <= 24; j++) {
+        final p = c.pointAt(c.length * j / 24);
         final w = view.depth(p.dx, p.dy);
         final q = Offset(view.x(p.dx, p.dy, w), view.y(p.dx, p.dy, w));
         var nearest = double.infinity;
-        for (var k = 0; k < drawn.length - 1; k++) {
-          nearest = math.min(nearest, _toSegment(q, drawn[k], drawn[k + 1]));
+        for (var k = 0; k < out.points.length - 1; k++) {
+          nearest = math.min(
+            nearest,
+            _toSegment(q, out.points[k], out.points[k + 1]),
+          );
         }
         expect(nearest, lessThan(tolerance));
       }
@@ -322,16 +317,16 @@ void main() {
                 angleY: i * math.pi / 12,
                 perspective: i < 12 ? 0.0028 : 0.02,
               ),
-              // On a 96 px icon, a twenty-fifth of a pixel at the perspective the
-              // effects use and an eighth of one at seven times it.
-              i < 12 ? 0.01 : 0.03,
+              // A fiftieth of a pixel on a 96 px icon, however strong the
+              // perspective.
+              0.005,
             );
           }
         }
       }
     });
 
-    test('even a wild curve stays within a tenth of a unit', () {
+    test('so do wild ones', () {
       final random = math.Random(3);
       double at() => random.nextDouble() * 24;
       for (var i = 0; i < 80; i++) {
@@ -345,7 +340,7 @@ void main() {
             angleY: random.nextDouble() * 2 * math.pi,
             perspective: 0.0028,
           ),
-          0.1,
+          0.02,
         );
       }
     });
@@ -386,6 +381,45 @@ void main() {
       }
     });
   });
+}
+
+/// Takes down what is drawn, flattened finely.
+class _RecordingPath implements Path {
+  final List<Offset> points = <Offset>[];
+
+  @override
+  void moveTo(double x, double y) => points.add(Offset(x, y));
+
+  @override
+  void lineTo(double x, double y) => points.add(Offset(x, y));
+
+  @override
+  void cubicTo(
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double x3,
+    double y3,
+  ) {
+    final p0 = points.last;
+    for (var i = 1; i <= 200; i++) {
+      final t = i / 200, u = 1 - t;
+      final a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
+      points.add(
+        Offset(
+          a * p0.dx + b * x1 + c * x2 + d * x3,
+          a * p0.dy + b * y1 + c * y2 + d * y3,
+        ),
+      );
+    }
+  }
+
+  @override
+  void close() => points.add(points.first);
+
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 double _toSegment(Offset p, Offset a, Offset b) {
