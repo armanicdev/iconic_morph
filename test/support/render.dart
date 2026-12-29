@@ -1,0 +1,167 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:iconic_morph/iconic_morph.dart';
+
+/// A picture reduced to how dark each pixel is: 0 blank, 1 solid ink.
+final class Ink {
+  Ink(this.width, this._cells);
+
+  final int width;
+  final Float64List _cells;
+
+  int get height => _cells.length ~/ width;
+
+  double at(int x, int y) => _cells[y * width + x];
+
+  /// Total ink, in whole pixels.
+  double get amount => _cells.fold(0, (sum, v) => sum + v);
+
+  /// The box around everything at least half inked.
+  Rect get bounds {
+    var left = width, top = height, right = 0, bottom = 0;
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        if (at(x, y) < 0.5) continue;
+        left = math.min(left, x);
+        top = math.min(top, y);
+        right = math.max(right, x + 1);
+        bottom = math.max(bottom, y + 1);
+      }
+    }
+    return right == 0
+        ? Rect.zero
+        : Rect.fromLTRB(
+            left.toDouble(),
+            top.toDouble(),
+            right.toDouble(),
+            bottom.toDouble(),
+          );
+  }
+
+  /// How different two pictures are, as a share of the ink in the fuller one.
+  double differenceFrom(Ink other) {
+    var sum = 0.0;
+    for (var i = 0; i < _cells.length; i++) {
+      sum += (_cells[i] - other._cells[i]).abs();
+    }
+    return sum / math.max(1, math.max(amount, other.amount));
+  }
+}
+
+/// Runs [painter] on a [px] square canvas and measures the result.
+///
+/// Black ink on nothing by default; [background] fills the canvas first and is
+/// then taken as blank.
+Future<Ink> inkOf(
+  WidgetTester tester,
+  CustomPainter painter, {
+  double px = 96,
+  Size? size,
+}) async {
+  final box = size ?? Size.square(px);
+  final recorder = ui.PictureRecorder();
+  painter.paint(Canvas(recorder), box);
+  final picture = recorder.endRecording();
+  return (await tester.runAsync(() async {
+    final image = await picture.toImage(box.width.ceil(), box.height.ceil());
+    final data = (await image.toByteData())!;
+    final cells = Float64List(image.width * image.height);
+    for (var i = 0; i < cells.length; i++) {
+      cells[i] = data.getUint8(4 * i + 3) / 255;
+    }
+    final ink = Ink(image.width, cells);
+    image.dispose();
+    picture.dispose();
+    return ink;
+  }))!;
+}
+
+const Color black = Color(0xFF000000);
+
+/// [effect] on [geometry] at progress [t].
+CustomPainter effectAt(IconEffect effect, IconGeometry geometry, double t) =>
+    IconEffectPainter(
+      effect: effect,
+      geom: geometry,
+      color: black,
+      progress: AlwaysStoppedAnimation<double>(t),
+    );
+
+/// An icon standing still.
+CustomPainter still(IconGeometry geometry, {double? strokeWidth}) =>
+    _Still(geometry, strokeWidth);
+
+class _Still extends CustomPainter {
+  _Still(this.geometry, this.strokeWidth);
+
+  final IconGeometry geometry;
+  final double? strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.shortestSide / geometry.viewBox);
+    geometry.paint(canvas, geometry.pen(black, strokeWidth));
+  }
+
+  @override
+  bool shouldRepaint(_Still old) => true;
+}
+
+/// Icons that between them use everything the engine draws.
+abstract final class Icons {
+  static const String menu =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+      'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+      '<path d="M4 6h16M4 12h16M4 18h16"/></svg>';
+
+  static const String close =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+      'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+      '<path d="M18 6 6 18M6 6l12 12"/></svg>';
+
+  /// An outline and, below, the same shape filled.
+  static const String heart =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+      'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
+      '<path d="M12 20.5C5 14.5 3 11.5 3 8.25A4.75 4.75 0 0 1 12 6a4.75 4.75 0 '
+      '0 1 9 2.25c0 3.25-2 6.25-9 12.25Z"/></svg>';
+
+  static const String heartSolid =
+      '<svg viewBox="0 0 24 24" fill="currentColor">'
+      '<path d="M12 21C5 15 2.25 11.75 2.25 8.25A5.5 5.5 0 0 1 12 4.9a5.5 5.5 0 '
+      '0 1 9.75 3.35c0 3.5-2.75 6.75-9.75 12.75Z"/></svg>';
+
+  /// A silhouette with a hole in it.
+  static const String ring =
+      '<svg viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" '
+      'd="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 5a5 5 0 1 1 0 10 5 5 0 0 1 '
+      '0-10Z"/></svg>';
+
+  /// A light shape under a full-strength line.
+  static const String duotone =
+      '<svg viewBox="0 0 24 24"><path fill="currentColor" opacity=".25" '
+      'd="M4 6h16v12H4Z"/><path fill="none" stroke="currentColor" '
+      'stroke-width="2" d="M4 6h16v12H4Z"/></svg>';
+
+  /// Drawn with primitives rather than paths, in a group that is moved.
+  static const String primitives =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+      'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+      '<g transform="translate(1 0)"><rect x="3" y="4" width="16" height="16" '
+      'rx="2"/><circle cx="11" cy="12" r="3"/><line x1="7" y1="2" x2="7" '
+      'y2="6"/></g></svg>';
+
+  static const Map<String, String> all = <String, String>{
+    'menu': menu,
+    'close': close,
+    'heart': heart,
+    'heartSolid': heartSolid,
+    'ring': ring,
+    'duotone': duotone,
+    'primitives': primitives,
+  };
+}

@@ -16,16 +16,18 @@ void main() {
       }
     });
 
-    test('has genuine launch velocity and a silk settle (the snap profile)',
-        () {
-      const c = IconicSpringCurve();
-      // Peak velocity up front: well past linear early on…
-      expect(c.transform(0.25), greaterThan(0.55));
-      // …most of the travel closed by half-time…
-      expect(c.transform(0.5), greaterThan(0.85));
-      // …and the last tenth is a settle, not a rush.
-      expect(1 - c.transform(0.9), lessThan(0.02));
-    });
+    test(
+      'has genuine launch velocity and a silk settle (the snap profile)',
+      () {
+        const c = IconicSpringCurve();
+        // Peak velocity up front: well past linear early on…
+        expect(c.transform(0.25), greaterThan(0.55));
+        // …most of the travel closed by half-time…
+        expect(c.transform(0.5), greaterThan(0.85));
+        // …and the last tenth is a settle, not a rush.
+        expect(1 - c.transform(0.9), lessThan(0.02));
+      },
+    );
 
     test('velocity under omega never overshoots', () {
       const c = IconicSpringCurve(omega: 9, velocity: 4);

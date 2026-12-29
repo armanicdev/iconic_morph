@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../icon_animation_profile.dart';
@@ -7,24 +8,18 @@ import '../icon_effect.dart';
 import 'morph_hero.dart';
 import 'morph_plan.dart';
 
-/// A **chain of morphs** — one persistent glyph that flows through a *string* of
-/// icons in order (`A → B → C → …`), morphing from each to the next, resting
-/// briefly on each. The scalable answer to "morph 2, 3, or more icons": pass the
-/// list, get a single living glyph that walks it.
+/// Morphs through a list of icons, resting on each.
 ///
 /// ```dart
 /// IconicMorphSequence([MorphIcons.user, MorphIcons.face, MorphIcons.lock])
 /// ```
 ///
-/// Each step's morph [plan][IconMorphPlan] and idle effect resolve from
-/// [IconAnimations] by default (so registering an icon's profile once is all
-/// it takes), or override per call with [planFor] / [idleBuilder]. It reuses the
-/// whole [IconicMorphHero] state machine (one element, no remounts → no flicker) and
-/// advances on the hero's `onSettled` signal, so a step always fully arrives
-/// before the next launches. [loop] cycles back to the start; otherwise it rests
-/// on the final icon. Reduced motion collapses each morph to an instant swap, so
-/// it degrades to a calm slideshow rather than freezing.
+/// How each icon arrives and idles comes from [IconAnimations], unless
+/// [planFor] or [idleBuilder] says otherwise. Under reduced motion it becomes a
+/// calm slideshow.
 class IconicMorphSequence extends StatefulWidget {
+  /// Morphs through [icons], each the path of an SVG asset or SVG markup
+  /// itself.
   const IconicMorphSequence(
     this.icons, {
     super.key,
@@ -37,43 +32,45 @@ class IconicMorphSequence extends StatefulWidget {
     this.loop = true,
     this.autoplay = true,
     this.motionBlur = false,
-    this.strokeWidth = kIconStrokeWidth,
+    this.strokeWidth,
     this.semanticLabel,
   });
 
-  /// The ordered icons to morph through. 1 entry = a static glyph; 2+ chains.
+  /// The icons, in order.
   final List<String> icons;
 
+  /// Width and height, in logical pixels.
   final double size;
+
+  /// The colour the icons are tinted, or null for that of the surrounding text.
   final Color? color;
 
-  /// Plan used to morph INTO a given icon. Null → [IconAnimations.planFor].
+  /// How to morph into a given icon. Null asks [IconAnimations.planFor].
   final IconMorphPlan Function(String icon)? planFor;
 
-  /// Per-icon idle override. Null → [IconAnimations.idleFor].
+  /// What a given icon does at rest. Null asks [IconAnimations.idleFor].
   final IconEffect? Function(String icon)? idleBuilder;
 
-  /// Intro effect for the FIRST icon's appearance. Null → the first icon's
-  /// registered intro, else none.
+  /// How the first icon appears. Null asks [IconAnimations.introFor].
   final IconEffect? intro;
 
-  /// How long the glyph rests on each icon before morphing to the next.
+  /// How long to rest on each icon.
   final Duration dwell;
 
-  /// Cycle back to the first icon after the last (else rest on the last).
+  /// Whether to go round again after the last icon, rather than stay on it.
   final bool loop;
 
-  /// Advance automatically. When false the glyph holds on the first icon (a
-  /// controller-driven mode can be layered on later).
+  /// Whether to move on by itself. While false it holds the icon it is on.
   final bool autoplay;
 
-  /// Velocity motion blur on each morph (see [IconicMorphHero.motionBlur]).
+  /// Whether the travelling line blurs with its speed.
   final bool motionBlur;
 
-  /// Stroke weight in viewBox units (default [kIconStrokeWidth] = 2 at a 24
-  /// box), carried through the whole chain.
-  final double strokeWidth;
+  /// Stroke width on a 24-unit box, or null for the width each SVG was drawn
+  /// with.
+  final double? strokeWidth;
 
+  /// What a screen reader calls the icon.
   final String? semanticLabel;
 
   @override
@@ -82,42 +79,40 @@ class IconicMorphSequence extends StatefulWidget {
 
 class _IconicMorphSequenceState extends State<IconicMorphSequence> {
   int _index = 0;
+  bool _resting = false;
   Timer? _dwell;
 
   @override
   void didUpdateWidget(IconicMorphSequence old) {
     super.didUpdateWidget(old);
-    // The list changed under us — keep the index in range.
-    if (_index >= widget.icons.length) {
-      _dwell?.cancel();
-      _index = widget.icons.isEmpty ? 0 : widget.icons.length - 1;
+    if (!listEquals(old.icons, widget.icons)) {
+      // Stay on the icon that is showing if the new list still has it.
+      final kept = _index < old.icons.length
+          ? widget.icons.indexOf(old.icons[_index])
+          : -1;
+      if (kept < 0) _resting = false; // the hero is about to go somewhere
+      _index = kept < 0 ? 0 : kept;
     }
+    // Whatever changed may have been what was holding it, or moving it on.
+    if (_resting) _schedule();
   }
 
-  /// The hero has come to rest on the current icon → schedule the next morph.
   void _onSettled() {
-    if (!widget.autoplay || widget.icons.length < 2) return;
-    final next = _nextIndex();
-    if (next == _index) return; // end of a non-looping chain
+    _resting = true;
+    _schedule();
+  }
+
+  void _schedule() {
     _dwell?.cancel();
+    if (!widget.autoplay || widget.icons.length < 2) return;
+    if (!widget.loop && _index >= widget.icons.length - 1) return;
     _dwell = Timer(widget.dwell, () {
-      // `next` was captured when the timer was scheduled; if the list shrank
-      // before it fired, guard the index so build()'s `icons[_index]` can't
-      // RangeError (didUpdateWidget only clamps the field, not this capture).
-      if (mounted && next < widget.icons.length) setState(() => _index = next);
+      setState(() {
+        _resting = false;
+        _index = (_index + 1) % widget.icons.length;
+      });
     });
   }
-
-  int _nextIndex() {
-    if (_index + 1 < widget.icons.length) return _index + 1;
-    return widget.loop ? 0 : _index;
-  }
-
-  IconMorphPlan _planFor(String icon) =>
-      (widget.planFor ?? IconAnimations.planFor)(icon);
-
-  IconEffect? _idleFor(String icon) =>
-      (widget.idleBuilder ?? IconAnimations.idleFor)(icon);
 
   @override
   void dispose() {
@@ -127,17 +122,15 @@ class _IconicMorphSequenceState extends State<IconicMorphSequence> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.icons.isEmpty) {
-      return SizedBox(width: widget.size, height: widget.size);
-    }
+    if (widget.icons.isEmpty) return SizedBox.square(dimension: widget.size);
     final icon = widget.icons[_index];
     return IconicMorphHero(
       icon,
       size: widget.size,
       color: widget.color,
-      plan: _planFor(icon),
-      intro: _index == 0 ? (widget.intro ?? IconAnimations.introFor(icon)) : null,
-      idleBuilder: _idleFor,
+      plan: (widget.planFor ?? IconAnimations.planFor)(icon),
+      intro: widget.intro ?? IconAnimations.introFor(icon),
+      idleBuilder: widget.idleBuilder ?? IconAnimations.idleFor,
       motionBlur: widget.motionBlur,
       strokeWidth: widget.strokeWidth,
       semanticLabel: widget.semanticLabel,

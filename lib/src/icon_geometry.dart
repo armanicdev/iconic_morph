@@ -1,126 +1,258 @@
+/// @docImport 'icon_effect.dart';
+library;
+
 import 'dart:convert';
-import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/widgets.dart';
 
-import 'svg/extract.dart';
+import 'icon_contour.dart';
+import 'ink.dart';
+import 'polybezier.dart';
+import 'projection_3d.dart';
+import 'svg/svg_icon.dart';
 import 'svg/svg_path.dart';
 
-/// Supplies an icon's geometry from your own store — the return shape of
-/// [IconGeometry.resolver]. `pathData` is the raw `d` attribute(s) from the
-/// icon's `<path>` element(s), `viewBox` is the square viewBox edge length, and
-/// `isFill` marks a filled glyph (vs a stroked outline). Return `null` for an
-/// asset to fall back to the default SVG-asset loader.
-typedef IconGeometryResolver = Future<
-        ({double viewBox, bool isFill, List<String> pathData})?>
-    Function(String asset);
-
-/// One contour (subpath) of an icon, pre-flattened to a polyline with the
-/// cumulative arc-length at each point. This is the data every transform-based
-/// effect (3D spin, trim draw-on) walks — sampled ONCE at load and cached, so
-/// the paint loop never touches [Path.computeMetrics] (which crosses into native
-/// Skia and is not free).
-class IconContour {
-  IconContour(this.points, this.cumLength, this.isClosed);
-
-  /// On-curve points in viewBox space (e.g. 0..24). Always >= 2.
-  final List<Offset> points;
-
-  /// Arc length from the contour start to each point; `cumLength[0] == 0` and
-  /// `cumLength.last == length`. Same length as [points].
-  final List<double> cumLength;
-
-  /// True if the source subpath was closed (`Z`) — effects re-close it.
-  final bool isClosed;
-
-  double get length => cumLength.isEmpty ? 0 : cumLength.last;
-
-  /// The whole contour as a polygon [Path], built ONCE and cached. The polyline
-  /// never changes after sampling, so any effect that redraws the entire contour
-  /// each frame (blink, lock-engage, converge, the morph's assemble pieces) must
-  /// reuse this instead of rebuilding `Path()..addPolygon(...)` every tick — that
-  /// rebuild crosses into native Skia and is pure per-frame waste. To move it,
-  /// transform the canvas and draw this; never mutate the returned path (it is a
-  /// shared draw/transform source, not a scratch).
-  Path get polygon => _polygon ??= (Path()..addPolygon(points, isClosed));
-  Path? _polygon;
-}
-
-/// Parsed, sampled, cached geometry for an icon — the input to every
-/// [IconEffect]. Built from the icon's SVG via the in-package zero-dep reader
-/// [parseSvgPathData] (arcs and smooth curves handled) and sampled into
-/// [contours]. The raw [path] is kept
-/// for effects that want crisp un-flattened geometry (e.g. a breathe scale).
+/// Supplies an icon's geometry from your own store: the type of
+/// [IconGeometry.resolver].
 ///
-/// Recoloring is the effect's job (it strokes with a passed-in [Paint]); the
-/// source `currentColor` in the SVG is irrelevant here.
+/// `pathData` holds the raw `d` attributes of the icon's `<path>` elements,
+/// `viewBox` the edge of its square box, and `isFill` marks a filled silhouette
+/// rather than a stroked outline. Return null for an icon you do not have and
+/// it is loaded as an SVG asset instead.
+typedef IconGeometryResolver =
+    Future<({double viewBox, bool isFill, List<String> pathData})?> Function(
+      String asset,
+    );
+
+/// An icon, parsed and measured: the input to every [IconEffect].
+///
+/// Whatever box the SVG was drawn on, its geometry is laid out on a 24-unit
+/// grid ([grid]), so a stroke width, a travel distance or an anchor point means
+/// the same thing for an icon from a 16, 24, 256 or 512 unit set, and any two
+/// icons can become each other.
+///
+/// Wherever a widget or a method here takes an icon as a [String], that is
+/// either the path of an SVG asset or SVG markup itself.
 class IconGeometry {
+  /// Geometry you built yourself. Icons normally come from [load] or [parse].
   IconGeometry({
     required this.path,
     required this.contours,
     required this.viewBox,
     required this.isFill,
-  }) : totalLength =
-           contours.fold(0, (sum, c) => sum + c.length);
+    this.strokeWidth = 2,
+  }) : strokeCap = StrokeCap.round,
+       strokeJoin = StrokeJoin.round,
+       _shapes = <_Shape>[
+         _Shape(
+           isFill ? const Ink(fill: true, stroke: false) : const Ink(),
+           contours,
+         ),
+       ],
+       _layers = null;
 
-  /// Un-flattened path in viewBox space (cubics intact). For non-transform
-  /// effects that can stroke/scale it directly.
+  IconGeometry._({
+    required this.path,
+    required this.contours,
+    required this.isFill,
+    required this.strokeWidth,
+    required this.strokeCap,
+    required this.strokeJoin,
+    required List<_Shape> shapes,
+    required List<_Shape>? layers,
+  }) : viewBox = grid,
+       _shapes = shapes,
+       _layers = layers;
+
+  /// The edge of the box every parsed icon is laid out on.
+  static const double grid = 24;
+
+  /// Every line of the icon as one path, curves intact. For an icon of plain
+  /// strokes, or a single silhouette, drawing this is drawing the icon; [paint]
+  /// does it properly for any icon.
   final Path path;
 
-  /// Pre-sampled contours (one per surviving subpath). Note: a genuinely
-  /// zero-length subpath is dropped by [Path.computeMetrics]; our icons author
-  /// dots as a tiny (>=0.01px) line, which survives as a 2-point contour and
-  /// renders as a round-cap dot.
+  /// Every line of the icon, in document order.
   final List<IconContour> contours;
 
-  /// The viewBox edge length (icons are square). Defaults to 24.
+  /// The icon's independently movable parts, in paint order.
+  late final List<IconPiece> pieces = <IconPiece>[
+    for (final shape in _shapes)
+      if (shape.ink.fill)
+        ..._figures(shape.contours, shape.ink)
+      else
+        for (final c in shape.contours) IconPiece(<IconContour>[c], shape.ink),
+  ];
+
+  /// What each shape of the source drew.
+  final List<_Shape> _shapes;
+
+  /// Edge of the square box the geometry sits on: [grid] for a parsed icon.
   final double viewBox;
 
-  /// True when the source SVG is a filled glyph rather than a stroked outline.
-  /// The constant-stroke 3D trick is meaningful for stroke icons; fill icons
-  /// still animate but their "centerline" is the silhouette.
+  /// Whether the icon is a filled silhouette with no stroked line in it.
   final bool isFill;
 
-  /// Sum of every contour's arc length — the budget for a continuous draw-on.
-  final double totalLength;
+  /// The stroke width the SVG was drawn with, on the box of [viewBox]. 2 when
+  /// it named none.
+  final double strokeWidth;
 
-  static final Map<String, IconGeometry> _cache = <String, IconGeometry>{};
+  /// How the SVG ends its lines.
+  final StrokeCap strokeCap;
 
-  /// Clear the geometry cache. The cache is process-lifetime by default; call
-  /// this in test tearDown to avoid geometry leaking across test cases, or when
-  /// dynamically varying [sampleStep] to release superseded entries. The cache
-  /// warms again on the next [load].
-  static void evict() => _cache.clear();
+  /// How the SVG joins them.
+  final StrokeJoin strokeJoin;
 
-  /// Cache key — the asset AND its sample step, because two callers asking for
-  /// different [sampleStep]s want DIFFERENT geometry; keying on the asset alone
-  /// silently hands the second caller the first's resolution.
-  static String _key(String asset, double sampleStep) => '$asset@$sampleStep';
+  /// Runs of the icon that take one draw each, or null when [path] is enough.
+  final List<_Shape>? _layers;
 
-  /// Synchronous cache peek — returns null on a cold cache (caller shows a
-  /// static fallback until [load] resolves). After the first load of an asset
-  /// every remount is instant and flash-free. Peeks at the [sampleStep] variant
-  /// (default), matching the widgets that load at the default step.
-  static IconGeometry? peek(String asset, {double sampleStep = 0.6}) =>
-      _cache[_key(asset, sampleStep)];
+  /// Total arc length of [contours]: the budget of a continuous draw-on.
+  late final double totalLength = contours.fold(0, (sum, c) => sum + c.length);
 
-  /// Optional override that supplies an icon's geometry from your own store —
-  /// e.g. a baked manifest — instead of loading and parsing an SVG asset at
-  /// runtime. Set it once at startup. Return `null` for an asset to fall back to
-  /// the default SVG-asset loader (or throw to fail loudly on a missing entry).
+  /// [pieces] ranked from the top of the icon down, by where they balance.
+  late final List<IconPiece> piecesTopDown = _ranked(
+    pieces,
+    (a, b) => a.centroid.dy.compareTo(b.centroid.dy),
+  );
+
+  static List<T> _ranked<T>(List<T> items, int Function(T, T) compare) {
+    // Dart's sort is not stable, and two pieces level with each other should
+    // keep the order they were drawn in.
+    final order = List<int>.generate(items.length, (i) => i)
+      ..sort((a, b) {
+        final d = compare(items[a], items[b]);
+        return d != 0 ? d : a.compareTo(b);
+      });
+    return <T>[for (final i in order) items[i]];
+  }
+
+  /// A pen for drawing this icon: its own caps and joins, in [color], with
+  /// lines [strokeWidth] wide or as wide as the SVG drew them.
+  Paint pen(Color color, [double? strokeWidth]) => Paint()
+    ..color = color
+    ..style = _style
+    ..strokeWidth = strokeWidth ?? this.strokeWidth
+    ..strokeCap = strokeCap
+    ..strokeJoin = strokeJoin;
+
+  /// Paints the settled icon with [pen], faded to [alpha]: fills filled,
+  /// strokes stroked, each at its authored weight and opacity.
+  ///
+  /// The pen is borrowed and handed back as it was.
+  void paint(Canvas canvas, Paint pen, {double alpha = 1}) {
+    final layers = _layers;
+    if (layers == null) {
+      drawInk(canvas, path, pen, style: _style, alpha: alpha);
+    } else {
+      for (final layer in layers) {
+        layer.paint(canvas, pen, alpha);
+      }
+    }
+  }
+
+  /// Paints the icon as seen through [view], its lines at constant width.
+  ///
+  /// [edge] gives a silhouette that thickness, so that turned side-on it shows
+  /// as a sliver, as a line does, rather than vanishing. [skip] leaves a piece
+  /// out for the caller to draw some other way.
+  @internal
+  void paintThrough(
+    Canvas canvas,
+    PlaneView view,
+    Paint pen, {
+    double alpha = 1,
+    double edge = 0,
+    bool Function(int index)? skip,
+  }) {
+    if (_layers != null || isFill) {
+      for (var i = 0; i < pieces.length; i++) {
+        if (skip != null && skip(i)) continue;
+        pieces[i].paintThrough(canvas, view, pen, alpha: alpha, edge: edge);
+      }
+      return;
+    }
+    // Lines of a single ink go down in one draw.
+    final shape = scratchPath();
+    for (var i = 0; i < contours.length; i++) {
+      if (skip != null && skip(i)) continue;
+      contours[i].curve.appendProjected(shape, view);
+    }
+    drawInk(canvas, shape, pen, style: PaintingStyle.stroke, alpha: alpha);
+  }
+
+  /// Paints the settled icon with its line heavier by [swell], a share of the
+  /// pen's width. A silhouette swells by as much around its edge.
+  @internal
+  void paintSwollen(Canvas canvas, Paint pen, double swell) {
+    final width = pen.strokeWidth;
+    pen.strokeWidth = width * (1 + swell);
+    paint(canvas, pen);
+    pen.strokeWidth = width;
+    if (swell <= 0) return;
+    for (final piece in pieces) {
+      if (!piece.isFill) continue;
+      drawInk(
+        canvas,
+        piece.path,
+        pen,
+        style: PaintingStyle.stroke,
+        alpha: piece.opacity,
+        width: width * swell,
+        join: StrokeJoin.round,
+      );
+    }
+  }
+
+  /// Whether every piece is a line of the icon's own single ink, so that any
+  /// number of them can share one draw call.
+  @internal
+  bool get isPlainLines => _layers == null && !isFill;
+
+  PaintingStyle get _style =>
+      isFill ? PaintingStyle.fill : PaintingStyle.stroke;
+
+  // ── loading ───────────────────────────────────────────────────────────────
+
+  static final Map<(String, double), IconGeometry> _cache =
+      <(String, double), IconGeometry>{};
+  static final Map<(String, double), Future<IconGeometry>> _loading =
+      <(String, double), Future<IconGeometry>>{};
+
+  static IconGeometryResolver? _resolver;
+  static Future<Map<String, Object?>>? _manifest;
+  static String? _manifestAsset;
+
+  /// Clears the cache. It otherwise lives as long as the process; call this in
+  /// a test's tearDown so geometry does not leak between cases, or after
+  /// changing where icons come from.
+  static void evict() {
+    _cache.clear();
+    _loading.clear();
+    _manifest = null;
+  }
+
+  /// Supplies icons from your own store instead of the asset bundle. Set it
+  /// once at startup, before any icon paints.
   ///
   /// ```dart
-  /// IconGeometry.resolver = (asset) async {
-  ///   final e = myManifest[asset];
-  ///   if (e == null) return null;
-  ///   return (viewBox: e.viewBox, isFill: e.isFill, pathData: e.dList);
+  /// IconGeometry.resolver = (icon) async {
+  ///   final e = myStore[icon];
+  ///   if (e == null) return null; // fall back to the SVG asset
+  ///   return (viewBox: e.viewBox, isFill: e.isFill, pathData: e.paths);
   /// };
   /// ```
-  static IconGeometryResolver? resolver;
+  static IconGeometryResolver? get resolver => _resolver;
 
-  /// One-line setup for the common case: read all geometry from a baked JSON
-  /// manifest instead of parsing SVG assets at runtime. Call once at startup
-  /// (before any icon paints):
+  static set resolver(IconGeometryResolver? value) {
+    _resolver = value;
+    _manifestAsset = null;
+    _manifest = null;
+  }
+
+  /// Reads icons from a baked manifest instead of parsing their SVGs. Call it
+  /// once at startup, before any icon paints:
   ///
   /// ```dart
   /// void main() {
@@ -130,136 +262,322 @@ class IconGeometry {
   /// }
   /// ```
   ///
-  /// [manifestAsset] is a JSON asset of shape
-  /// `{ "<iconAssetPath>": {"vb": 24, "fill": false, "d": ["M…", …]}, … }` —
-  /// exactly what `dart run iconic_morph:bake` produces. The manifest is decoded
-  /// once and cached. An icon missing from the manifest falls back to loading
-  /// its SVG asset (so a partial manifest still works).
+  /// [manifestAsset] is the JSON that `dart run iconic_morph:bake` writes. An
+  /// icon missing from it is loaded as an SVG asset, so a partial manifest
+  /// works. Replaces any [resolver].
   static void useManifest(String manifestAsset) {
-    Map<String, dynamic>? manifest;
-    resolver = (asset) async {
-      manifest ??= json.decode(await rootBundle.loadString(manifestAsset))
-          as Map<String, dynamic>;
-      final entry = manifest![asset];
-      if (entry == null) return null; // fall back to the SVG-asset loader
-      final m = entry as Map;
-      return (
-        viewBox: (m['vb'] as num).toDouble(),
-        isFill: m['fill'] as bool,
-        pathData: <String>[for (final d in m['d'] as List) d as String],
-      );
-    };
+    _resolver = null;
+    _manifestAsset = manifestAsset;
+    _manifest = null;
   }
 
-  /// Load and sample an icon (cached by path + sampleStep). Geometry comes from
-  /// [resolver] when one is set and returns a spec for [asset]; otherwise the
-  /// SVG asset is loaded and parsed.
-  static Future<IconGeometry> load(String asset, {double sampleStep = 0.6}) async {
-    final key = _key(asset, sampleStep);
+  static bool _isMarkup(String icon) => icon.contains('<');
+
+  /// The icon if it is ready now, else null.
+  ///
+  /// SVG markup is always ready: it is parsed on the spot and remembered. An
+  /// asset is ready once [load] has finished with it, which is why a widget
+  /// shows on its first frame every time after the first.
+  static IconGeometry? peek(String icon, {double sampleStep = 0.6}) {
+    final key = (icon, sampleStep);
     final hit = _cache[key];
-    if (hit != null) return hit;
-
-    final IconGeometry geom;
-    final spec = await resolver?.call(asset);
-    if (spec != null) {
-      geom = _fromPathData(
-        viewBox: spec.viewBox,
-        isFill: spec.isFill,
-        pathData: spec.pathData,
-        sampleStep: sampleStep,
-      );
-    } else {
-      final svg = await rootBundle.loadString(asset);
-      geom = parse(svg, sampleStep: sampleStep);
-    }
-    _cache[key] = geom;
-    return geom;
+    if (hit != null || !_isMarkup(icon)) return hit;
+    return _cache[key] = parse(icon, sampleStep: sampleStep);
   }
 
-  /// Parse an SVG string directly (used by [load] and by tests). [sampleStep]
-  /// is the arc-length between samples in viewBox units — smaller = smoother
-  /// curves at the cost of more points.
-  static IconGeometry parse(String svg, {double sampleStep = 0.6}) {
-    final g = extractSvgGeometry(svg);
-    return _fromPathData(
-      viewBox: g.viewBox,
-      isFill: g.isFill,
-      pathData: g.pathData,
-      sampleStep: sampleStep,
+  /// Loads, parses and caches an icon.
+  ///
+  /// However many widgets ask for the same icon at once, it is read and parsed
+  /// one time. A failure is not remembered, so the next request tries again.
+  static Future<IconGeometry> load(String icon, {double sampleStep = 0.6}) {
+    final key = (icon, sampleStep);
+    final hit = peek(icon, sampleStep: sampleStep);
+    if (hit != null) return Future<IconGeometry>.value(hit);
+    final pending = _loading[key];
+    if (pending != null) return pending;
+
+    late final Future<IconGeometry> mine;
+    mine = _read(icon, sampleStep).then(
+      (geometry) {
+        // evict() may have run meanwhile; a load it cancelled must not put
+        // stale geometry back.
+        if (identical(_loading[key], mine)) {
+          _cache[key] = geometry;
+          _loading.remove(key);
+        }
+        return geometry;
+      },
+      onError: (Object error, StackTrace stack) {
+        if (identical(_loading[key], mine)) _loading.remove(key);
+        Error.throwWithStackTrace(error, stack);
+      },
     );
+    return _loading[key] = mine;
   }
 
-  /// Build sampled geometry from raw `d` path data — the single path shared by
-  /// [parse] (from an SVG string) and [load] (from a [resolver] spec), so the
-  /// two can't diverge. The reader emits only moveTo/lineTo/cubicTo/close.
-  static IconGeometry _fromPathData({
-    required double viewBox,
-    required bool isFill,
-    required Iterable<String> pathData,
-    required double sampleStep,
-  }) {
-    final path = Path();
-    final sink = _UiPathSink(path);
-    for (final d in pathData) {
-      parseSvgPathData(d, sink);
-    }
-    return IconGeometry(
-      path: path,
-      contours: _sample(path, sampleStep),
-      viewBox: viewBox,
-      isFill: isFill,
-    );
-  }
+  /// Loads [icons] ahead of time, so the widgets that show them have their
+  /// geometry on the first frame.
+  ///
+  /// ```dart
+  /// await IconGeometry.precache([MorphIcons.user, 'assets/icons/menu.svg']);
+  /// ```
+  static Future<void> precache(Iterable<String> icons) =>
+      Future.wait(<Future<IconGeometry>>[for (final i in icons) load(i)]);
 
-  static List<IconContour> _sample(Path path, double step) {
-    // len/step feeds (…).ceil(); a zero/negative step makes that Infinity.ceil(),
-    // which throws UnsupportedError before the clamp below can catch it.
-    assert(step > 0, 'sampleStep must be > 0 (got $step).');
-    final out = <IconContour>[];
-    for (final metric in path.computeMetrics()) {
-      final len = metric.length;
-      // n segments => n+1 points; the i==n sample lands exactly on the endpoint
-      // (getTangentForOffset clamps to [0,len]), so corners are never clipped.
-      final n = (len / step).ceil().clamp(1, 4096);
-      final points = <Offset>[];
-      final cum = <double>[];
-      for (var i = 0; i <= n; i++) {
-        final d = len * i / n;
-        final tan = metric.getTangentForOffset(d);
-        if (tan == null) continue; // only a zero-length contour, already excluded
-        points.add(tan.position);
-        cum.add(d);
+  static Future<IconGeometry> _read(String icon, double sampleStep) async {
+    final resolve = _resolver;
+    if (resolve != null) {
+      final spec = await resolve(icon);
+      if (spec != null) {
+        return _build(
+          SvgIcon.fromManifest(<String, Object?>{
+            'vb': spec.viewBox,
+            'fill': spec.isFill,
+            'd': spec.pathData,
+          }),
+          sampleStep,
+        );
       }
-      if (points.length >= 2) out.add(IconContour(points, cum, metric.isClosed));
     }
-    return out;
+    final asset = _manifestAsset;
+    if (asset != null) {
+      final manifest = await (_manifest ??= _readManifest(asset));
+      final entry = manifest[icon];
+      if (entry != null) {
+        if (entry is! Map<String, Object?>) {
+          throw FormatException(
+            'Not an icon manifest entry: "$icon" in $asset',
+          );
+        }
+        return _build(SvgIcon.fromManifest(entry), sampleStep);
+      }
+    }
+    // The geometry is what gets remembered. Letting the bundle keep the text as
+    // well would hold every SVG in memory twice, and hold on to a failure.
+    final svg = await rootBundle.loadString(icon, cache: false);
+    return parse(svg, sampleStep: sampleStep);
   }
 
+  static Future<Map<String, Object?>> _readManifest(String asset) async {
+    final decoded = json.decode(
+      await rootBundle.loadString(asset, cache: false),
+    );
+    if (decoded is Map<String, Object?>) return decoded;
+    throw FormatException('Not an icon manifest: $asset');
+  }
+
+  /// Parses SVG markup.
+  ///
+  /// [sampleStep] is how far apart [IconContour.points] may be. Nothing the
+  /// package draws depends on it; it matters only to an effect of your own that
+  /// moves those points.
+  static IconGeometry parse(String svg, {double sampleStep = 0.6}) =>
+      _build(SvgIcon.parse(svg), sampleStep);
+
+  // ── building ──────────────────────────────────────────────────────────────
+
+  static IconGeometry _build(SvgIcon icon, double sampleStep) {
+    final fit = grid / icon.viewBox;
+    final onGrid = SvgTransform(fit, 0, 0, fit, 0, 0);
+    final strokes = icon.shapes.where((s) => s.stroke);
+
+    // The pen most of the icon is drawn with is the icon's own; a shape drawn
+    // with another keeps its difference as a ratio, so asking for a different
+    // stroke width scales the whole drawing evenly.
+    final width = _mostCommon(
+      strokes.map((s) => s.strokeWidth ?? 2 / fit),
+      0.0,
+    );
+    final cap = _mostCommon(strokes.map((s) => s.cap), SvgCap.round);
+    final join = _mostCommon(strokes.map((s) => s.join), SvgJoin.round);
+
+    final shapes = <_Shape>[];
+    final layers = <_Shape>[];
+    for (final shape in icon.shapes) {
+      final m = shape.transform;
+      final builder = PolybezierBuilder(
+        transform: m == null ? onGrid : onGrid * m,
+        keepDots: shape.stroke,
+        closeAll: !shape.stroke,
+        closeTouching: shape.cap == SvgCap.round && shape.join == SvgJoin.round,
+      );
+      parseSvgPathData(shape.data, builder);
+      final contours = <IconContour>[
+        for (final curve in builder.finish())
+          IconContour.along(curve, sampleStep: sampleStep),
+      ];
+      if (contours.isEmpty) continue;
+
+      final ink = Ink(
+        fill: shape.fill,
+        stroke: shape.stroke,
+        evenOdd: shape.evenOdd,
+        weight: shape.stroke && width > 0
+            ? (shape.strokeWidth ?? 2 / fit) / width
+            : 1,
+        opacity: shape.opacity,
+        cap: StrokeCap.values[shape.cap.index],
+        join: StrokeJoin.values[shape.join.index],
+      );
+      shapes.add(_Shape(ink, contours));
+      // Neighbouring strokes of one ink are one draw, which also keeps a
+      // translucent icon from darkening where its lines cross. Fills stay
+      // apart: winding rules of separate shapes must not meet.
+      if (!shape.fill && layers.isNotEmpty && layers.last.ink == ink) {
+        layers.last = _Shape(ink, <IconContour>[
+          ...layers.last.contours,
+          ...contours,
+        ]);
+      } else {
+        layers.add(shapes.last);
+      }
+    }
+    final contours = <IconContour>[for (final s in shapes) ...s.contours];
+
+    final isFill = icon.isFill;
+    final path = Path();
+    if (isFill && icon.shapes.every((s) => s.evenOdd)) {
+      path.fillType = PathFillType.evenOdd;
+    }
+    for (final c in contours) {
+      c.curve.appendTo(path);
+    }
+    // One layer drawn with the icon's own pen is just [path].
+    final plain =
+        layers.length <= 1 &&
+        layers.every(
+          (l) =>
+              l.ink.opacity == 1 &&
+              l.ink.weight == 1 &&
+              l.ink.fill != l.ink.stroke,
+        );
+    return IconGeometry._(
+      path: path,
+      contours: contours,
+      shapes: shapes,
+      isFill: isFill,
+      strokeWidth: width > 0 ? width * fit : 2,
+      strokeCap: StrokeCap.values[cap.index],
+      strokeJoin: StrokeJoin.values[join.index],
+      layers: plain ? null : layers,
+    );
+  }
+
+  static T _mostCommon<T>(Iterable<T> values, T otherwise) {
+    final counts = <T, int>{};
+    for (final v in values) {
+      counts[v] = (counts[v] ?? 0) + 1;
+    }
+    var best = otherwise;
+    var most = 0;
+    counts.forEach((value, n) {
+      if (n > most) {
+        most = n;
+        best = value;
+      }
+    });
+    return best;
+  }
+
+  /// Splits one filled shape into the figures that can move on their own: each
+  /// outer edge with the holes directly inside it, and whatever overlaps it. An
+  /// island inside a hole is a figure again.
+  static List<IconPiece> _figures(List<IconContour> contours, Ink ink) {
+    final n = contours.length;
+    if (n <= 1) {
+      return <IconPiece>[
+        for (final c in contours) IconPiece([c], ink),
+      ];
+    }
+    final figure = List<int>.generate(n, (i) => i);
+    int root(int i) => figure[i] == i ? i : figure[i] = root(figure[i]);
+
+    // The tightest contour wholly around each one. Outlines that cross are
+    // joined there and then: apart, they would no longer paint what they paint
+    // together.
+    final parent = List<int>.filled(n, -1);
+    for (var i = 0; i < n; i++) {
+      for (var j = 0; j < n; j++) {
+        if (i == j) continue;
+        final within = _shareInside(contours[i], contours[j]);
+        if (within <= 0) continue;
+        if (within < 1) {
+          figure[root(i)] = root(j);
+        } else if (parent[i] < 0 ||
+            _area(contours[j]) < _area(contours[parent[i]])) {
+          parent[i] = j;
+        }
+      }
+    }
+    int depth(int i) {
+      var d = 0;
+      for (var p = parent[i]; p >= 0 && d < n; p = parent[p]) {
+        d++;
+      }
+      return d;
+    }
+
+    for (var i = 0; i < n; i++) {
+      if (depth(i).isOdd) figure[root(i)] = root(parent[i]);
+    }
+    final groups = <int, List<IconContour>>{};
+    for (var i = 0; i < n; i++) {
+      (groups[root(i)] ??= <IconContour>[]).add(contours[i]);
+    }
+    return <IconPiece>[for (final g in groups.values) IconPiece(g, ink)];
+  }
+
+  static double _area(IconContour c) => c.bounds.width * c.bounds.height;
+
+  /// How much of [inner] lies inside [outer], 0..1, going by a few points of it.
+  static double _shareInside(IconContour inner, IconContour outer) {
+    if (!outer.bounds.overlaps(inner.bounds)) return 0;
+    const probes = 8;
+    final xy = inner.curve.roughSample(probes + 1);
+    var inside = 0;
+    for (var i = 0; i < probes; i++) {
+      if (outer.curve.encloses(xy[2 * i], xy[2 * i + 1])) inside++;
+    }
+    return inside / probes;
+  }
+
+  @override
+  String toString() =>
+      'IconGeometry(${pieces.length} pieces, '
+      '${isFill ? 'fill' : 'stroke $strokeWidth'})';
 }
 
-/// Forwards [SvgPathSink] callbacks into a single [Path]. Appending several
-/// `d` strings just adds more subpaths.
-class _UiPathSink extends SvgPathSink {
-  _UiPathSink(this.path);
-  final Path path;
+/// Some of an icon's contours and the one ink they are drawn in.
+final class _Shape {
+  _Shape(this.ink, this.contours);
 
-  @override
-  void moveTo(double x, double y) => path.moveTo(x, y);
+  final Ink ink;
+  final List<IconContour> contours;
 
-  @override
-  void lineTo(double x, double y) => path.lineTo(x, y);
+  late final Path _path = () {
+    final path = Path()..fillType = ink.fillType;
+    for (final c in contours) {
+      c.curve.appendTo(path);
+    }
+    return path;
+  }();
 
-  @override
-  void cubicTo(
-    double x1,
-    double y1,
-    double x2,
-    double y2,
-    double x3,
-    double y3,
-  ) =>
-      path.cubicTo(x1, y1, x2, y2, x3, y3);
-
-  @override
-  void close() => path.close();
+  void paint(Canvas canvas, Paint pen, double alpha) {
+    final a = alpha * ink.opacity;
+    if (ink.fill) {
+      drawInk(canvas, _path, pen, style: PaintingStyle.fill, alpha: a);
+    }
+    if (ink.stroke) {
+      drawInk(
+        canvas,
+        _path,
+        pen,
+        style: PaintingStyle.stroke,
+        alpha: a,
+        width: pen.strokeWidth * ink.weight,
+        cap: ink.cap,
+        join: ink.join,
+      );
+    }
+  }
 }

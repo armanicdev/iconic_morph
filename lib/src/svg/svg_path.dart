@@ -1,621 +1,415 @@
-// SVG path-data reader — turns a `<path d="…">` string into moveTo / lineTo /
-// cubicTo / close calls on an [SvgPathSink]. One pass over the string, no
-// allocation beyond a single small segment record at a time, and — like the
-// rest of iconic_morph — free of any pub dependency: the only thing it leans on
-// is the in-package [Matrix4] for the arc→cubic step.
+// Reads SVG path data, the value of a `<path d="…">` attribute, and replays it
+// as absolute moveTo / lineTo / cubicTo / close calls.
 //
-// Lineage: the path grammar and the arc-normalization math derive from Dan
-// Field's `path_parsing` (MIT, © 2018 — full text in THIRD_PARTY_NOTICES.md),
-// itself a port of Chromium/blink's SVG path parser. The numeric behavior is
-// kept byte-for-byte, so geometry stays identical to flutter_svg's; everything
-// else is reshaped for this engine — our names, our two-call surface, none of
-// the upstream dead weight.
+// One pass over the string with the whole state in a handful of doubles: no
+// tokens, no segment objects, no matrices, nothing allocated per command.
+//
+// Lineage: the grammar and the arc normalization follow Dan Field's
+// `path_parsing` (MIT, © 2018, full text in THIRD_PARTY_NOTICES.md), itself a
+// port of Chromium's SVG path parser. The implementation is this package's own.
 
-import 'dart:math' as math show atan2, cos, max, pi, pow, sin, sqrt, tan;
+import 'dart:math' as math;
 
-import '../math/mat4.dart';
-
-/// Parses [d] — the value of an SVG `<path d="…">` attribute — and drives [sink]
-/// with the normalized drawing commands. Relative coordinates, smooth and
-/// quadratic curves, and elliptical arcs are all resolved down to absolute
-/// moveTo / lineTo / cubicTo / close. A null or empty [d] emits nothing.
+/// Parses [d], the value of an SVG `<path d="…">` attribute, and drives [sink]
+/// with the drawing commands it describes.
+///
+/// Relative coordinates, smooth and quadratic curves, and elliptical arcs are
+/// all resolved down to absolute moveTo / lineTo / cubicTo / close. A null or
+/// empty [d] emits nothing.
+///
+/// Throws a [FormatException] carrying the offending offset when the data is
+/// malformed. As the SVG specification asks, every segment before the error has
+/// already reached [sink] by then, so a caller that catches it can keep the
+/// part that was valid.
 void parseSvgPathData(String? d, SvgPathSink sink) {
   if (d == null || d.isEmpty) return;
-  final scanner = _PathScanner(d);
-  final normalizer = _PathNormalizer();
-  for (final segment in scanner.parseSegments()) {
-    normalizer.emitSegment(segment, sink);
-  }
+  _PathReader(d, sink).read();
 }
 
 /// Receiver for the normalized output of [parseSvgPathData]. Only these four
-/// commands are ever emitted — every arc and quadratic is decomposed to cubics.
+/// commands are ever emitted; arcs and quadratics arrive as cubics.
 abstract class SvgPathSink {
+  /// Starts a new subpath at ([x], [y]).
   void moveTo(double x, double y);
+
+  /// Draws a straight line to ([x], [y]).
   void lineTo(double x, double y);
+
+  /// Draws a cubic Bézier to ([x3], [y3]) with handles ([x1], [y1]) and
+  /// ([x2], [y2]).
   void cubicTo(
-      double x1, double y1, double x2, double y2, double x3, double y3);
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double x3,
+    double y3,
+  );
+
+  /// Closes the current subpath back to where it started.
   void close();
 }
 
-const double _twoPi = math.pi * 2.0;
-const double _halfPi = math.pi / 2.0;
-const double _oneThird = 1.0 / 3.0;
+// Command letters, lower-cased: absolute and relative share a case and differ
+// only in the origin their operands are measured from.
+const int _a = 0x61;
+const int _c = 0x63;
+const int _h = 0x68;
+const int _l = 0x6C;
+const int _m = 0x6D;
+const int _q = 0x71;
+const int _s = 0x73;
+const int _t = 0x74;
+const int _v = 0x76;
+const int _z = 0x7A;
 
-/// A tiny immutable 2-D point/offset with just the vector ops the parser needs —
-/// no `dart:ui` or `vector_math` dependency.
-class _Vec2 {
-  const _Vec2(this.dx, this.dy);
-  static const _Vec2 zero = _Vec2(0, 0);
+const int _zero = 0x30;
+const int _nine = 0x39;
+const int _plus = 0x2B;
+const int _comma = 0x2C;
+const int _minus = 0x2D;
+const int _dot = 0x2E;
+const int _e = 0x65;
 
-  final double dx;
-  final double dy;
+/// Exactly representable powers of ten. Dividing an integer mantissa by one of
+/// these rounds once, so `0.1` parses to the same double a Dart literal does.
+const List<double> _pow10 = <double>[
+  1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, //
+  1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+];
 
-  double get direction => math.atan2(dy, dx);
-
-  _Vec2 translate(double tx, double ty) => _Vec2(dx + tx, dy + ty);
-
-  _Vec2 operator +(_Vec2 o) => _Vec2(dx + o.dx, dy + o.dy);
-  _Vec2 operator -(_Vec2 o) => _Vec2(dx - o.dx, dy - o.dy);
-  _Vec2 operator *(double s) => _Vec2(dx * s, dy * s);
-
-  @override
-  bool operator ==(Object other) =>
-      other is _Vec2 && other.dx == dx && other.dy == dy;
-
-  @override
-  int get hashCode => Object.hash(dx, dy);
-}
-
-/// SVG path commands, one per letter — uppercase absolute, lowercase relative.
-enum _Cmd {
-  unknown,
-  close, // Z z
-  moveToAbs, // M
-  moveToRel, // m
-  lineToAbs, // L
-  lineToRel, // l
-  cubicToAbs, // C
-  cubicToRel, // c
-  quadToAbs, // Q
-  quadToRel, // q
-  arcToAbs, // A
-  arcToRel, // a
-  lineToHAbs, // H
-  lineToHRel, // h
-  lineToVAbs, // V
-  lineToVRel, // v
-  smoothCubicToAbs, // S
-  smoothCubicToRel, // s
-  smoothQuadToAbs, // T
-  smoothQuadToRel, // t
-}
-
-/// The ASCII code units the scanner recognizes, plus the command-letter lookup.
-/// Only the subset the parser actually touches, not the full table.
-abstract final class _Ascii {
-  /// The command a leading letter [ch] introduces, or [_Cmd.unknown].
-  static _Cmd command(int ch) => _byLetter[ch] ?? _Cmd.unknown;
-
-  static const Map<int, _Cmd> _byLetter = <int, _Cmd>{
-    upperZ: _Cmd.close, lowerZ: _Cmd.close,
-    upperM: _Cmd.moveToAbs, lowerM: _Cmd.moveToRel,
-    upperL: _Cmd.lineToAbs, lowerL: _Cmd.lineToRel,
-    upperC: _Cmd.cubicToAbs, lowerC: _Cmd.cubicToRel,
-    upperQ: _Cmd.quadToAbs, lowerQ: _Cmd.quadToRel,
-    upperA: _Cmd.arcToAbs, lowerA: _Cmd.arcToRel,
-    upperH: _Cmd.lineToHAbs, lowerH: _Cmd.lineToHRel,
-    upperV: _Cmd.lineToVAbs, lowerV: _Cmd.lineToVRel,
-    upperS: _Cmd.smoothCubicToAbs, lowerS: _Cmd.smoothCubicToRel,
-    upperT: _Cmd.smoothQuadToAbs, lowerT: _Cmd.smoothQuadToRel,
-  };
-
-  // Whitespace.
-  static const int tab = 9;
-  static const int newline = 10;
-  static const int formFeed = 12;
-  static const int carriageReturn = 13;
-  static const int space = 32;
-
-  // Number syntax.
-  static const int plus = 43;
-  static const int comma = 44;
-  static const int minus = 45;
-  static const int period = 46;
-  static const int digit0 = 48;
-  static const int digit1 = 49;
-  static const int digit9 = 57;
-  static const int upperE = 69;
-  static const int lowerE = 101;
-  static const int lowerX = 120;
-
-  // Command letters.
-  static const int upperA = 65;
-  static const int upperC = 67;
-  static const int upperH = 72;
-  static const int upperL = 76;
-  static const int upperM = 77;
-  static const int upperQ = 81;
-  static const int upperS = 83;
-  static const int upperT = 84;
-  static const int upperV = 86;
-  static const int upperZ = 90;
-  static const int lowerA = 97;
-  static const int lowerC = 99;
-  static const int lowerH = 104;
-  static const int lowerL = 108;
-  static const int lowerM = 109;
-  static const int lowerQ = 113;
-  static const int lowerS = 115;
-  static const int lowerT = 116;
-  static const int lowerV = 118;
-  static const int lowerZ = 122;
-}
-
-/// Walks a path-data string left to right, yielding one raw [_Segment] per
-/// command (resolving implicit command repeats along the way).
-class _PathScanner {
-  _PathScanner(this._d)
-      : _prev = _Cmd.unknown,
-        _idx = 0,
-        _len = _d.length {
-    _skipSpaces();
-  }
+final class _PathReader {
+  _PathReader(this._d, this._sink) : _end = _d.length;
 
   final String _d;
-  _Cmd _prev;
-  int _idx;
-  final int _len;
+  final SvgPathSink _sink;
+  final int _end;
 
-  bool get hasMoreData => _idx < _len;
+  int _i = 0;
 
-  Iterable<_Segment> parseSegments() sync* {
-    while (hasMoreData) {
-      yield parseSegment();
-    }
-  }
+  // The current point, the start of the current subpath, and the last control
+  // point (which a smooth curve reflects).
+  double _x = 0, _y = 0;
+  double _startX = 0, _startY = 0;
+  double _ctrlX = 0, _ctrlY = 0;
 
-  bool _isSpace(int ch) =>
-      ch <= _Ascii.space &&
-      (ch == _Ascii.space ||
-          ch == _Ascii.newline ||
-          ch == _Ascii.tab ||
-          ch == _Ascii.carriageReturn ||
-          ch == _Ascii.formFeed);
+  void read() {
+    _skipSpace();
+    var command = 0; // lower-case letter in force; 0 until the first moveto
+    var relative = false;
+    var previousCurve = 0; // _c after a cubic, _q after a quadratic, else 0
 
-  /// Advances past whitespace; returns the next non-space code unit, or -1 at
-  /// end of string.
-  int _skipSpaces() {
-    while (_idx < _len) {
-      final ch = _d.codeUnitAt(_idx);
-      if (!_isSpace(ch)) return ch;
-      _idx++;
-    }
-    return -1;
-  }
-
-  void _skipSpacesOrComma() {
-    if (_skipSpaces() == _Ascii.comma) {
-      _idx++;
-      _skipSpaces();
-    }
-  }
-
-  static bool _startsNumber(int ch) =>
-      (ch >= _Ascii.digit0 && ch <= _Ascii.digit9) ||
-      ch == _Ascii.plus ||
-      ch == _Ascii.minus ||
-      ch == _Ascii.period;
-
-  /// A coordinate with no command letter repeats the previous command — except
-  /// a moveto repeats as a lineto, and close (which takes no operands) never
-  /// continues. Returns [next] unchanged when there is no implicit repeat.
-  _Cmd _implicitCommand(int lookahead, _Cmd next) {
-    if (!_startsNumber(lookahead) || _prev == _Cmd.close) return next;
-    if (_prev == _Cmd.moveToAbs) return _Cmd.lineToAbs;
-    if (_prev == _Cmd.moveToRel) return _Cmd.lineToRel;
-    return _prev;
-  }
-
-  bool _inRange(double x) => -double.maxFinite <= x && x <= double.maxFinite;
-  bool _validExponent(double x) => -37 <= x && x <= 38;
-
-  /// Reads one code unit and advances; -1 at end of string.
-  @pragma('vm:prefer-inline')
-  int _read() => _idx >= _len ? -1 : _d.codeUnitAt(_idx++);
-
-  /// Parses a number left to right, carrying full precision so the geometry
-  /// never loses bits to an intermediate round.
-  double _parseNumber() {
-    _skipSpaces();
-
-    var sign = 1;
-    var c = _read();
-    if (c == _Ascii.plus) {
-      c = _read();
-    } else if (c == _Ascii.minus) {
-      sign = -1;
-      c = _read();
-    }
-
-    if ((c < _Ascii.digit0 || c > _Ascii.digit9) && c != _Ascii.period) {
-      throw StateError('First character of a number must be one of [0-9+-.].');
-    }
-
-    var integer = 0.0;
-    while (_Ascii.digit0 <= c && c <= _Ascii.digit9) {
-      integer = integer * 10 + (c - _Ascii.digit0);
-      c = _read();
-    }
-    if (!_inRange(integer)) throw StateError('Numeric overflow');
-
-    var decimal = 0.0;
-    if (c == _Ascii.period) {
-      c = _read();
-      if (c < _Ascii.digit0 || c > _Ascii.digit9) {
-        throw StateError('There must be at least one digit following the .');
-      }
-      var frac = 1.0;
-      while (_Ascii.digit0 <= c && c <= _Ascii.digit9) {
-        frac *= 0.1;
-        decimal += (c - _Ascii.digit0) * frac;
-        c = _read();
-      }
-    }
-
-    var number = (integer + decimal) * sign;
-
-    // Exponent — but an 'e'/'E' that begins a following token (…x/…m) is not one.
-    if (_idx < _len &&
-        (c == _Ascii.upperE || c == _Ascii.lowerE) &&
-        _d.codeUnitAt(_idx) != _Ascii.lowerX &&
-        _d.codeUnitAt(_idx) != _Ascii.lowerM) {
-      c = _read();
-      var negativeExponent = false;
-      if (c == _Ascii.plus) {
-        c = _read();
-      } else if (c == _Ascii.minus) {
-        c = _read();
-        negativeExponent = true;
-      }
-      if (c < _Ascii.digit0 || c > _Ascii.digit9) {
-        throw StateError('Missing exponent');
-      }
-      var exponent = 0.0;
-      while (c >= _Ascii.digit0 && c <= _Ascii.digit9) {
-        exponent = exponent * 10.0 + (c - _Ascii.digit0);
-        c = _read();
-      }
-      if (negativeExponent) exponent = -exponent;
-      if (!_validExponent(exponent)) throw StateError('Invalid exponent $exponent');
-      if (exponent != 0) number *= math.pow(10.0, exponent);
-    }
-
-    if (!_inRange(number)) throw StateError('Numeric overflow');
-
-    // c holds one unconsumed char and _idx is already past it. Put it back, then
-    // swallow the trailing separator so the next number starts clean; -1 is EOF.
-    if (c != -1) {
-      _idx--;
-      _skipSpacesOrComma();
-    }
-    return number;
-  }
-
-  bool _parseFlag() {
-    if (!hasMoreData) throw StateError('Expected more data');
-    final flag = _d.codeUnitAt(_idx++);
-    _skipSpacesOrComma();
-    if (flag == _Ascii.digit0) return false;
-    if (flag == _Ascii.digit1) return true;
-    throw StateError('Invalid flag value');
-  }
-
-  _Segment parseSegment() {
-    assert(hasMoreData);
-    final segment = _Segment();
-    final lookahead = _d.codeUnitAt(_idx);
-    var command = _Ascii.command(lookahead);
-
-    if (_prev == _Cmd.unknown) {
-      // A path must open with a moveto.
-      if (command != _Cmd.moveToRel && command != _Cmd.moveToAbs) {
-        throw StateError('Expected to find moveTo command');
-      }
-      _idx++;
-    } else if (command == _Cmd.unknown) {
-      // No letter here — it may be an implicit repeat of the previous command.
-      command = _implicitCommand(lookahead, command);
-      if (command == _Cmd.unknown) throw StateError('Expected a path command');
-    } else {
-      _idx++;
-    }
-
-    segment.command = _prev = command;
-
-    switch (segment.command) {
-      case _Cmd.cubicToRel:
-      case _Cmd.cubicToAbs:
-        segment.point1 = _Vec2(_parseNumber(), _parseNumber());
-        continue cubicSmooth;
-      case _Cmd.smoothCubicToRel:
-      cubicSmooth:
-      case _Cmd.smoothCubicToAbs:
-        segment.point2 = _Vec2(_parseNumber(), _parseNumber());
-        continue quadSmooth;
-      case _Cmd.moveToRel:
-      case _Cmd.moveToAbs:
-      case _Cmd.lineToRel:
-      case _Cmd.lineToAbs:
-      case _Cmd.smoothQuadToRel:
-      quadSmooth:
-      case _Cmd.smoothQuadToAbs:
-        segment.targetPoint = _Vec2(_parseNumber(), _parseNumber());
-      case _Cmd.lineToHRel:
-      case _Cmd.lineToHAbs:
-        segment.targetPoint = _Vec2(_parseNumber(), segment.targetPoint.dy);
-      case _Cmd.lineToVRel:
-      case _Cmd.lineToVAbs:
-        segment.targetPoint = _Vec2(segment.targetPoint.dx, _parseNumber());
-      case _Cmd.close:
-        _skipSpaces();
-      case _Cmd.quadToRel:
-      case _Cmd.quadToAbs:
-        segment.point1 = _Vec2(_parseNumber(), _parseNumber());
-        segment.targetPoint = _Vec2(_parseNumber(), _parseNumber());
-      case _Cmd.arcToRel:
-      case _Cmd.arcToAbs:
-        segment.point1 = _Vec2(_parseNumber(), _parseNumber());
-        segment.arcAngle = _parseNumber();
-        segment.arcLarge = _parseFlag();
-        segment.arcSweep = _parseFlag();
-        segment.targetPoint = _Vec2(_parseNumber(), _parseNumber());
-      case _Cmd.unknown:
-        throw StateError('Unknown segment command');
-    }
-
-    return segment;
-  }
-}
-
-/// One parsed command and its operands. Arc radii reuse [point1] and the arc
-/// x-axis rotation reuses [point2].dx, matching how [_PathScanner] fills them.
-class _Segment {
-  _Segment()
-      : command = _Cmd.unknown,
-        arcSweep = false,
-        arcLarge = false;
-
-  _Cmd command;
-  _Vec2 targetPoint = _Vec2.zero;
-  _Vec2 point1 = _Vec2.zero;
-  _Vec2 point2 = _Vec2.zero;
-  bool arcSweep;
-  bool arcLarge;
-
-  _Vec2 get arcRadii => point1;
-
-  /// Arc x-axis rotation, in degrees.
-  double get arcAngle => point2.dx;
-  set arcAngle(double degrees) => point2 = _Vec2(degrees, point2.dy);
-
-  double get x => targetPoint.dx;
-  double get y => targetPoint.dy;
-  double get x1 => point1.dx;
-  double get y1 => point1.dy;
-  double get x2 => point2.dx;
-  double get y2 => point2.dy;
-}
-
-/// Reflects [point] through [center] — synthesizes the implied control point of
-/// a smooth (S/T) curve.
-_Vec2 _reflect(_Vec2 center, _Vec2 point) =>
-    _Vec2(2 * center.dx - point.dx, 2 * center.dy - point.dy);
-
-/// Blends a quadratic control point toward its cubic equivalent at a 1:2 ratio.
-_Vec2 _blend(_Vec2 a, _Vec2 b) =>
-    _Vec2((a.dx + 2 * b.dx) * _oneThird, (a.dy + 2 * b.dy) * _oneThird);
-
-bool _isCubic(_Cmd c) =>
-    c == _Cmd.cubicToAbs ||
-    c == _Cmd.cubicToRel ||
-    c == _Cmd.smoothCubicToAbs ||
-    c == _Cmd.smoothCubicToRel;
-
-bool _isQuadratic(_Cmd c) =>
-    c == _Cmd.quadToAbs ||
-    c == _Cmd.quadToRel ||
-    c == _Cmd.smoothQuadToAbs ||
-    c == _Cmd.smoothQuadToRel;
-
-/// Turns raw [_Segment]s into absolute moveTo / lineTo / cubicTo / close calls:
-/// relative coordinates become absolute, smooth curves recover their reflected
-/// control point, and quadratics and arcs are converted to cubics.
-class _PathNormalizer {
-  _Vec2 _current = _Vec2.zero;
-  _Vec2 _subPathStart = _Vec2.zero;
-  _Vec2 _control = _Vec2.zero;
-  _Cmd _last = _Cmd.unknown;
-
-  void emitSegment(_Segment seg, SvgPathSink sink) {
-    // 1. Resolve relative operands against the current point.
-    switch (seg.command) {
-      case _Cmd.quadToRel:
-        seg.point1 += _current;
-        seg.targetPoint += _current;
-      case _Cmd.cubicToRel:
-        seg.point1 += _current;
-        continue smoothRel;
-      smoothRel:
-      case _Cmd.smoothCubicToRel:
-        seg.point2 += _current;
-        continue arcRel;
-      case _Cmd.moveToRel:
-      case _Cmd.lineToRel:
-      case _Cmd.lineToHRel:
-      case _Cmd.lineToVRel:
-      case _Cmd.smoothQuadToRel:
-      arcRel:
-      case _Cmd.arcToRel:
-        seg.targetPoint += _current;
-      case _Cmd.lineToHAbs:
-        seg.targetPoint = _Vec2(seg.targetPoint.dx, _current.dy);
-      case _Cmd.lineToVAbs:
-        seg.targetPoint = _Vec2(_current.dx, seg.targetPoint.dy);
-      case _Cmd.close:
-        // Snap back to the sub-path's start for the next segment.
-        seg.targetPoint = _subPathStart;
-      default:
-        break;
-    }
-
-    // 2. Emit — decomposing smooth, quadratic and arc segments into cubics.
-    switch (seg.command) {
-      case _Cmd.moveToRel:
-      case _Cmd.moveToAbs:
-        _subPathStart = seg.targetPoint;
-        sink.moveTo(seg.targetPoint.dx, seg.targetPoint.dy);
-      case _Cmd.lineToRel:
-      case _Cmd.lineToAbs:
-      case _Cmd.lineToHRel:
-      case _Cmd.lineToHAbs:
-      case _Cmd.lineToVRel:
-      case _Cmd.lineToVAbs:
-        sink.lineTo(seg.targetPoint.dx, seg.targetPoint.dy);
-      case _Cmd.close:
-        sink.close();
-      case _Cmd.smoothCubicToRel:
-      case _Cmd.smoothCubicToAbs:
-        seg.point1 = _isCubic(_last) ? _reflect(_current, _control) : _current;
-        continue cubicAbs;
-      case _Cmd.cubicToRel:
-      cubicAbs:
-      case _Cmd.cubicToAbs:
-        _control = seg.point2;
-        sink.cubicTo(seg.point1.dx, seg.point1.dy, seg.point2.dx, seg.point2.dy,
-            seg.targetPoint.dx, seg.targetPoint.dy);
-      case _Cmd.smoothQuadToRel:
-      case _Cmd.smoothQuadToAbs:
-        seg.point1 =
-            _isQuadratic(_last) ? _reflect(_current, _control) : _current;
-        continue quadAbs;
-      case _Cmd.quadToRel:
-      quadAbs:
-      case _Cmd.quadToAbs:
-        // Keep the raw quadratic control point, then lift it to two cubic ones.
-        _control = seg.point1;
-        seg.point1 = _blend(_current, _control);
-        seg.point2 = _blend(seg.targetPoint, _control);
-        sink.cubicTo(seg.point1.dx, seg.point1.dy, seg.point2.dx, seg.point2.dy,
-            seg.targetPoint.dx, seg.targetPoint.dy);
-      case _Cmd.arcToRel:
-      case _Cmd.arcToAbs:
-        if (!_emitArcAsCubics(_current, seg, sink)) {
-          // A degenerate arc (zero radius or zero length) draws as a line.
-          sink.lineTo(seg.targetPoint.dx, seg.targetPoint.dy);
+    while (_i < _end) {
+      final unit = _d.codeUnitAt(_i);
+      if (_startsNumber(unit)) {
+        // Operands with no letter repeat the last command, except that a moveto
+        // repeats as a lineto and a closepath takes no operands at all.
+        if (command == 0 || command == _z) throw _error('Expected a command');
+        if (command == _m) command = _l;
+      } else {
+        final letter = unit | 0x20;
+        if (command == 0 && letter != _m) {
+          throw _error('Path data must begin with a moveto');
         }
-      default:
-        throw StateError('Invalid command type in path');
-    }
+        command = letter;
+        relative = unit >= _a;
+        _i++;
+        _skipSpace();
+      }
 
-    _current = seg.targetPoint;
-    if (!_isCubic(seg.command) && !_isQuadratic(seg.command)) {
-      _control = _current;
+      final ox = relative ? _x : 0.0;
+      final oy = relative ? _y : 0.0;
+      var curve = 0;
+
+      switch (command) {
+        case _m:
+          final x = ox + _number(), y = oy + _number();
+          _sink.moveTo(x, y);
+          _startX = _x = x;
+          _startY = _y = y;
+
+        case _l:
+          _lineTo(ox + _number(), oy + _number());
+
+        case _h:
+          _lineTo(ox + _number(), _y);
+
+        case _v:
+          _lineTo(_x, oy + _number());
+
+        case _c:
+          curve = _c;
+          final x1 = ox + _number(), y1 = oy + _number();
+          final x2 = ox + _number(), y2 = oy + _number();
+          _cubicTo(x1, y1, x2, y2, ox + _number(), oy + _number());
+
+        case _s:
+          curve = _c;
+          final smooth = previousCurve == _c;
+          final x1 = smooth ? 2 * _x - _ctrlX : _x;
+          final y1 = smooth ? 2 * _y - _ctrlY : _y;
+          final x2 = ox + _number(), y2 = oy + _number();
+          _cubicTo(x1, y1, x2, y2, ox + _number(), oy + _number());
+
+        case _q:
+          curve = _q;
+          final cx = ox + _number(), cy = oy + _number();
+          _quadTo(cx, cy, ox + _number(), oy + _number());
+
+        case _t:
+          curve = _q;
+          final smooth = previousCurve == _q;
+          final cx = smooth ? 2 * _x - _ctrlX : _x;
+          final cy = smooth ? 2 * _y - _ctrlY : _y;
+          _quadTo(cx, cy, ox + _number(), oy + _number());
+
+        case _a:
+          final rx = _number(), ry = _number(), rotation = _number();
+          final large = _flag(), sweep = _flag();
+          final x = ox + _number(), y = oy + _number();
+          _arcTo(rx.abs(), ry.abs(), rotation, large, sweep, x, y);
+
+        case _z:
+          _sink.close();
+          _x = _startX;
+          _y = _startY;
+
+        default:
+          _i--; // the unknown letter was already stepped over
+          throw _error('Unknown path command');
+      }
+      previousCurve = curve;
     }
-    _last = seg.command;
   }
 
-  /// Decomposes an elliptical arc into cubic Béziers, per the W3C SVG
-  /// implementation notes (endpoint-to-center parameterization). Returns false
-  /// when the arc is degenerate and the caller should draw a straight line.
-  bool _emitArcAsCubics(_Vec2 start, _Segment seg, SvgPathSink sink) {
-    // A zero radius, or coincident endpoints, collapses the arc to a line.
-    var rx = seg.arcRadii.dx.abs();
-    var ry = seg.arcRadii.dy.abs();
-    if (rx == 0 || ry == 0) return false;
-    if (seg.targetPoint == start) return false;
-
-    final angle = radians(seg.arcAngle);
-    final midDistance = (start - seg.targetPoint) * 0.5;
-
-    final transform = Matrix4.identity()..rotateZ(-angle);
-    final mid = _mapPoint(transform, _Vec2(midDistance.dx, midDistance.dy));
-
-    final squareRx = rx * rx;
-    final squareRy = ry * ry;
-    final squareX = mid.dx * mid.dx;
-    final squareY = mid.dy * mid.dy;
-
-    // Scale the radii up if they're too small to span the endpoints.
-    final radiiScale = squareX / squareRx + squareY / squareRy;
-    if (radiiScale > 1.0) {
-      rx *= math.sqrt(radiiScale);
-      ry *= math.sqrt(radiiScale);
-    }
-
-    transform.setIdentity();
-    transform
-      ..scale(1.0 / rx, 1.0 / ry)
-      ..rotateZ(-angle);
-
-    var point1 = _mapPoint(transform, start);
-    var point2 = _mapPoint(transform, seg.targetPoint);
-    var delta = point2 - point1;
-
-    final d = delta.dx * delta.dx + delta.dy * delta.dy;
-    final scaleFactorSquared = math.max(1.0 / d - 0.25, 0.0);
-    var scaleFactor = math.sqrt(scaleFactorSquared);
-    if (!scaleFactor.isFinite) scaleFactor = 0.0;
-    if (seg.arcSweep == seg.arcLarge) scaleFactor = -scaleFactor;
-
-    delta = delta * scaleFactor;
-    final center = ((point1 + point2) * 0.5).translate(-delta.dy, delta.dx);
-
-    final theta1 = (point1 - center).direction;
-    final theta2 = (point2 - center).direction;
-    var thetaArc = theta2 - theta1;
-    if (thetaArc < 0.0 && seg.arcSweep) {
-      thetaArc += _twoPi;
-    } else if (thetaArc > 0.0 && !seg.arcSweep) {
-      thetaArc -= _twoPi;
-    }
-
-    transform.setIdentity();
-    transform
-      ..rotateZ(angle)
-      ..scale(rx, ry);
-
-    // atan2 rounding on some platforms over-counts the segments; the +0.001
-    // nudge pulls the count back to the geometrically expected value.
-    final segments = (thetaArc / (_halfPi + 0.001)).abs().ceil();
-    for (var i = 0; i < segments; i++) {
-      final startTheta = theta1 + i * thetaArc / segments;
-      final endTheta = theta1 + (i + 1) * thetaArc / segments;
-
-      final t = (8.0 / 6.0) * math.tan(0.25 * (endTheta - startTheta));
-      if (!t.isFinite) return false;
-
-      final sinStart = math.sin(startTheta);
-      final cosStart = math.cos(startTheta);
-      final sinEnd = math.sin(endTheta);
-      final cosEnd = math.cos(endTheta);
-
-      point1 = _Vec2(cosStart - t * sinStart, sinStart + t * cosStart)
-          .translate(center.dx, center.dy);
-      final target = _Vec2(cosEnd, sinEnd).translate(center.dx, center.dy);
-      point2 = target.translate(t * sinEnd, -t * cosEnd);
-
-      final c1 = _mapPoint(transform, point1);
-      final c2 = _mapPoint(transform, point2);
-      final end = _mapPoint(transform, target);
-      sink.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, end.dx, end.dy);
-    }
-    return true;
+  void _lineTo(double x, double y) {
+    _sink.lineTo(x, y);
+    _x = x;
+    _y = y;
   }
 
-  /// Applies the 2×3 affine part of [m] to [p] (rotation/scale/translation).
-  _Vec2 _mapPoint(Matrix4 m, _Vec2 p) => _Vec2(
-        m.storage[0] * p.dx + m.storage[4] * p.dy + m.storage[12],
-        m.storage[1] * p.dx + m.storage[5] * p.dy + m.storage[13],
+  void _cubicTo(
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double x,
+    double y,
+  ) {
+    _sink.cubicTo(x1, y1, x2, y2, x, y);
+    _ctrlX = x2;
+    _ctrlY = y2;
+    _x = x;
+    _y = y;
+  }
+
+  /// Raises a quadratic to the cubic that traces it exactly: each handle sits
+  /// two thirds of the way from its end point to the quadratic's control.
+  void _quadTo(double cx, double cy, double x, double y) {
+    _sink.cubicTo(
+      (_x + 2 * cx) / 3,
+      (_y + 2 * cy) / 3,
+      (x + 2 * cx) / 3,
+      (y + 2 * cy) / 3,
+      x,
+      y,
+    );
+    _ctrlX = cx;
+    _ctrlY = cy;
+    _x = x;
+    _y = y;
+  }
+
+  /// Splits an elliptical arc into cubics of at most a quarter turn each,
+  /// following the endpoint-to-center conversion in the SVG implementation
+  /// notes. A zero radius or coincident ends degenerate to a line.
+  void _arcTo(
+    double rx,
+    double ry,
+    double rotation,
+    bool large,
+    bool sweep,
+    double x,
+    double y,
+  ) {
+    if (rx == 0 || ry == 0 || (x == _x && y == _y)) return _lineTo(x, y);
+
+    final phi = rotation * math.pi / 180;
+    final cosPhi = math.cos(phi), sinPhi = math.sin(phi);
+
+    // Radii too small to span the end points are scaled up until they just do.
+    final hx = (_x - x) / 2, hy = (_y - y) / 2;
+    final mx = (cosPhi * hx + sinPhi * hy) / rx;
+    final my = (cosPhi * hy - sinPhi * hx) / ry;
+    final stretch = mx * mx + my * my;
+    if (stretch > 1) {
+      final k = math.sqrt(stretch);
+      rx *= k;
+      ry *= k;
+    }
+
+    // Both ends in the space where the ellipse is a unit circle.
+    final ux0 = (cosPhi * _x + sinPhi * _y) / rx;
+    final uy0 = (cosPhi * _y - sinPhi * _x) / ry;
+    final ux1 = (cosPhi * x + sinPhi * y) / rx;
+    final uy1 = (cosPhi * y - sinPhi * x) / ry;
+    final dx = ux1 - ux0, dy = uy1 - uy0;
+    var offset = math.sqrt(math.max(1 / (dx * dx + dy * dy) - 0.25, 0));
+    if (!offset.isFinite) offset = 0; // ends closer than a double can square
+    if (large == sweep) offset = -offset;
+    final cx = (ux0 + ux1) / 2 - dy * offset;
+    final cy = (uy0 + uy1) / 2 + dx * offset;
+
+    final theta = math.atan2(uy0 - cy, ux0 - cx);
+    var delta = math.atan2(uy1 - cy, ux1 - cx) - theta;
+    if (delta < 0 && sweep) {
+      delta += 2 * math.pi;
+    } else if (delta > 0 && !sweep) {
+      delta -= 2 * math.pi;
+    }
+
+    // The nudge keeps a mathematically exact quarter turn from rounding up into
+    // two segments.
+    final pieces = (delta / (math.pi / 2 + 0.001)).abs().ceil();
+    if (pieces == 0) return _lineTo(x, y);
+    final step = delta / pieces;
+    final handle = 4 / 3 * math.tan(step / 4);
+
+    // Unit circle back to the page.
+    final ax = cosPhi * rx, bx = -sinPhi * ry;
+    final ay = sinPhi * rx, by = cosPhi * ry;
+
+    var cosA = math.cos(theta), sinA = math.sin(theta);
+    for (var i = 1; i <= pieces; i++) {
+      final angle = theta + step * i;
+      final cosB = math.cos(angle), sinB = math.sin(angle);
+      final u1 = cx + cosA - handle * sinA, v1 = cy + sinA + handle * cosA;
+      final u2 = cx + cosB + handle * sinB, v2 = cy + sinB - handle * cosB;
+      final u3 = cx + cosB, v3 = cy + sinB;
+      // The last piece lands on the authored end point itself, so rounding can
+      // never open a hairline gap in a closed shape.
+      final last = i == pieces;
+      _sink.cubicTo(
+        ax * u1 + bx * v1,
+        ay * u1 + by * v1,
+        ax * u2 + bx * v2,
+        ay * u2 + by * v2,
+        last ? x : ax * u3 + bx * v3,
+        last ? y : ay * u3 + by * v3,
       );
+      cosA = cosB;
+      sinA = sinB;
+    }
+    _x = x;
+    _y = y;
+  }
+
+  // ── lexing ────────────────────────────────────────────────────────────────
+
+  static bool _startsNumber(int unit) =>
+      (unit >= _zero && unit <= _nine) ||
+      unit == _minus ||
+      unit == _dot ||
+      unit == _plus;
+
+  /// Reads one number and the separator after it.
+  double _number() {
+    final d = _d, end = _end;
+    var i = _i;
+    var unit = i < end ? d.codeUnitAt(i) : -1;
+
+    final negative = unit == _minus;
+    if (negative || unit == _plus) {
+      unit = ++i < end ? d.codeUnitAt(i) : -1;
+    }
+
+    // Every digit goes into one mantissa, and the decimal point only moves the
+    // power of ten it is scaled by afterwards.
+    var mantissa = 0.0;
+    var digits = 0;
+    var power = 0;
+    while (unit >= _zero && unit <= _nine) {
+      mantissa = mantissa * 10 + (unit - _zero);
+      digits++;
+      unit = ++i < end ? d.codeUnitAt(i) : -1;
+    }
+    if (unit == _dot) {
+      unit = ++i < end ? d.codeUnitAt(i) : -1;
+      while (unit >= _zero && unit <= _nine) {
+        mantissa = mantissa * 10 + (unit - _zero);
+        digits++;
+        power--;
+        unit = ++i < end ? d.codeUnitAt(i) : -1;
+      }
+    }
+    if (digits == 0) throw _error('Expected a number');
+
+    if (unit != -1 && unit | 0x20 == _e) {
+      var j = i + 1;
+      final sign = j < end ? d.codeUnitAt(j) : -1;
+      if (sign == _minus || sign == _plus) j++;
+      var exponent = 0;
+      final first = j;
+      while (j < end) {
+        final digit = d.codeUnitAt(j) - _zero;
+        if (digit < 0 || digit > 9) break;
+        if (exponent < 9999) exponent = exponent * 10 + digit;
+        j++;
+      }
+      if (j == first) throw _error('Expected an exponent');
+      power += sign == _minus ? -exponent : exponent;
+      i = j;
+    }
+
+    final double value;
+    if (power == 0 || mantissa == 0) {
+      value = mantissa;
+    } else if (power < 0) {
+      value = power >= -22
+          ? mantissa / _pow10[-power]
+          : mantissa * math.pow(10.0, power);
+    } else {
+      value = mantissa * (power <= 22 ? _pow10[power] : math.pow(10.0, power));
+    }
+    if (!value.isFinite) throw _error('Number out of range');
+
+    _i = i;
+    _skipSeparator();
+    return negative ? -value : value;
+  }
+
+  /// Reads an arc flag: a single `0` or `1`, which may run straight into the
+  /// next operand (`a1 1 0 01.5.5`).
+  bool _flag() {
+    final unit = _i < _end ? _d.codeUnitAt(_i) : -1;
+    if (unit != _zero && unit != _zero + 1) {
+      throw _error('Expected an arc flag (0 or 1)');
+    }
+    _i++;
+    _skipSeparator();
+    return unit != _zero;
+  }
+
+  void _skipSpace() {
+    while (_i < _end) {
+      final unit = _d.codeUnitAt(_i);
+      // Space, tab, line feed, form feed, carriage return.
+      if (unit != 0x20 && (unit < 0x09 || unit > 0x0D || unit == 0x0B)) return;
+      _i++;
+    }
+  }
+
+  void _skipSeparator() {
+    _skipSpace();
+    if (_i < _end && _d.codeUnitAt(_i) == _comma) {
+      _i++;
+      _skipSpace();
+    }
+  }
+
+  FormatException _error(String message) => FormatException(
+    'Invalid SVG path data: ${message[0].toLowerCase()}${message.substring(1)}',
+    _d,
+    _i,
+  );
 }

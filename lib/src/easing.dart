@@ -62,7 +62,7 @@ abstract final class IconicEase {
 ///    Above [omega] it overshoots once and returns, a deliberate "pop".
 class IconicSpringCurve extends Curve {
   const IconicSpringCurve({this.omega = 7.0, this.velocity = 2.5})
-      : assert(omega > 0, 'a spring needs positive stiffness');
+    : assert(omega > 0, 'a spring needs positive stiffness');
 
   /// Stiffness (rad per animation). Default 7 lands ≈63% of the travel by
   /// quarter-time and ≈90% by half-time.

@@ -1,27 +1,18 @@
 import 'package:flutter/widgets.dart';
 
 import '../easing.dart';
-import '../motion.dart';
-
-import '../icon_geometry.dart';
 import '../icon_effect.dart';
+import '../icon_geometry.dart';
+import '../ink.dart';
+import '../motion.dart';
 import '../stroke_taper.dart';
 
-/// Trim-path "draw-on" — the icon is drawn as if by a pen, growing from 0 to its
-/// full length. Walks the pre-sampled polylines + cumulative arc-length (no
-/// per-frame [Path.computeMetrics]), interpolating the final partial segment so
-/// the leading edge moves smoothly rather than snapping point to point.
+/// Draws the icon on as a pen would, from nothing to its full length.
 ///
-///  * [continuous] true: one global pen travels contour after contour (a single
-///    connected reveal). false: every contour draws simultaneously from its own
-///    start (a blooming reveal) — nice for multi-stroke glyphs.
-///  * [reversed] erases instead of draws (full → empty).
-///  * [fade] is the share of the timeline the ink spends fading IN as the pen
-///    starts (or OUT as a [reversed] erase finishes). Without it the glyph is
-///    fully opaque from its first pixel and simply stops existing on its last —
-///    a hard edge at both ends, and a conspicuous one, because a round-capped
-///    stroke shorter than its own width is a DOT. 0 disables it.
-class IconTrimDraw extends IconEffect {
+/// The leading edge moves along the curve itself, smoothly at any size. A
+/// filled silhouette has its outline traced and its interior flood in behind.
+class IconTrimDraw extends IconEffect with IconEffectEquality {
+  /// Draws the icon on over [duration].
   const IconTrimDraw({
     this.duration = IconMotion.iconDraw,
     this.curve = IconicEase.glide,
@@ -34,52 +25,76 @@ class IconTrimDraw extends IconEffect {
   @override
   final Duration duration;
 
+  /// How the pen accelerates.
   final Curve curve;
+
+  /// Whether one pen draws each line after the last. Otherwise every line draws
+  /// itself at once, and the icon blooms.
   final bool continuous;
+
+  /// Whether to erase the icon rather than draw it.
   final bool reversed;
 
-  /// Share of the timeline spent fading the ink in (or out, when [reversed]).
-  /// Applied to the RAW t, which is linear in time — applying it to the eased
-  /// length instead would make its duration a function of [curve].
+  /// Share of the timeline the ink takes to fade in as the pen sets off, or out
+  /// as an erase finishes. 0 turns it off.
+  ///
+  /// A round-ended stroke shorter than it is wide is a dot. Without this a
+  /// draw-on begins, and an erase ends, on one that pops.
   final double fade;
 
   @override
   final bool loops;
 
   @override
-  double get restValue => 1; // rest fully drawn
+  List<Object?> get props => <Object?>[
+    duration,
+    curve,
+    continuous,
+    reversed,
+    fade,
+    loops,
+  ];
 
   @override
-  void paint(Canvas canvas, Size size, IconGeometry geom, double t, Paint paint) {
-    final raw = t.clamp(0.0, 1.0);
-    final e = curve.transform(raw);
-    final f = reversed ? 1 - e : e;
-    // The ink fades in as the pen starts, or out as an erase finishes — either
-    // way over the END of the timeline where the stroke is a sliver, and settled
-    // well before the trim itself reaches the other end.
-    final p = StrokeTaper.weighted(paint, 1,
-        alpha: StrokeTaper.emerge(reversed ? 1 - raw : raw, fade));
-    if (p == null) return;
-    final path = Path();
+  double get restValue => 1;
 
-    if (continuous) {
-      var budget = geom.totalLength * f;
+  @override
+  void paint(
+    Canvas canvas,
+    Size size,
+    IconGeometry geom,
+    double t,
+    Paint paint,
+  ) {
+    final shown = reversed ? 1 - t : t;
+    // Faded against the clock, not the eased length, so it lasts as long as it
+    // says whatever the curve.
+    final alpha = StrokeTaper.emerge(shown, fade);
+    if (alpha <= 0) return;
+    final e = curve.transform(t);
+    final drawn = reversed ? 1 - e : e;
+    if (drawn >= 1) return geom.paint(canvas, paint, alpha: alpha);
+
+    var left = geom.totalLength * drawn;
+    if (geom.isPlainLines) {
+      final shape = scratchPath();
       for (final c in geom.contours) {
-        if (budget <= 0) break;
-        if (budget >= c.length) {
-          appendContourUpTo(path, c, c.length);
-          budget -= c.length;
-        } else {
-          appendContourUpTo(path, c, budget);
-          break;
+        if (!continuous) {
+          c.curve.appendRange(shape, 0, c.length * drawn);
+          continue;
         }
+        if (left <= 0) break;
+        c.curve.appendRange(shape, 0, left);
+        left -= c.length;
       }
-    } else {
-      for (final c in geom.contours) {
-        appendContourUpTo(path, c, c.length * f);
-      }
+      drawInk(canvas, shape, paint, style: PaintingStyle.stroke, alpha: alpha);
+      return;
     }
-
-    canvas.drawPath(path, p);
+    for (final piece in geom.pieces) {
+      if (continuous && left <= 0) break;
+      final share = continuous ? left / piece.length : drawn;
+      piece.paintRange(canvas, paint, 0, share.clamp(0.0, 1.0), alpha: alpha);
+      left -= piece.length;
+    }
   }
 }

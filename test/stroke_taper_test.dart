@@ -36,16 +36,22 @@ void main() {
       // sliver of ink keeps full weight and the fade removes it.
       expect(
         StrokeTaper.exitWeight(
-            prog: 0.99,
-            start: 0.5,
-            floor: 1,
-            visibleLength: 0.05,
-            fullLength: 30),
+          prog: 0.99,
+          start: 0.5,
+          floor: 1,
+          visibleLength: 0.05,
+          fullLength: 30,
+        ),
         1,
       );
       expect(
         StrokeTaper.entryWeight(
-            local: 0.01, end: 0.18, floor: 1, drawnLength: 0.05, fullLength: 30),
+          local: 0.01,
+          end: 0.18,
+          floor: 1,
+          drawnLength: 0.05,
+          fullLength: 30,
+        ),
         1,
       );
     });
@@ -54,19 +60,30 @@ void main() {
       expect(StrokeTaper.out(1, 0.5, 0.5), closeTo(0.5, 1e-9));
       expect(StrokeTaper.into(0, 0.18, 0.5), 0.5);
       final w = StrokeTaper.exitWeight(
-          prog: 0.99, start: 0.5, floor: 0.5, visibleLength: 0.05, fullLength: 30);
+        prog: 0.99,
+        start: 0.5,
+        floor: 0.5,
+        visibleLength: 0.05,
+        fullLength: 30,
+      );
       expect(w, lessThan(0.5)); // the clamp is under the floor, as documented
     });
   });
 
   group('StrokeTaper.out (the opt-in pen lift)', () {
-    test('holds full weight until the taper point, then eases to the floor', () {
-      expect(StrokeTaper.out(0, 0.5, 0.5), 1);
-      expect(StrokeTaper.out(0.5, 0.5, 0.5), 1); // still full AT the taper point
-      expect(StrokeTaper.out(0.75, 0.5, 0.5), lessThan(1));
-      expect(StrokeTaper.out(0.75, 0.5, 0.5), greaterThan(0.5));
-      expect(StrokeTaper.out(1, 0.5, 0.5), closeTo(0.5, 1e-9));
-    });
+    test(
+      'holds full weight until the taper point, then eases to the floor',
+      () {
+        expect(StrokeTaper.out(0, 0.5, 0.5), 1);
+        expect(
+          StrokeTaper.out(0.5, 0.5, 0.5),
+          1,
+        ); // still full AT the taper point
+        expect(StrokeTaper.out(0.75, 0.5, 0.5), lessThan(1));
+        expect(StrokeTaper.out(0.75, 0.5, 0.5), greaterThan(0.5));
+        expect(StrokeTaper.out(1, 0.5, 0.5), closeTo(0.5, 1e-9));
+      },
+    );
 
     test('never rises, and never goes under the floor', () {
       var prev = 1.0;
@@ -137,17 +154,20 @@ void main() {
 
     test('the ink is gone by the dot horizon, mapped into timeline time', () {
       // What the painter computes for the first leaving contour (winStart 0).
-      final horizonT = window * StrokeTaper.unSmooth(StrokeTaper.dotHorizon(len));
+      final horizonT =
+          window * StrokeTaper.unSmooth(StrokeTaper.dotHorizon(len));
       expect(StrokeTaper.dissolve(horizonT, horizonT, 0.25), 0);
       // And it clears before the target assembles (flipStart 0.55).
       expect(horizonT, lessThan(0.55));
     });
 
-    test('span <= 0 degrades to a hard cut at the end, not to always-visible',
-        () {
-      expect(StrokeTaper.dissolve(0.3, 0.35, 0), 1);
-      expect(StrokeTaper.dissolve(0.35, 0.35, 0), 0);
-    });
+    test(
+      'span <= 0 degrades to a hard cut at the end, not to always-visible',
+      () {
+        expect(StrokeTaper.dissolve(0.3, 0.35, 0), 1);
+        expect(StrokeTaper.dissolve(0.35, 0.35, 0), 0);
+      },
+    );
   });
 
   group('StrokeTaper.emerge (the fade IN — a trim has two ends)', () {
@@ -179,8 +199,10 @@ void main() {
       // Exit: a quarter of the timeline. Entrance: a third of the assemble
       // window, which is (1 - flipStart) of the timeline.
       expect(ms * (1 - plan.exitFade), greaterThanOrEqualTo(120));
-      expect(ms * (1 - plan.flipStart) * plan.assembleFade,
-          greaterThanOrEqualTo(80));
+      expect(
+        ms * (1 - plan.flipStart) * plan.assembleFade,
+        greaterThanOrEqualTo(80),
+      );
     });
   });
 
@@ -207,15 +229,20 @@ void main() {
         final visible = len * (1 - prog);
         expect(visible, lessThan(StrokeTaper.kDotWidths * kIconStrokeWidth));
         expect(StrokeTaper.exitAlpha(prog, 0.75, len), 0);
-        expect(StrokeTaper.fade(prog, 0.75), greaterThan(0)); // what it replaced
+        expect(
+          StrokeTaper.fade(prog, 0.75),
+          greaterThan(0),
+        ); // what it replaced
       }
     });
 
     test('the requested span is honoured, just slid earlier', () {
       final horizon = StrokeTaper.dotHorizon(len);
       expect(StrokeTaper.exitAlpha(horizon - 0.25, 0.75, len), 1); // opaque
-      expect(StrokeTaper.exitAlpha(horizon - 0.125, 0.75, len),
-          closeTo(0.5, 0.05)); // half way through the fade, half alpha
+      expect(
+        StrokeTaper.exitAlpha(horizon - 0.125, 0.75, len),
+        closeTo(0.5, 0.05),
+      ); // half way through the fade, half alpha
     });
 
     test('monotonic, and full alpha for the whole first stretch', () {
@@ -229,14 +256,16 @@ void main() {
       expect(StrokeTaper.exitAlpha(0.5, 0.75, len), 1);
     });
 
-    test('a SHORT contour fades earlier, because it turns into a dot earlier',
-        () {
-      // 6 units of a 2-unit stroke: dot-shaped almost immediately, so the
-      // horizon is capped at half its length and it leaves in its first half.
-      expect(StrokeTaper.dotHorizon(6), closeTo(0.5, 1e-9));
-      expect(StrokeTaper.exitAlpha(0.6, 0.75, 6), 0);
-      expect(StrokeTaper.exitAlpha(0.1, 0.75, 6), 1);
-    });
+    test(
+      'a SHORT contour fades earlier, because it turns into a dot earlier',
+      () {
+        // 6 units of a 2-unit stroke: dot-shaped almost immediately, so the
+        // horizon is capped at half its length and it leaves in its first half.
+        expect(StrokeTaper.dotHorizon(6), closeTo(0.5, 1e-9));
+        expect(StrokeTaper.exitAlpha(0.6, 0.75, 6), 0);
+        expect(StrokeTaper.exitAlpha(0.1, 0.75, 6), 1);
+      },
+    );
 
     test('an authored dot fades over its own second half, never deleted', () {
       const dot = 0.01;
@@ -246,29 +275,34 @@ void main() {
     });
   });
 
-  group('StrokeTaper.fade (the clock-anchored fade, kept for custom effects)',
-      () {
-    test('opaque until the fade point, then out to nothing by the end', () {
-      expect(StrokeTaper.fade(0, 0.75), 1);
-      expect(StrokeTaper.fade(0.75, 0.75), 1); // still opaque AT the fade point
-      expect(StrokeTaper.fade(0.875, 0.75), lessThan(1));
-      expect(StrokeTaper.fade(0.875, 0.75), greaterThan(0));
-      expect(StrokeTaper.fade(1, 0.75), closeTo(0, 1e-9));
-    });
+  group(
+    'StrokeTaper.fade (the clock-anchored fade, kept for custom effects)',
+    () {
+      test('opaque until the fade point, then out to nothing by the end', () {
+        expect(StrokeTaper.fade(0, 0.75), 1);
+        expect(
+          StrokeTaper.fade(0.75, 0.75),
+          1,
+        ); // still opaque AT the fade point
+        expect(StrokeTaper.fade(0.875, 0.75), lessThan(1));
+        expect(StrokeTaper.fade(0.875, 0.75), greaterThan(0));
+        expect(StrokeTaper.fade(1, 0.75), closeTo(0, 1e-9));
+      });
 
-    test('never rises', () {
-      var prev = 1.0;
-      for (var i = 0; i <= 100; i++) {
-        final a = StrokeTaper.fade(i / 100, 0.75);
-        expect(a, lessThanOrEqualTo(prev + 1e-12));
-        prev = a;
-      }
-    });
+      test('never rises', () {
+        var prev = 1.0;
+        for (var i = 0; i <= 100; i++) {
+          final a = StrokeTaper.fade(i / 100, 0.75);
+          expect(a, lessThanOrEqualTo(prev + 1e-12));
+          prev = a;
+        }
+      });
 
-    test('start >= 1 disables the fade (removal by length alone)', () {
-      expect(StrokeTaper.fade(1, 1), 1);
-    });
-  });
+      test('start >= 1 disables the fade (removal by length alone)', () {
+        expect(StrokeTaper.fade(1, 1), 1);
+      });
+    },
+  );
 
   group('StrokeTaper.into (the opt-in nib press-down)', () {
     test('starts at the floor and reaches full weight by the ramp end', () {
@@ -285,19 +319,26 @@ void main() {
   });
 
   group('StrokeTaper.lengthClamp (the no-dot safety net)', () {
-    test('full weight while the stroke is comfortably longer than it is wide',
-        () {
-      expect(StrokeTaper.lengthClamp(30, 30), 1);
-      expect(StrokeTaper.lengthClamp(6, 30), 1); // exactly 3x the 2-unit width
-    });
+    test(
+      'full weight while the stroke is comfortably longer than it is wide',
+      () {
+        expect(StrokeTaper.lengthClamp(30, 30), 1);
+        expect(
+          StrokeTaper.lengthClamp(6, 30),
+          1,
+        ); // exactly 3x the 2-unit width
+      },
+    );
 
     test('ink is never wider than a third of the length it has left', () {
       // Below the ratio the weight tracks the remaining length, so a shrinking
       // stub can never render as a round-cap blob.
       for (final visible in [3.0, 1.5, 0.6, 0.1]) {
         final w = StrokeTaper.lengthClamp(visible, 30);
-        expect(w * kIconStrokeWidth * StrokeTaper.kLengthRatio,
-            lessThanOrEqualTo(visible + 1e-9));
+        expect(
+          w * kIconStrokeWidth * StrokeTaper.kLengthRatio,
+          lessThanOrEqualTo(visible + 1e-9),
+        );
       }
       expect(StrokeTaper.lengthClamp(0, 30), 0);
     });
@@ -312,11 +353,13 @@ void main() {
   });
 
   group('StrokeTaper.weighted (what actually reaches the canvas)', () {
-    test('full weight returns the base paint itself — no per-frame allocation',
-        () {
-      final base = _base();
-      expect(identical(StrokeTaper.weighted(base, 1), base), isTrue);
-    });
+    test(
+      'full weight returns the base paint itself — no per-frame allocation',
+      () {
+        final base = _base();
+        expect(identical(StrokeTaper.weighted(base, 1), base), isTrue);
+      },
+    );
 
     test('spent ink returns null so the caller draws NOTHING', () {
       // The whole point: never hand Skia strokeWidth 0, which is hairline mode.
@@ -347,7 +390,10 @@ void main() {
       for (var i = 1; i <= 1000; i++) {
         final p = StrokeTaper.weighted(_base(), i / 1000);
         if (p == null) continue;
-        expect(p.strokeWidth, greaterThanOrEqualTo(StrokeTaper.kMinWidth - 1e-6));
+        expect(
+          p.strokeWidth,
+          greaterThanOrEqualTo(StrokeTaper.kMinWidth - 1e-6),
+        );
       }
     });
 

@@ -1,33 +1,23 @@
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
-import '../math/mat4.dart' as vm;
 
 import '../easing.dart';
-import '../motion.dart';
-
-import '../icon_geometry.dart';
 import '../icon_effect.dart';
+import '../icon_geometry.dart';
+import '../motion.dart';
 import '../projection_3d.dart';
 
-/// True 3D rotation with a **constant stroke width**.
+/// A true 3D turn whose lines keep a **constant width**.
 ///
-/// The naive approach — `Transform(Matrix4..rotateY, child: widget)` — rotates
-/// an already-stroked bitmap, so the stroke foreshortens and thins to nothing
-/// edge-on. This effect projects only the icon's centerline points through
-/// `perspective · rotate(θ)`, perspective-divides them to 2D, rebuilds a fresh
-/// path in screen space, and strokes THAT at a constant width. The shape
-/// foreshortens and collapses to a sliver at 90° (and [depthFade] dims it as it
-/// turns edge-on), but the line weight never changes — exactly the look of a real
-/// object spinning while keeping crisp strokes.
-///
-/// Implementation notes:
-///  * Perspective is applied in centered space, so the vanishing point is the
-///    icon's own center and a horizontal spin has zero vertical drift.
-///  * `perspectiveTransform` performs the homogeneous w-divide and mutates its
-///    `Vector3` argument in place, so a fresh scratch is written per point.
-///  * Projected points are NaN/∞-guarded for robustness.
-class IconSpin3D extends IconEffect {
+/// Turning an already-drawn icon, as `Transform(Matrix4.rotationY(…))` does,
+/// foreshortens the stroke along with the shape until it thins to nothing
+/// edge-on. This turns the icon's geometry in depth and strokes the result, so
+/// the shape narrows to a sliver while the line keeps its weight: a real object
+/// turning, drawn crisply. A filled silhouette shows a hair of thickness as it
+/// passes edge-on, for the same reason.
+class IconSpin3D extends IconEffect with IconEffectEquality {
+  /// Turns from [fromAngle] to [toAngle] over [duration].
   const IconSpin3D({
     this.duration = IconMotion.iconSpin,
     this.curve = IconicEase.glide,
@@ -43,81 +33,74 @@ class IconSpin3D extends IconEffect {
     this.restValue = 0,
   });
 
-  /// A full 360° unlock turn — the lock tumbles once in depth and lands facing
-  /// forward. A good default for a tap-to-confirm or "unlock" affordance.
+  /// One full turn that lands facing forward: a tap to confirm, an unlock.
   const IconSpin3D.unlock({
     Duration duration = IconMotion.iconSpin,
     double perspective = 0.0026,
-  }) : this(
-          duration: duration,
-          curve: IconicEase.glide,
-          fromAngle: 0,
-          toAngle: 2 * math.pi,
-          perspective: perspective,
-        );
+  }) : this(duration: duration, perspective: perspective);
 
-  /// A 3D entrance: the icon swings in from edge-on (just past 90°) to flat,
-  /// fading up as it arrives. Rests fully settled (restValue 1).
+  /// An entrance: the icon swings in from just past edge-on and lies flat,
+  /// fading up as it arrives.
   const IconSpin3D.flipIn({
     Duration duration = IconMotion.iconFlipIn,
-    Curve curve = Curves.easeOutCubic,
+    Curve curve = IconicEase.arrive,
     Spin3DAxis axis = Spin3DAxis.vertical,
     double perspective = 0.0028,
   }) : this(
-          duration: duration,
-          curve: curve,
-          fromAngle: Projector3D.kEdgeOnEntryAngle,
-          toAngle: 0,
-          axis: axis,
-          perspective: perspective,
-          fadeIn: true,
-          restValue: 1,
-        );
+         duration: duration,
+         curve: curve,
+         fromAngle: Projector3D.kEdgeOnEntryAngle,
+         toAngle: 0,
+         axis: axis,
+         perspective: perspective,
+         fadeIn: true,
+         restValue: 1,
+       );
 
-  /// A living idle **tilt** — a slow, small-angle 3D ping-pong about the
-  /// vertical axis, the glyph subtly catching depth as if alive. Drives with
-  /// [loops] + [autoReverse]; rests flat ([restValue] 0.5 → the timeline midpoint
-  /// is angle 0). Keep [tilt] small (≈0.16 rad / 9°) — this is ambient, not a
-  /// spin.
+  /// An ambient tilt: a slow swing of [tilt] radians either way that catches a
+  /// little depth and keeps the icon alive. Keep it small; about 9° by default.
   const IconSpin3D.idleTilt({
     Duration duration = IconMotion.iconIdleTilt,
     double tilt = 0.16,
     Spin3DAxis axis = Spin3DAxis.vertical,
     double perspective = 0.003,
   }) : this(
-          duration: duration,
-          curve: Curves.easeInOut,
-          fromAngle: -tilt,
-          toAngle: tilt,
-          axis: axis,
-          perspective: perspective,
-          loops: true,
-          autoReverse: true,
-          restValue: 0.5,
-        );
+         duration: duration,
+         curve: Curves.easeInOut,
+         fromAngle: -tilt,
+         toAngle: tilt,
+         axis: axis,
+         perspective: perspective,
+         loops: true,
+         autoReverse: true,
+         restValue: 0.5,
+       );
 
   @override
   final Duration duration;
 
+  /// How the turn accelerates.
   final Curve curve;
 
-  /// Rotation sweep in radians, mapped across the eased timeline.
+  /// Where the turn starts, in radians. 0 faces forward.
   final double fromAngle;
+
+  /// Where it ends, in radians.
   final double toAngle;
 
+  /// The axis the icon turns about.
   final Spin3DAxis axis;
 
-  /// Perspective strength = 1/eyeDistance in viewBox units. ~0.002 is a clean UI
-  /// tilt; larger (~0.02) is a dramatic edge-on snap.
+  /// Perspective strength; see [Projector3D.perspective].
   final double perspective;
 
-  /// Dim the stroke toward edge-on (the "too deep to see" cue).
+  /// Whether the icon dims as it turns away.
   final bool depthFade;
 
-  /// Lowest alpha [depthFade] reaches at exactly edge-on (keeps a faint sliver).
+  /// The faintest [depthFade] lets it get, reached exactly edge-on.
   final double depthFadeFloor;
 
-  /// Fade the whole icon up over the sweep — used by [IconSpin3D.flipIn].
+  /// Whether the icon fades up from nothing over the turn.
   final bool fadeIn;
 
   @override
@@ -129,49 +112,56 @@ class IconSpin3D extends IconEffect {
   @override
   final double restValue;
 
-  /// This effect's reusable [Projector3D] — the constant-stroke 3D core, shared
-  /// with the cross-icon morph engine. Cheap to allocate; built per paint pass.
-  Projector3D get _projector =>
-      Projector3D(perspective: perspective, axis: axis);
+  @override
+  List<Object?> get props => <Object?>[
+    duration,
+    curve,
+    fromAngle,
+    toAngle,
+    axis,
+    perspective,
+    depthFade,
+    depthFadeFloor,
+    fadeIn,
+    loops,
+    autoReverse,
+    restValue,
+  ];
 
-  /// Project one viewBox-space point through the spin at [angle]. The stroke is
-  /// never touched here — it is applied in 2D after projection — so it stays a
-  /// constant width while this collapses the shape toward the axis edge-on.
-  /// Exposed for tests that assert the foreshortening + no-drift properties.
+  /// Where a viewBox point lands once the icon has turned by [angle].
   @visibleForTesting
-  Offset projectPoint(Offset p, double angle, double center) =>
-      _projector.project(p, angle, center);
+  Offset projectPoint(Offset p, double angle, double center) => Projector3D(
+    perspective: perspective,
+    axis: axis,
+  ).project(p, angle, center);
 
   @override
-  void paint(Canvas canvas, Size size, IconGeometry geom, double t, Paint paint) {
-    final e = curve.transform(t.clamp(0, 1));
+  void paint(
+    Canvas canvas,
+    Size size,
+    IconGeometry geom,
+    double t,
+    Paint paint,
+  ) {
+    final e = curve.transform(t);
     final angle = fromAngle + (toAngle - fromAngle) * e;
-    final c = size.width / 2;
-    final proj = _projector;
+    // 1 facing forward, 0 edge-on, whichever axis it turns about.
+    final facing = math.cos(angle).abs();
 
-    // Build the projection matrix and scratch vector once, then project every
-    // contour through it — the whole glyph spins at one angle, so sharing one
-    // matrix avoids 2·N Matrix4 allocations per frame.
-    final m = proj.matrixFor(angle, c);
-    final scratch = vm.Vector3.zero();
-    final projected = Path();
-    for (final contour in geom.contours) {
-      proj.projectInto(projected, contour.points, m, scratch,
-          closed: contour.isClosed);
-    }
+    var alpha = 1.0;
+    if (depthFade) alpha *= depthFadeFloor + (1 - depthFadeFloor) * facing;
+    if (fadeIn) alpha *= Curves.easeOut.transform(e.clamp(0.0, 1.0));
 
-    canvas.drawPath(projected, _withAlpha(paint, angle, e));
-  }
-
-  Paint _withAlpha(Paint base, double angle, double easedT) {
-    if (!depthFade && !fadeIn) return base;
-    var a = 1.0;
-    if (depthFade) {
-      // cos(angle) -> 1 facing forward, 0 edge-on, regardless of axis.
-      final facing = math.cos(angle).abs();
-      a *= depthFadeFloor + (1 - depthFadeFloor) * facing;
-    }
-    if (fadeIn) a *= Curves.easeOut.transform(easedT);
-    return tintStroke(base, a);
+    final away = 1 - facing;
+    geom.paintThrough(
+      canvas,
+      Projector3D(
+        perspective: perspective,
+        axis: axis,
+      ).viewAt(angle, size.width / 2),
+      paint,
+      alpha: alpha,
+      edge: paint.strokeWidth * 0.4 * away * away,
+    );
   }
 }

@@ -1,0 +1,364 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:iconic_morph/iconic_morph.dart';
+
+import 'support/render.dart';
+
+IconGeometry svg(String body, {String root = ''}) => IconGeometry.parse(
+  '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2" '
+  'stroke-linecap="round" stroke-linejoin="round" $root>$body</svg>',
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  tearDown(() {
+    IconGeometry.evict();
+    IconGeometry.resolver = null;
+  });
+
+  group('parsing', () {
+    test('a straight line is one contour of the right length', () {
+      final c = svg('<path d="M4 12h16"/>').contours.single;
+      expect(c.length, closeTo(16, 1e-9));
+      expect(c.isClosed, isFalse);
+      expect(c.centroid, const Offset(12, 12));
+      expect(c.bounds, const Rect.fromLTRB(4, 12, 20, 12));
+    });
+
+    test('an arc measures what an arc should', () {
+      final c = svg('<path d="M4 12A8 8 0 0 1 20 12"/>').contours.single;
+      expect(c.length, closeTo(math.pi * 8, 0.01));
+      expect(c.pointAt(c.length / 2).dy, closeTo(4, 1e-3));
+      expect(c.tangentAt(c.length / 2).dx, closeTo(1, 1e-3));
+    });
+
+    test('points are never further apart than asked, and hit every corner', () {
+      final g = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24"><path fill="none" stroke="red" '
+        'd="M4 4L20 4L20 20"/></svg>',
+        sampleStep: 1.5,
+      );
+      final c = g.contours.single;
+      expect(c.points, contains(const Offset(20, 4)));
+      expect(c.points.length, c.cumLength.length);
+      expect(c.cumLength.first, 0);
+      expect(c.cumLength.last, closeTo(c.length, 1e-9));
+      for (var i = 1; i < c.points.length; i++) {
+        final step = c.cumLength[i] - c.cumLength[i - 1];
+        expect(step, greaterThan(0));
+        expect(step, lessThanOrEqualTo(1.5 + 1e-9));
+        expect((c.points[i] - c.points[i - 1]).distance, lessThan(1.5 + 1e-9));
+      }
+    });
+
+    test('any box ends up on the same grid', () {
+      for (final (box, scale) in [
+        (16.0, 1.5),
+        (24.0, 1.0),
+        (512.0, 24 / 512),
+      ]) {
+        final g = IconGeometry.parse(
+          '<svg viewBox="0 0 $box $box"><path fill="none" stroke="red" '
+          'stroke-width="${box / 12}" d="M0 ${box / 2}H$box"/></svg>',
+        );
+        expect(g.viewBox, 24);
+        expect(g.strokeWidth, closeTo(2, 1e-9), reason: 'box $box × $scale');
+        expect(g.contours.single.length, closeTo(24, 1e-9));
+        expect(g.contours.single.centroid.dy, closeTo(12, 1e-9));
+      }
+    });
+
+    test('the pen most of the icon uses is the icon\'s own', () {
+      final g = svg(
+        '<path d="M1 1h1"/><path d="M1 3h1"/>'
+        '<path stroke-width="4" stroke-linecap="butt" d="M1 5h1"/>',
+      );
+      expect((g.strokeWidth, g.strokeCap), (2, StrokeCap.round));
+      final pen = g.pen(black);
+      expect((pen.strokeWidth, pen.strokeCap), (2, StrokeCap.round));
+      expect(g.pen(black, 3).strokeWidth, 3);
+    });
+
+    test('malformed path data is an error that names the place', () {
+      expect(() => svg('<path d="M1 1L"/>'), throwsFormatException);
+    });
+  });
+
+  group('pieces', () {
+    test('of an outline are its lines, in order', () {
+      final g = IconGeometry.parse(Icons.menu);
+      expect(g.pieces, hasLength(3));
+      expect(g.pieces.map((p) => p.centroid.dy), [6, 12, 18]);
+      expect(g.pieces.every((p) => !p.isFill), isTrue);
+    });
+
+    test('a hole belongs to what it is cut from', () {
+      final g = IconGeometry.parse(Icons.ring);
+      expect(g.isFill, isTrue);
+      expect(g.pieces, hasLength(1));
+      expect(g.pieces.single.contours, hasLength(2));
+      expect(g.pieces.single.outline.length, closeTo(20 * math.pi, 0.05));
+    });
+
+    test('separate figures in one path come apart; an island is its own', () {
+      const island =
+          'M2 2h20v20h-20zM5 5v14h14v-14zM9 9h6v6h-6z' // square, hole, island
+          'M30 2h4v4h-4z';
+      final g = IconGeometry.parse(
+        '<svg viewBox="0 0 36 36"><path fill="red" d="$island"/></svg>',
+      );
+      expect(g.pieces.map((p) => p.contours.length), [2, 1, 1]);
+    });
+
+    test('outlines that cross stay together', () {
+      final g = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24"><path fill="red" '
+        'd="M2 2h14v14h-14zM8 8h14v14h-14z"/></svg>',
+      );
+      expect(g.pieces, hasLength(1));
+    });
+
+    test('are ranked from the top down, ties in drawing order', () {
+      final g = svg('<path d="M4 18h8M4 6h8M14 6h6M4 12h16"/>');
+      expect(g.piecesTopDown.map((p) => p.bounds.left), [4, 14, 4, 4]);
+      expect(g.piecesTopDown.map((p) => p.centroid.dy), [6, 6, 12, 18]);
+    });
+  });
+
+  group('painting', () {
+    testWidgets('strokes strokes, fills fills, and leaves holes open', (
+      tester,
+    ) async {
+      final menu = await inkOf(tester, still(IconGeometry.parse(Icons.menu)));
+      // Three bars 16 long and 2 wide with round ends, at 4 px to the unit.
+      expect(menu.amount, closeTo(3 * (16 * 2 + math.pi) * 16, 12));
+      final ring = await inkOf(tester, still(IconGeometry.parse(Icons.ring)));
+      expect(ring.amount, closeTo(math.pi * (100 - 25) * 16, 20));
+      expect(ring.at(48, 48), 0);
+    });
+
+    testWidgets('duotone keeps its light half light', (tester) async {
+      final ink = await inkOf(tester, still(IconGeometry.parse(Icons.duotone)));
+      expect(ink.at(48, 48), closeTo(0.25, 0.02));
+      expect(ink.at(48, 24), 1);
+    });
+
+    testWidgets('a weight of your own scales every line in proportion', (
+      tester,
+    ) async {
+      final g = svg(
+        '<path d="M4 6h16"/><path d="M4 11h16"/>'
+        '<path stroke-width="4" d="M4 17h16"/>',
+      );
+      final ink = await inkOf(tester, still(g, strokeWidth: 1));
+      double thickness(int y0, int y1) {
+        var sum = 0.0;
+        for (var y = y0; y < y1; y++) {
+          sum += ink.at(48, y);
+        }
+        return sum / 4;
+      }
+
+      expect(thickness(16, 34), closeTo(1, 0.05));
+      expect(thickness(56, 80), closeTo(2, 0.05));
+    });
+
+    testWidgets('hands the pen back as it was', (tester) async {
+      for (final icon in Icons.all.values) {
+        final g = IconGeometry.parse(icon);
+        final pen = g.pen(const Color(0x80112233));
+        final before = '$pen';
+        await inkOf(
+          tester,
+          _Draw((canvas) => g.paint(canvas, pen, alpha: 0.5)),
+        );
+        for (final piece in g.pieces) {
+          await inkOf(
+            tester,
+            _Draw(
+              (canvas) => piece.paintRange(canvas, pen, 0, 0.6, alpha: 0.4),
+            ),
+          );
+        }
+        expect('$pen', before);
+      }
+    });
+
+    testWidgets('a piece drawn in full is the piece at rest', (tester) async {
+      for (final MapEntry(:key, :value) in Icons.all.entries) {
+        final g = IconGeometry.parse(value);
+        final pen = g.pen(black);
+        final drawn = await inkOf(
+          tester,
+          _Draw((c) {
+            for (final p in g.pieces) {
+              p.paintRange(c..save(), pen, 0, 1);
+              c.restore();
+            }
+          }),
+        );
+        final rest = await inkOf(
+          tester,
+          _Draw((c) {
+            for (final p in g.pieces) {
+              p.paint(c, pen);
+            }
+          }),
+        );
+        expect(drawn.differenceFrom(rest), 0, reason: key);
+      }
+    });
+  });
+
+  group('loading', () {
+    /// Serves [files] in place of the asset bundle and counts the reads.
+    Map<String, int> serve(Map<String, String> files) {
+      final reads = <String, int>{};
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMessageHandler('flutter/assets', (message) async {
+            final name = utf8.decode(message!.buffer.asUint8List());
+            reads[name] = (reads[name] ?? 0) + 1;
+            final file = files[name];
+            return file == null
+                ? null
+                : ByteData.sublistView(utf8.encode(file));
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMessageHandler('flutter/assets', null);
+        rootBundle.clear();
+      });
+      return reads;
+    }
+
+    test('markup is ready at once', () {
+      expect(IconGeometry.peek(Icons.menu), isNotNull);
+      expect(
+        identical(IconGeometry.peek(Icons.menu), IconGeometry.peek(Icons.menu)),
+        isTrue,
+      );
+    });
+
+    test('an asset is ready once it has loaded', () async {
+      serve({'a.svg': Icons.menu});
+      expect(IconGeometry.peek('a.svg'), isNull);
+      final g = await IconGeometry.load('a.svg');
+      expect(identical(IconGeometry.peek('a.svg'), g), isTrue);
+    });
+
+    test('asking many times at once reads it one time', () async {
+      final asked = <String>[];
+      IconGeometry.resolver = (icon) async {
+        asked.add(icon);
+        await Future<void>.delayed(Duration.zero);
+        return (viewBox: 24.0, isFill: false, pathData: ['M4 12h16']);
+      };
+      final all = await Future.wait([
+        for (var i = 0; i < 20; i++) IconGeometry.load('x'),
+      ]);
+      expect(asked, ['x']);
+      expect(all.toSet(), hasLength(1));
+    });
+
+    test('a failure is passed on and not remembered', () async {
+      final files = <String, String>{};
+      serve(files);
+      await expectLater(IconGeometry.load('late.svg'), throwsFlutterError);
+      files['late.svg'] = Icons.menu;
+      expect((await IconGeometry.load('late.svg')).pieces, hasLength(3));
+    });
+
+    test('evicting mid-load keeps the old answer out of the cache', () async {
+      final gate = Completer<void>();
+      IconGeometry.resolver = (icon) async {
+        await gate.future;
+        return (viewBox: 24.0, isFill: false, pathData: ['M4 12h16']);
+      };
+      final pending = IconGeometry.load('x');
+      IconGeometry.evict();
+      gate.complete();
+      await pending;
+      expect(IconGeometry.peek('x'), isNull);
+    });
+
+    test('precache readies everything it is given', () async {
+      serve({'a.svg': Icons.menu, 'b.svg': Icons.close});
+      await IconGeometry.precache(['a.svg', 'b.svg', Icons.heart]);
+      expect(IconGeometry.peek('a.svg'), isNotNull);
+      expect(IconGeometry.peek('b.svg'), isNotNull);
+    });
+
+    test('a different sample step is a different geometry', () async {
+      serve({'a.svg': Icons.menu});
+      final fine = await IconGeometry.load('a.svg', sampleStep: 0.1);
+      expect(IconGeometry.peek('a.svg'), isNull);
+      expect(IconGeometry.peek('a.svg', sampleStep: 0.1), same(fine));
+    });
+
+    group('from a manifest', () {
+      test('reads it once, and falls back to the SVG', () async {
+        final reads = serve({
+          'icons.json': json.encode({
+            'a.svg': {
+              'vb': 24,
+              'fill': false,
+              'd': ['M4 12h16'],
+            },
+          }),
+          'b.svg': Icons.close,
+        });
+        IconGeometry.useManifest('icons.json');
+        final loaded = await Future.wait([
+          IconGeometry.load('a.svg'),
+          IconGeometry.load('b.svg'),
+        ]);
+        expect(loaded[0].pieces, hasLength(1));
+        expect(loaded[1].pieces, hasLength(2));
+        expect(reads, {'icons.json': 1, 'b.svg': 1});
+      });
+
+      test(
+        'setting a resolver takes its place, and the other way round',
+        () async {
+          serve({
+            'icons.json':
+                '{"x":{"vb":24,"fill":false,"d":["M1 1h1","M2 2h1"]}}',
+          });
+          IconGeometry.useManifest('icons.json');
+          IconGeometry.resolver = (_) async =>
+              (viewBox: 24.0, isFill: false, pathData: ['M4 12h16']);
+          expect((await IconGeometry.load('x')).pieces, hasLength(1));
+          IconGeometry.evict();
+          IconGeometry.useManifest('icons.json');
+          expect(IconGeometry.resolver, isNull);
+          expect((await IconGeometry.load('x')).pieces, hasLength(2));
+        },
+      );
+
+      test('something that is not a manifest says so', () async {
+        serve({'icons.json': '[1,2]'});
+        IconGeometry.useManifest('icons.json');
+        await expectLater(IconGeometry.load('x'), throwsFormatException);
+      });
+    });
+  });
+}
+
+class _Draw extends CustomPainter {
+  _Draw(this.draw);
+  final void Function(Canvas canvas) draw;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24);
+    draw(canvas);
+  }
+
+  @override
+  bool shouldRepaint(_Draw old) => true;
+}

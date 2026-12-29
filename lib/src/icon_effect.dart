@@ -1,213 +1,243 @@
+/// @docImport 'animated_icon.dart';
+library;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import 'icon_canvas.dart';
+import 'icon_contour.dart';
 import 'icon_geometry.dart';
 
-/// Default stroke width in viewBox units (2px at a 24-unit viewBox). Matches the
-/// typical stroke weight SVG icons are authored at, so an animated re-stroke is
-/// weight-for-weight identical to the static [IconImage]. Painters are
-/// parameterized so individual effects can override, but this constant is the
-/// shared default.
+/// The stroke width most icon sets are drawn at: 2 on a 24-unit box.
+///
+/// Icons are stroked at the width their own SVG names. This is what stands in
+/// when it names none, and a handy value to pass when you want every icon at
+/// the same weight.
 const double kIconStrokeWidth = 2;
 
-/// A pure, immutable icon-animation strategy. Given parsed [IconGeometry] and a
-/// raw linear progress [t] (0..1 from the controller), it paints ONE frame.
+/// An icon animation: given an [IconGeometry] and a progress, it paints one
+/// frame.
 ///
-/// Contract for scalability:
-///  * Effects are immutable and hold NO per-frame mutable state — one instance
-///    may be shared across frames, icons, and widgets.
-///  * Effects own their easing: apply [curve]-style shaping to [t] **inside**
-///    [paint], so they compose correctly inside an [IconSequence] (which hands
-///    each step a re-normalized local [t]).
-///  * Painting happens in viewBox space (e.g. 24×24); the base painter has
-///    already scaled the canvas to the render size, so the supplied [paint] has
-///    the correct constant stroke width. Stroke/fill with [paint]; copy it (via
-///    [Paint] cloning) only to change alpha.
+/// To write your own:
+///
+///  * **Hold no state.** One instance is shared by every frame, icon and widget
+///    that uses it.
+///  * **Ease inside [paint].** The progress arrives linear in time, so an
+///    effect composes inside an [IconSequence], which hands each step its own
+///    stretch of the clock.
+///  * **Draw in viewBox space.** The canvas is already scaled, and the pen
+///    already has the icon's colour, weight, caps and joins. Draw with it, or
+///    let [IconGeometry.paint] and [IconPiece.paint] do so, and leave it as you
+///    found it.
+///  * **Give settings value equality**, most simply with [IconEffectEquality].
+///    A widget restarts its animation when it is handed a different effect, and
+///    without equality every rebuild of the parent hands it one.
 @immutable
 abstract class IconEffect {
+  /// Lets subclasses be const.
   const IconEffect();
 
-  /// Play time for one cycle. The widget sizes its controller to this.
+  /// How long one cycle takes.
   Duration get duration;
 
-  /// When true the controller [AnimationController.repeat]s (pair with
-  /// [autoReverse] for a ping-pong such as a breathe).
+  /// Whether the effect repeats for as long as it is on screen.
   bool get loops => false;
+
+  /// Whether a looping effect runs forward and back rather than starting over.
   bool get autoReverse => false;
 
-  /// The progress value to show at rest — when autoplay is off, before the
-  /// first play, and (crucially) under reduced-motion, which renders this single
-  /// settled frame instead of animating. e.g. 1.0 for a draw-on that should rest
-  /// fully drawn, 0.0 for a spin that rests front-facing.
+  /// The progress that shows the settled icon: before the first play, when
+  /// autoplay is off, and under reduced motion. 1 for a draw-on, which rests
+  /// complete; 0 for a spin, which rests facing forward.
   double get restValue => 0;
 
-  /// Paint one frame. [size] is the icon's viewBox space; [t] is raw 0..1.
-  void paint(Canvas canvas, Size size, IconGeometry geom, double t, Paint paint);
+  /// The progress from which a cycle holds still until the next one begins, or
+  /// 1 when it is always moving.
+  ///
+  /// A loop that acts and then waits, as a blink does, reports where the wait
+  /// starts. The widget stops its clock there instead of redrawing an identical
+  /// frame sixty times a second.
+  double get stillFrom => 1;
+
+  /// Paints one frame of [geom] at progress [t], 0..1. [size] is the icon's
+  /// viewBox, and [paint] the pen to draw with.
+  void paint(
+    Canvas canvas,
+    Size size,
+    IconGeometry geom,
+    double t,
+    Paint paint,
+  );
 }
 
-/// Returns a copy of [base] with its alpha multiplied by [alpha], optionally
-/// lerped [towardT] of the way toward [toward] (for a glow or lighten effect).
-/// Returns [base] unchanged when alpha is 1 and no lerp is requested, so the
-/// common fully-opaque path allocates nothing.
-Paint tintStroke(Paint base, double alpha, {Color? toward, double towardT = 0}) {
+/// Value equality for an [IconEffect], from a list of its settings.
+///
+/// ```dart
+/// class IconWobble extends IconEffect with IconEffectEquality {
+///   const IconWobble({this.amount = 2});
+///   final double amount;
+///
+///   @override
+///   List<Object?> get props => [amount];
+///   …
+/// }
+/// ```
+mixin IconEffectEquality on IconEffect {
+  /// Every setting that changes what the effect does.
+  @protected
+  List<Object?> get props;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IconEffectEquality &&
+          other.runtimeType == runtimeType &&
+          listEquals(other.props, props);
+
+  @override
+  int get hashCode => Object.hash(runtimeType, Object.hashAll(props));
+}
+
+/// A copy of [base] with its alpha multiplied by [alpha], and optionally its
+/// colour moved [towardT] of the way to [toward].
+///
+/// Returns [base] itself when nothing would change, so the common opaque case
+/// allocates nothing.
+Paint tintStroke(
+  Paint base,
+  double alpha, {
+  Color? toward,
+  double towardT = 0,
+}) {
   final a = alpha.clamp(0.0, 1.0);
-  final lerp = toward != null && towardT > 0;
-  if (a >= 1.0 && !lerp) return base;
-  final color = lerp ? Color.lerp(base.color, toward, towardT.clamp(0, 1))! : base.color;
-  return Paint()
-    ..style = base.style
-    ..strokeWidth = base.strokeWidth
-    ..strokeCap = base.strokeCap
-    ..strokeJoin = base.strokeJoin
-    ..isAntiAlias = true
-    // Multiply the (possibly lerped) colour's OWN alpha by [alpha] — using
-    // base.color.a here would silently drop the alpha contributed by `toward`
-    // (an alpha-bearing glow colour). When not lerping, color == base.color, so
-    // the common path is unchanged.
-    ..color = color.withValues(alpha: (color.a * a).clamp(0, 1));
+  final moves = toward != null && towardT > 0;
+  if (a >= 1.0 && !moves) return base;
+  // The moved colour keeps whatever alpha it ends up with: a translucent glow
+  // should stay translucent.
+  final color = moves
+      ? Color.lerp(base.color, toward, towardT.clamp(0.0, 1.0))!
+      : base.color;
+  return Paint.from(base)
+    ..color = color.withValues(alpha: (color.a * a).clamp(0.0, 1.0));
 }
 
-/// Appends the first [upTo] arc-length units of contour [c] onto [path],
-/// interpolating the final partial segment so the leading edge moves smoothly.
-/// Re-closes a fully-drawn closed contour so its final join is a miter rather
-/// than an open round-cap seam.
-void appendContourUpTo(Path path, IconContour c, double upTo) {
-  if (upTo <= 0 || c.points.isEmpty) return;
-  path.moveTo(c.points.first.dx, c.points.first.dy);
-  for (var i = 1; i < c.points.length; i++) {
-    final segEnd = c.cumLength[i];
-    if (segEnd <= upTo) {
-      path.lineTo(c.points[i].dx, c.points[i].dy);
-      // Whole contour drawn — re-close it so joins read correctly.
-      if (i == c.points.length - 1 && c.isClosed && upTo >= c.length) {
-        path.close();
-      }
-    } else {
-      final segStart = c.cumLength[i - 1];
-      final span = segEnd - segStart;
-      final frac = span <= 0 ? 0.0 : ((upTo - segStart) / span).clamp(0.0, 1.0);
-      final p = Offset.lerp(c.points[i - 1], c.points[i], frac)!;
-      path.lineTo(p.dx, p.dy);
-      return;
-    }
-  }
-}
+/// Adds the first [upTo] units of contour [c] to [path], cutting the curve
+/// exactly where the pen is. Reaching the end of a closed contour closes it.
+void appendContourUpTo(Path path, IconContour c, double upTo) =>
+    c.appendRange(path, 0, upTo);
 
-/// Appends the arc-length sub-range `[fromLen, toLen]` of contour [c] onto [path]
-/// as an open stroke, interpolating both ends. Unlike [appendContourUpTo] (which
-/// always starts at 0), this lets a trim advance its START — the basis of a
-/// one-directional **feed-through** erase: the stroke drains from the start toward
-/// the end (`fromLen` climbing 0→length while `toLen` stays at length), travelling
-/// the SAME direction as the draw-on instead of retracting back the way it came
-/// (which reads as a ping-pong bounce).
-void appendContourRange(Path path, IconContour c, double fromLen, double toLen) {
-  if (c.points.isEmpty) return;
-  final lo = fromLen.clamp(0.0, c.length);
-  final hi = toLen.clamp(0.0, c.length);
-  if (hi - lo <= 0) return;
-  var started = false;
-  for (var i = 1; i < c.points.length; i++) {
-    final segStart = c.cumLength[i - 1];
-    final segEnd = c.cumLength[i];
-    if (segEnd < lo) continue; // wholly before the window
-    if (segStart > hi) break; // wholly past the window
-    final span = segEnd - segStart;
-    // Open the window: lerp the entry point inside the first overlapping segment.
-    if (!started) {
-      final f = span <= 0 ? 0.0 : ((lo - segStart) / span).clamp(0.0, 1.0);
-      final p = Offset.lerp(c.points[i - 1], c.points[i], f)!;
-      path.moveTo(p.dx, p.dy);
-      started = true;
-    }
-    // Close the window inside this segment → lerp the exit point and stop.
-    if (segEnd >= hi) {
-      final f = span <= 0 ? 0.0 : ((hi - segStart) / span).clamp(0.0, 1.0);
-      final p = Offset.lerp(c.points[i - 1], c.points[i], f)!;
-      path.lineTo(p.dx, p.dy);
-      break;
-    }
-    // The segment's end vertex sits inside the window — line straight to it.
-    path.lineTo(c.points[i].dx, c.points[i].dy);
-  }
-}
+/// Adds the stretch of contour [c] between arc lengths [fromLen] and [toLen]
+/// to [path].
+///
+/// Raising [fromLen] while [toLen] stays put drains a line toward its end, so
+/// it leaves in the direction it was drawn instead of backing up the way it
+/// came.
+void appendContourRange(
+  Path path,
+  IconContour c,
+  double fromLen,
+  double toLen,
+) => c.appendRange(path, fromLen, toLen);
 
-/// The [CustomPainter] behind every [IconEffect]. Handles repaint wiring
-/// (driven by the animation controller via `super(repaint:)` — no widget
-/// rebuild), canvas scaling to viewBox space so effects paint at a constant
-/// stroke width, and [shouldRepaint] comparisons. Pass this to a [CustomPaint]
-/// widget when you want direct control; otherwise [IconicAnimatedIcon] manages it
-/// for you.
+/// Paints an [IconEffect], repainting as [progress] moves without rebuilding a
+/// widget. [IconicAnimatedIcon] manages one for you; use it directly in a
+/// [CustomPaint] to drive an effect with your own clock.
 class IconEffectPainter extends CustomPainter {
+  /// Paints [effect] on [geom] in [color], at the moment [progress] says.
   IconEffectPainter({
     required this.effect,
     required this.geom,
     required this.color,
     required this.progress,
-    this.strokeWidth = kIconStrokeWidth,
+    this.strokeWidth,
   }) : super(repaint: progress);
 
+  /// What to play.
   final IconEffect effect;
+
+  /// The icon to play it on.
   final IconGeometry geom;
+
+  /// The colour the icon is tinted.
   final Color color;
+
+  /// The clock, 0..1.
   final Animation<double> progress;
 
-  /// Stroke width in viewBox units (the design token is 2 at a 24 viewBox).
-  /// Constant across rotation: foreshortening lives in the projected geometry,
-  /// while [Canvas.scale] only zooms uniformly — never thinning the stroke.
-  final double strokeWidth;
+  /// Stroke width on a 24-unit box, or null for the icon's own.
+  final double? strokeWidth;
 
-  // Base stroke paint, built once per painter instance and reused every frame
-  // (the painter is long-lived via super(repaint:), so this avoids one Paint
-  // allocation per tick).
-  Paint? _paint;
-  Paint get _basePaint => _paint ??= (Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = strokeWidth
-    ..strokeCap = StrokeCap.round
-    ..strokeJoin = StrokeJoin.round
-    ..isAntiAlias = true
-    ..color = color);
+  // The painter outlives the frames it paints, so the pen is made once.
+  late final Paint _pen = geom.pen(color, strokeWidth);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final vb = geom.viewBox;
-    final s = size.shortestSide / vb;
-    final paint = _basePaint;
-
+    final box = geom.viewBox;
     canvas.save();
-    canvas.scale(s);
-    effect.paint(canvas, Size(vb, vb), geom, progress.value.clamp(0, 1), paint);
+    layOnBox(canvas, size, box);
+    effect.paint(
+      canvas,
+      Size.square(box),
+      geom,
+      progress.value.clamp(0.0, 1.0),
+      _pen,
+    );
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(IconEffectPainter old) =>
       old.effect != effect ||
-      old.geom != geom ||
+      !identical(old.geom, geom) ||
       old.color != color ||
       old.strokeWidth != strokeWidth ||
-      // If the parent widget rebuilds with a different controller, the old painter
-      // stays alive (it still listens via super(repaint:)) and the new controller
-      // is never wired. Identity-compare so a swapped controller forces a fresh
-      // painter with the correct repaint subscription.
-      !identical(old.progress, progress);
+      // A stopped animation never notifies, so a new value has to show here.
+      old.progress.value != progress.value;
 }
 
-/// One step of an [IconSequence]: an effect that plays over the [start]..[end]
-/// window of the parent's normalized timeline. Windows may overlap (cross-fade);
-/// after its window a step holds at local t = 1 (its settled frame).
+/// One step of an [IconSequence]: an effect that plays between [start] and
+/// [end] of the sequence's clock.
 @immutable
 class IconStep {
-  const IconStep(this.effect, {required this.start, required this.end});
+  /// Plays [effect] over the stretch from [start] to [end], both 0..1.
+  const IconStep(this.effect, {required this.start, required this.end})
+    : assert(start >= 0 && start <= 1, 'a step starts inside the sequence'),
+      assert(end >= start && end <= 1, 'a step ends after it starts');
+
+  /// What the step plays.
   final IconEffect effect;
+
+  /// When it begins, as a fraction of the sequence.
   final double start;
+
+  /// When it ends, as a fraction of the sequence.
   final double end;
+
+  @override
+  bool operator ==(Object other) =>
+      other is IconStep &&
+      other.effect == effect &&
+      other.start == start &&
+      other.end == end;
+
+  @override
+  int get hashCode => Object.hash(effect, start, end);
 }
 
-/// Composes effects on a single timeline — e.g. "draw the icon on, then flip it
-/// in 3D". Each [IconStep] receives a LOCAL t re-normalized to its window and
-/// paints additively onto the same canvas. This is the seam that scales the
-/// engine from a handful of effects to rich, choreographed sequences.
-class IconSequence extends IconEffect {
+/// Plays effects one after another on a single clock: draw the icon on, then
+/// turn it.
+///
+/// ```dart
+/// const IconSequence([
+///   IconStep(IconTrimDraw(), start: 0, end: 0.6),
+///   IconStep(IconSpin3D(), start: 0.6, end: 1),
+/// ], duration: Duration(milliseconds: 1400))
+/// ```
+///
+/// Steps whose windows overlap cross-fade through the overlap. A finished step
+/// hands over to the next, and the last one holds its final frame.
+class IconSequence extends IconEffect with IconEffectEquality {
+  /// Plays [steps] over [duration].
   const IconSequence(
     this.steps, {
     required this.duration,
@@ -216,6 +246,7 @@ class IconSequence extends IconEffect {
     this.autoReverse = false,
   });
 
+  /// The steps, in the order they start.
   final List<IconStep> steps;
 
   @override
@@ -224,8 +255,6 @@ class IconSequence extends IconEffect {
   @override
   final double restValue;
 
-  /// A composed sequence can itself loop (e.g. draw-on → spin, repeat) — pair
-  /// with [autoReverse] for a ping-pong. Defaults to a one-shot.
   @override
   final bool loops;
 
@@ -233,23 +262,34 @@ class IconSequence extends IconEffect {
   final bool autoReverse;
 
   @override
-  void paint(Canvas canvas, Size size, IconGeometry geom, double t, Paint paint) {
-    // The last step that has started. A finished step keeps painting (held at
-    // local 1) ONLY if it is still the last-started one — otherwise the next
-    // step has taken over and the finished one must stop, or two copies of the
-    // icon stack (a static drawn copy under the spinning copy). During a window
-    // overlap both the finishing and the starting step paint → a real crossfade.
-    var last = -1;
+  List<Object?> get props => <Object?>[
+    ...steps,
+    duration,
+    restValue,
+    loops,
+    autoReverse,
+  ];
+
+  @override
+  void paint(
+    Canvas canvas,
+    Size size,
+    IconGeometry geom,
+    double t,
+    Paint paint,
+  ) {
+    // Only the latest step to have started may hold its last frame. An earlier
+    // one that kept painting would leave a still copy of the icon underneath.
+    var latest = -1;
     for (var i = 0; i < steps.length; i++) {
-      if (t >= steps[i].start) last = i;
+      if (t >= steps[i].start) latest = i;
     }
     for (var i = 0; i < steps.length; i++) {
       final step = steps[i];
-      if (t < step.start) continue; // not started yet
-      if (t >= step.end && i != last) continue; // handed off to a later step
+      if (t < step.start || (t >= step.end && i != latest)) continue;
       final span = step.end - step.start;
-      final local = span <= 0 ? 1.0 : ((t - step.start) / span).clamp(0.0, 1.0);
-      step.effect.paint(canvas, size, geom, local, paint);
+      final local = span <= 0 ? 1.0 : (t - step.start) / span;
+      step.effect.paint(canvas, size, geom, local.clamp(0.0, 1.0), paint);
     }
   }
 }

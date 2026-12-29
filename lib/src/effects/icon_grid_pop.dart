@@ -1,26 +1,21 @@
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
-import '../math/mat4.dart' as vm;
 
-import '../motion.dart';
-
-import '../icon_geometry.dart';
+import '../icon_contour.dart';
 import '../icon_effect.dart';
+import '../icon_geometry.dart';
+import '../motion.dart';
 import '../projection_3d.dart';
 
-/// A staggered **pop** for a grid-style glyph (e.g. a circle + two squares + a
-/// plus). Each piece scales up about its own centre and settles in reading order
-/// — circle first, then the squares, then the plus — and the plus ALSO does a
-/// constant-stroke **3D turn** about its own centre as it pops. Snappy; rests as
-/// the plain icon ([restValue] 0), so the pop is an emphasis on tap, not an
-/// entrance.
+/// A staggered **pop** for a grid glyph: a circle, some squares and a plus.
+/// Each part swells about its own centre and settles, circle first, then the
+/// squares, then the plus, which also tumbles once in depth.
 ///
-/// Classification (path-level, order-independent): open contours are the plus;
-/// closed contours are the circle and squares, and the circle is the closed one
-/// nearest the top-left (smallest `cx+cy`). Each piece is one of the glyph's
-/// real sampled contours — nothing moves as a whole.
-class IconGridPop extends IconEffect {
+/// Parts are told apart by shape: open lines are the plus, and of the closed
+/// ones the circle is the one nearest the top left.
+class IconGridPop extends IconEffect with IconEffectEquality {
+  /// Pops once over [duration].
   const IconGridPop({
     this.duration = IconMotion.iconPress,
     this.scaleAmp = 0.18,
@@ -32,128 +27,108 @@ class IconGridPop extends IconEffect {
   @override
   final Duration duration;
 
-  /// Peak scale bump (e.g. 0.18 → pops to 1.18× then settles).
+  /// How much larger a part gets at the top of its pop: 0.18 is 18%.
   final double scaleAmp;
 
-  /// Whole 3D turns the plus makes about the vertical axis (1 = 360°, lands flat).
+  /// Turns the plus makes. Whole numbers land it flat.
   final double spinTurns;
 
-  /// Peak X-axis tilt (radians) layered onto the spin so the plus tumbles
-  /// obliquely (a real 3D tilt) instead of a flat card-flip; eases 0 → peak → 0
-  /// so it rests flat. ~0.32 rad ≈ 18°.
+  /// How far the plus leans as it turns, in radians, so that it tumbles rather
+  /// than flips like a card. It is upright again by the end.
   final double tiltAmp;
 
+  /// Perspective strength; see [Projector3D.perspective].
   final double perspective;
 
   @override
-  double get restValue => 0; // rests as the plain icon
+  List<Object?> get props => <Object?>[
+    duration,
+    scaleAmp,
+    spinTurns,
+    tiltAmp,
+    perspective,
+  ];
 
-  // Stagger windows on the 0..1 timeline (overlapping = a flowing cascade).
-  static const double _circle0 = 0.0, _circle1 = 0.42;
-  static const double _sq0 = 0.20, _sq1 = 0.66;
-  static const double _plus0 = 0.38, _plus1 = 1.0;
+  static final Expando<_Grid> _grids = Expando<_Grid>('IconGridPop');
 
   @override
-  void paint(Canvas canvas, Size size, IconGeometry geom, double t, Paint paint) {
-    final cs = geom.contours;
-    final n = cs.length;
-    if (n == 0) return;
-    final e = t.clamp(0.0, 1.0);
-
-    // Split: open contours = the plus; closed = circle + squares.
-    final open = <int>[];
-    final closed = <int>[];
-    for (var i = 0; i < n; i++) {
-      (cs[i].isClosed ? closed : open).add(i);
+  void paint(
+    Canvas canvas,
+    Size size,
+    IconGeometry geom,
+    double t,
+    Paint paint,
+  ) {
+    final grid = _grids[geom] ??= _Grid(geom);
+    if (grid.circle != null) {
+      _swell(canvas, grid.circle!, _hump(t, 0, 0.42), paint);
     }
-    // Circle = the closed contour nearest the top-left; the rest are squares.
-    closed.sort((a, b) {
-      final ca = _centroid(cs[a]);
-      final cb = _centroid(cs[b]);
-      return (ca.dx + ca.dy).compareTo(cb.dx + cb.dy);
-    });
-
-    double localOf(double a, double b) => ((e - a) / (b - a)).clamp(0.0, 1.0);
-
-    // ── Circle: scale-pop about its centre ────────────────────────────────────
-    if (closed.isNotEmpty) {
-      _drawScaled(canvas, cs[closed.first],
-          1 + scaleAmp * _hump(localOf(_circle0, _circle1)), paint);
+    for (final square in grid.squares) {
+      _swell(canvas, square, _hump(t, 0.20, 0.66), paint);
     }
-    // ── Squares: scale-pop together (after the circle) ────────────────────────
-    final sSq = 1 + scaleAmp * _hump(localOf(_sq0, _sq1));
-    for (var i = 1; i < closed.length; i++) {
-      _drawScaled(canvas, cs[closed[i]], sSq, paint);
-    }
-    // ── Plus: scale-pop + constant-stroke 3D turn about its own centre ────────
-    if (open.isNotEmpty) {
-      final lp = localOf(_plus0, _plus1);
-      final sP = 1 + scaleAmp * _hump(lp);
-      // Calm full turn about Y, with an X tilt that humps in + out so the plus
-      // tumbles on an oblique axis (reads 3D) and still rests flat.
-      // Emphasized ease: quick wind-up, long graceful settle onto the flat rest.
-      final angleY =
-          spinTurns * 2 * math.pi * Curves.easeInOutCubicEmphasized.transform(lp);
-      final angleX = tiltAmp * _hump(lp);
+    if (grid.plus.isEmpty) return;
 
-      // Centre of the plus (it sits on the diagonal, so a scalar centre is exact).
-      var sx = 0.0, sy = 0.0, cnt = 0;
-      for (final i in open) {
-        for (final p in cs[i].points) {
-          sx += p.dx;
-          sy += p.dy;
-          cnt++;
-        }
-      }
-      final cx = cnt == 0 ? size.width / 2 : sx / cnt;
-      final cy = cnt == 0 ? size.height / 2 : sy / cnt;
-
-      // Combined perspective · rotateY · rotateX, centred on the plus (so the
-      // vanishing point is its own centre). Projector3D is single-axis, so build
-      // the two-axis matrix here and project through it.
-      final m = vm.Matrix4.identity()
-        ..translateByDouble(cx, cy, 0, 1)
-        ..multiply(vm.Matrix4.identity()..setEntry(3, 2, -perspective))
-        ..rotateY(angleY)
-        ..rotateX(angleX)
-        ..translateByDouble(-cx, -cy, 0, 1);
-      final scratch = vm.Vector3.zero();
-      final plus = Path();
-      for (final i in open) {
-        Projector3D(perspective: perspective)
-            .projectInto(plus, cs[i].points, m, scratch, closed: cs[i].isClosed);
-      }
-
-      canvas.save();
-      canvas.translate(cx, cy);
-      canvas.scale(sP);
-      canvas.translate(-cx, -cy);
-      canvas.drawPath(plus, paint);
-      canvas.restore();
-    }
-  }
-
-  /// Scale [c] about its own centroid and stroke it.
-  static void _drawScaled(Canvas canvas, IconContour c, double s, Paint paint) {
-    final ce = _centroid(c);
+    final hump = _hump(t, 0.38, 1);
+    final local = ((t - 0.38) / 0.62).clamp(0.0, 1.0);
+    final center = grid.plusCenter;
+    final view = PlaneView.turned(
+      center,
+      angleX: tiltAmp * hump,
+      angleY:
+          spinTurns *
+          2 *
+          math.pi *
+          Curves.easeInOutCubicEmphasized.transform(local),
+      perspective: perspective,
+    );
     canvas.save();
-    canvas.translate(ce.dx, ce.dy);
-    canvas.scale(s);
-    canvas.translate(-ce.dx, -ce.dy);
-    canvas.drawPath(c.polygon, paint);
+    canvas.translate(center.dx, center.dy);
+    canvas.scale(1 + scaleAmp * hump);
+    canvas.translate(-center.dx, -center.dy);
+    for (final line in grid.plus) {
+      line.paintThrough(canvas, view, paint);
+    }
     canvas.restore();
   }
 
-  /// 0 → 1 → 0 over a local 0..1 window — a scale pop that rests at 1.
-  static double _hump(double x) => math.sin(math.pi * x.clamp(0.0, 1.0));
-
-  static Offset _centroid(IconContour c) {
-    if (c.points.isEmpty) return Offset.zero;
-    var sx = 0.0, sy = 0.0;
-    for (final p in c.points) {
-      sx += p.dx;
-      sy += p.dy;
-    }
-    return Offset(sx / c.points.length, sy / c.points.length);
+  void _swell(Canvas canvas, IconPiece piece, double hump, Paint paint) {
+    if (hump <= 0) return piece.paint(canvas, paint);
+    final c = piece.centroid;
+    canvas.save();
+    canvas.translate(c.dx, c.dy);
+    canvas.scale(1 + scaleAmp * hump);
+    canvas.translate(-c.dx, -c.dy);
+    piece.paint(canvas, paint);
+    canvas.restore();
   }
+
+  /// 0 → 1 → 0 as [t] crosses [from]..[to].
+  static double _hump(double t, double from, double to) =>
+      math.sin(math.pi * ((t - from) / (to - from)).clamp(0.0, 1.0));
+}
+
+/// Which piece is which, worked out once per icon.
+final class _Grid {
+  _Grid(IconGeometry geom) {
+    double corner(IconPiece p) => p.centroid.dx + p.centroid.dy;
+    var length = 0.0;
+    var center = Offset.zero;
+    for (final piece in geom.pieces) {
+      if (!piece.outline.isClosed) {
+        plus.add(piece);
+        center += piece.centroid * piece.length;
+        length += piece.length;
+      } else {
+        squares.add(piece);
+        if (circle == null || corner(piece) < corner(circle!)) circle = piece;
+      }
+    }
+    squares.remove(circle);
+    plusCenter = length > 0 ? center / length : center;
+  }
+
+  IconPiece? circle;
+  final List<IconPiece> squares = <IconPiece>[];
+  final List<IconPiece> plus = <IconPiece>[];
+  late final Offset plusCenter;
 }

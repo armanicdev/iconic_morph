@@ -6,8 +6,9 @@ import 'package:iconic_morph/iconic_morph.dart';
 /// icons (user → face → lock) load from the package's own asset bundle and the
 /// morph paints, using only the public `package:iconic_morph/iconic_morph.dart` API.
 void main() {
-  testWidgets('bundled MorphIcons load + IconicMorph paints (user→face→lock)',
-      (tester) async {
+  testWidgets('bundled MorphIcons load + IconicMorph paints (user→face→lock)', (
+    tester,
+  ) async {
     for (final pair in const [
       (MorphIcons.user, MorphIcons.face),
       (MorphIcons.face, MorphIcons.lock),
@@ -15,9 +16,7 @@ void main() {
       await tester.pumpWidget(
         Directionality(
           textDirection: TextDirection.ltr,
-          child: Center(
-            child: IconicMorph(pair.$1, pair.$2, size: 64),
-          ),
+          child: Center(child: IconicMorph(pair.$1, pair.$2, size: 64)),
         ),
       );
       // Let the async geometry load + the autoplay morph settle.
@@ -39,7 +38,11 @@ void main() {
   });
 
   test('MorphIcons.chain is the three demo glyphs in order', () {
-    expect(MorphIcons.chain, [MorphIcons.user, MorphIcons.face, MorphIcons.lock]);
+    expect(MorphIcons.chain, [
+      MorphIcons.user,
+      MorphIcons.face,
+      MorphIcons.lock,
+    ]);
     expect(MorphIcons.user, contains('user-01.svg'));
     expect(MorphIcons.face, contains('face-id.svg'));
     expect(MorphIcons.lock, contains('lock-01.svg'));

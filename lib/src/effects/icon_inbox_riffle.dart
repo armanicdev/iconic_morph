@@ -1,32 +1,23 @@
 import 'package:flutter/widgets.dart';
 
 import '../easing.dart';
+import '../icon_contour.dart';
+import '../icon_effect.dart';
+import '../icon_geometry.dart';
 import '../motion.dart';
 
-import '../icon_geometry.dart';
-import '../icon_effect.dart';
-
-/// A realistic two-sheet **riffle** for a stacked-tray glyph (e.g. `inbox-04`):
-/// the BACK sheet and FRONT sheet deal out and return in a **nested ping-pong** —
-/// the back leaves first and returns last, the front nested inside (back-out →
-/// front-out → front-in → back-in) — while every moving sheet is **occluded** by
-/// whatever sits in front of it. Each sheet is masked OUTSIDE the silhouettes of
-/// the sheets/tray drawn after it, so the back sheet truly slides BEHIND the stack
-/// (sinking behind the front sheet + the planted tray, then rising back up from
-/// below into its slot) instead of floating over it.
+/// A two-sheet **riffle** for a stacked glyph such as an inbox: the back sheet
+/// slips out, the front one follows and comes straight back, and the back one
+/// returns last.
 ///
-/// Z-order is the glyph's own contour ranking, top→bottom by centroid y: the
-/// top-most contour is the BACK sheet, the next is the FRONT sheet, and the bottom
-/// [holdTray] contour(s) are the planted tray (drawn last, never move, mask both
-/// sheets). It rests as the settled glyph ([restValue] 0 → seamless cycle,
-/// reduced-motion shows the plain icon).
+/// Every moving sheet passes *behind* whatever sits in front of it: the part a
+/// nearer sheet or the tray would cover is masked away, which is the depth an
+/// outline glyph cannot otherwise show.
 ///
-/// Cost is a couple of `Path.combine`s + a `clipPath` per moving sheet per frame
-/// (only while the tap animation runs) — the "mask outside" the realism needs,
-/// kept cheap by masking against cached silhouettes, not a saveLayer.
-///
-/// Every timing/offset is a knob — each nav glyph is special and tuned on its own.
-class IconInboxRiffle extends IconEffect {
+/// Depth is read from the icon. Ranked from the top down, the first piece is
+/// the back sheet, and the last [holdTray] are the tray, which stays put.
+class IconInboxRiffle extends IconEffect with IconEffectEquality {
+  /// Riffles once over [duration].
   const IconInboxRiffle({
     this.duration = IconMotion.iconPress,
     this.drop = 6,
@@ -42,122 +33,125 @@ class IconInboxRiffle extends IconEffect {
   @override
   final Duration duration;
 
-  /// How far (viewBox px) a sheet sinks DOWN as it deals out.
+  /// How far a sheet sinks as it leaves, in viewBox units.
   final double drop;
 
-  /// How far (viewBox px) BELOW its slot a returning sheet starts before rising
-  /// back up into place (the "from bottom to top" re-entry).
+  /// How far below its slot a sheet starts on its way back up. Negative brings
+  /// it down from above instead.
   final double rise;
 
-  /// How many BOTTOM-most contours (by centroid y) are the planted tray — drawn
-  /// once, never moved, and used as a front occluder. `1` for `inbox-04`.
+  /// How many of the lowest pieces are the tray.
   final int holdTray;
 
-  // Nested phase windows on the 0..1 timeline. The back sheet wraps the OUTSIDE
-  // (out first, in last); the front sheet nests INSIDE (out then straight back).
-  // Small overlaps at the hand-offs keep it one fluid riffle, not four steps.
-  final double backOutEnd; // back deals out over [0, backOutEnd]
-  final double frontOutStart; // front deals out over [frontOutStart, frontOutEnd]
+  /// The back sheet leaves between 0 and here.
+  final double backOutEnd;
+
+  /// The front sheet starts to leave here.
+  final double frontOutStart;
+
+  /// The front sheet is gone here, and turns straight round.
   final double frontOutEnd;
-  final double frontInEnd; // front returns over [frontOutEnd, frontInEnd]
-  final double backInStart; // back returns over [backInStart, 1]
+
+  /// The front sheet is back here.
+  final double frontInEnd;
+
+  /// The back sheet starts back here, and is home at 1.
+  final double backInStart;
 
   @override
-  double get restValue => 0; // settled glyph; seamless out-and-back cycle
+  List<Object?> get props => <Object?>[
+    duration,
+    drop,
+    rise,
+    holdTray,
+    backOutEnd,
+    frontOutStart,
+    frontOutEnd,
+    frontInEnd,
+    backInStart,
+  ];
 
   @override
-  void paint(Canvas canvas, Size size, IconGeometry geom, double t, Paint paint) {
-    final contours = geom.contours;
-    final n = contours.length;
-    if (n == 0) return;
-    final e = t.clamp(0.0, 1.0);
+  void paint(
+    Canvas canvas,
+    Size size,
+    IconGeometry geom,
+    double t,
+    Paint paint,
+  ) {
+    if (t <= 0 || t >= 1) return geom.paint(canvas, paint);
+    final sheets = geom.piecesTopDown;
+    final n = sheets.length;
+    final tray = (n - holdTray).clamp(0, n);
+    final reach = paint.strokeWidth;
 
-    // Rank top→bottom by centroid y: rank 0 = BACK sheet, last [holdTray] = tray.
-    final order = List<int>.generate(n, (i) => i)
-      ..sort((a, b) => _centroidY(contours[a]).compareTo(_centroidY(contours[b])));
-    final trayFrom = (n - holdTray).clamp(0, n);
-
-    final rect = Offset.zero & size;
-
-    // Draw BACK → FRONT → TRAY. Each moving sheet is clipped OUTSIDE the union of
-    // the silhouettes drawn AFTER it (the sheets/tray in front), so it rides
-    // behind them — the realism the flat paint order can't give an outline glyph.
-    for (var rank = 0; rank < n; rank++) {
-      final (dy, alpha) = _state(rank, trayFrom, e);
-      if (alpha <= 0) continue; // a fully-gone sheet paints nothing this frame
-
-      // Occluder = union of every in-front contour's CURRENT silhouette.
-      Path? occluder;
-      for (var f = rank + 1; f < n; f++) {
-        final (fdy, fAlpha) = _state(f, trayFrom, e);
-        if (fAlpha <= 0) continue; // a vanished sheet can't occlude
-        final sil = _silhouette(contours[order[f]], fdy);
-        occluder =
-            occluder == null ? sil : Path.combine(PathOperation.union, occluder, sil);
-      }
-
+    for (var i = 0; i < n; i++) {
+      final (dy, alpha) = _pose(i, tray, t);
+      if (alpha <= 0) continue;
+      final moving = sheets[i].bounds.shift(Offset(0, dy)).inflate(reach);
       canvas.save();
-      if (occluder != null) {
-        // Clip to everything EXCEPT the occluder → the sheet shows only where it
-        // is NOT behind a front sheet/tray ("mask outside" the front one).
-        canvas.clipPath(
-          Path.combine(PathOperation.difference, Path()..addRect(rect), occluder),
-        );
+      for (var j = i + 1; j < n; j++) {
+        final (fy, shown) = _pose(j, tray, t);
+        if (shown <= 0) continue; // a sheet that has gone hides nothing
+        if (!sheets[j].bounds.shift(Offset(0, fy)).overlaps(moving)) continue;
+        canvas.translate(0, fy);
+        canvas.clipPath(_outside[sheets[j]] ??= _everythingBut(sheets[j]));
+        canvas.translate(0, -fy);
       }
       canvas.translate(0, dy);
-      canvas.drawPath(contours[order[rank]].polygon, tintStroke(paint, alpha));
+      sheets[i].paint(canvas, paint, alpha: alpha);
       canvas.restore();
     }
   }
 
-  /// Current vertical offset + alpha for a ranked contour at timeline [e].
-  (double, double) _state(int rank, int trayFrom, double e) {
-    if (rank >= trayFrom) return (0, 1); // tray: planted, opaque
-
+  /// Offset and opacity of the piece ranked [rank] at time [t].
+  (double, double) _pose(int rank, int tray, double t) {
+    if (rank >= tray) return (0, 1);
     if (rank == 0) {
-      // BACK: sink+fade out early, hide through the middle, rise+fade in late.
-      // Ease-OUT on the deal-out: the sheet moves the instant the finger lands
-      // (responsive), then decelerates — ease-in here reads as input lag.
-      if (e <= backOutEnd) {
-        final o = IconicEase.arrive.transform((e / backOutEnd).clamp(0.0, 1.0));
-        return (drop * o, 1 - o);
-      }
-      if (e >= backInStart) {
-        final o = IconicEase.arrive
-            .transform(((e - backInStart) / (1 - backInStart)).clamp(0.0, 1.0));
-        return (-rise * (1 - o), o); // starts low, rises into its slot
-      }
-      return (drop, 0); // gone, parked low behind the stack
+      if (t < backOutEnd) return _leaving(t / backOutEnd);
+      if (t < backInStart) return (0, 0);
+      return _returning((t - backInStart) / (1 - backInStart));
     }
-
-    // FRONT (and any sheet between back and tray): deal out, then straight back.
-    if (e <= frontOutStart) return (0, 1); // still settled
-    if (e <= frontOutEnd) {
-      final o = IconicEase.arrive.transform(
-          ((e - frontOutStart) / (frontOutEnd - frontOutStart)).clamp(0.0, 1.0));
-      return (drop * o, 1 - o);
+    if (t <= frontOutStart || t >= frontInEnd) return (0, 1);
+    if (t < frontOutEnd) {
+      return _leaving((t - frontOutStart) / (frontOutEnd - frontOutStart));
     }
-    if (e <= frontInEnd) {
-      final o = IconicEase.arrive
-          .transform(((e - frontOutEnd) / (frontInEnd - frontOutEnd)).clamp(0.0, 1.0));
-      return (-rise * (1 - o), o);
-    }
-    return (0, 1); // settled again
+    return _returning((t - frontOutEnd) / (frontInEnd - frontOutEnd));
   }
 
-  /// A filled silhouette of a contour (open arcs are closed into a sheet region),
-  /// optionally shifted down by [dy] — the mask used to occlude sheets behind it.
-  Path _silhouette(IconContour c, double dy) {
-    final p = Path()..addPolygon(c.points, true);
-    return dy == 0 ? p : p.shift(Offset(0, dy));
+  (double, double) _leaving(double local) {
+    // Moves at once and then slows: easing in here would feel like lag.
+    final e = IconicEase.arrive.transform(local.clamp(0.0, 1.0));
+    return (drop * e, 1 - e);
   }
 
-  static double _centroidY(IconContour c) {
-    if (c.points.isEmpty) return double.infinity;
-    var sum = 0.0;
-    for (final p in c.points) {
-      sum += p.dy;
-    }
-    return sum / c.points.length;
+  (double, double) _returning(double local) {
+    final e = IconicEase.arrive.transform(local.clamp(0.0, 1.0));
+    return (rise * (1 - e), e);
+  }
+
+  /// For each piece, a mask of everything around its silhouette. Clipping to one
+  /// per nearer sheet leaves exactly what none of them covers, with no path
+  /// arithmetic on the way.
+  ///
+  /// It reaches just past the icon's box and no further: a mask costs the
+  /// rasterizer by its area.
+  static final Expando<Path> _outside = Expando<Path>('IconInboxRiffle');
+
+  static Path _everythingBut(IconPiece piece) {
+    final silhouette = Path();
+    piece.outline.curve.appendTo(silhouette);
+    if (!piece.outline.isClosed) silhouette.close();
+    return Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(
+        const Rect.fromLTWH(
+          0,
+          0,
+          IconGeometry.grid,
+          IconGeometry.grid,
+        ).expandToInclude(piece.bounds).inflate(IconGeometry.grid / 2),
+      )
+      ..addPath(silhouette, Offset.zero);
   }
 }

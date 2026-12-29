@@ -3,8 +3,7 @@ import 'package:flutter/widgets.dart';
 import '../easing.dart';
 import '../motion.dart';
 
-import '../icon_geometry.dart';
-import 'path_morph.dart';
+import '../icon_contour.dart';
 
 /// How a morph's ARRIVING (target non-hero) contours assemble around the
 /// travelling hero line — the bits of the NEW glyph that aren't the line that
@@ -75,13 +74,14 @@ class IconMorphPlan {
     this.samples = 200,
     this.heroAnchor,
     this.heroTargetIndex,
-    this.sourceAnchor = const Offset(12, 20),
+    this.sourceAnchor = kSourceAnchor,
     this.sourceIndex,
     this.flightLaunch = 1.5,
     this.flightLand = 1.5,
     this.flightBow = -0.40,
     this.flightBias = 0.5,
     this.flightRunway = 2.0,
+    this.flightContained = true,
     this.headLead = 2.2,
     this.headFade = 0.45,
     this.flipStart = 0.55,
@@ -96,10 +96,12 @@ class IconMorphPlan {
     this.exit = MorphExit.trim,
     this.flipSource = false,
     this.flipTarget = false,
-  })  : assert(headLead >= 1,
-            'headLead must be >= 1 so the worm head never trails its tail '
-            '(headS < tailS makes the arc-length window degenerate).'),
-        assert(samples >= 2, 'samples must be >= 2 — a line needs two ends.');
+  }) : assert(
+         headLead >= 1,
+         'headLead must be >= 1 so the worm head never trails its tail '
+         '(headS < tailS makes the arc-length window degenerate).',
+       ),
+       assert(samples >= 2, 'samples must be >= 2 — a line needs two ends.');
 
   /// Total play time. Prefer [IconMotion] constants for consistent timing.
   final Duration duration;
@@ -162,6 +164,13 @@ class IconMorphPlan {
   /// arrives dead-straight for the last stretch. 0 = the curve bends immediately
   /// off the tangent (no straight runway). Clamped to ≤ 45% of the head→entry gap.
   final double flightRunway;
+
+  /// Whether the flight keeps to the icon's box.
+  ///
+  /// On by default: a launch, landing, bow and runway that would carry the line
+  /// outside are eased back together until they no longer do, so a morph never
+  /// draws over its neighbours. Turn it off to fly exactly what the plan says.
+  final bool flightContained;
 
   /// How much the worm's head leads its tail in time (>1). 1 = head and tail
   /// move together (it slides rigidly); higher = the head launches ahead and the
@@ -262,6 +271,19 @@ class IconMorphPlan {
   /// "entry on the left" orientation — so the worm lands lying the other way.
   final bool flipTarget;
 
+  /// Whether the plan leaves it to the engine which lines travel: it names
+  /// neither, and flips neither.
+  bool get choosesHeroes =>
+      heroAnchor == null &&
+      heroTargetIndex == null &&
+      sourceIndex == null &&
+      sourceAnchor == kSourceAnchor &&
+      !flipSource &&
+      !flipTarget;
+
+  /// The default [sourceAnchor]: the lower edge of the icon.
+  static const Offset kSourceAnchor = Offset(12, 20);
+
   /// Which target contour the source morphs INTO.
   int resolveHeroTarget(List<IconContour> targets) =>
       _pick(targets, heroAnchor, heroTargetIndex);
@@ -286,6 +308,7 @@ class IconMorphPlan {
     double? flightBow,
     double? flightBias,
     double? flightRunway,
+    bool? flightContained,
     double? headLead,
     double? headFade,
     double? flipStart,
@@ -300,35 +323,34 @@ class IconMorphPlan {
     MorphExit? exit,
     bool? flipSource,
     bool? flipTarget,
-  }) =>
-      IconMorphPlan(
-        duration: duration ?? this.duration,
-        curve: curve ?? this.curve,
-        samples: samples ?? this.samples,
-        heroAnchor: heroAnchor ?? this.heroAnchor,
-        heroTargetIndex: heroTargetIndex ?? this.heroTargetIndex,
-        sourceAnchor: sourceAnchor ?? this.sourceAnchor,
-        sourceIndex: sourceIndex ?? this.sourceIndex,
-        flightLaunch: flightLaunch ?? this.flightLaunch,
-        flightLand: flightLand ?? this.flightLand,
-        flightBow: flightBow ?? this.flightBow,
-        flightBias: flightBias ?? this.flightBias,
-        flightRunway: flightRunway ?? this.flightRunway,
-        headLead: headLead ?? this.headLead,
-        headFade: headFade ?? this.headFade,
-        flipStart: flipStart ?? this.flipStart,
-        flipStagger: flipStagger ?? this.flipStagger,
-        exitTaper: exitTaper ?? this.exitTaper,
-        exitFade: exitFade ?? this.exitFade,
-        assembleFade: assembleFade ?? this.assembleFade,
-        taperFloor: taperFloor ?? this.taperFloor,
-        assembleTaper: assembleTaper ?? this.assembleTaper,
-        perspective: perspective ?? this.perspective,
-        assemble: assemble ?? this.assemble,
-        exit: exit ?? this.exit,
-        flipSource: flipSource ?? this.flipSource,
-        flipTarget: flipTarget ?? this.flipTarget,
-      );
+  }) => IconMorphPlan(
+    duration: duration ?? this.duration,
+    curve: curve ?? this.curve,
+    samples: samples ?? this.samples,
+    heroAnchor: heroAnchor ?? this.heroAnchor,
+    heroTargetIndex: heroTargetIndex ?? this.heroTargetIndex,
+    sourceAnchor: sourceAnchor ?? this.sourceAnchor,
+    sourceIndex: sourceIndex ?? this.sourceIndex,
+    flightLaunch: flightLaunch ?? this.flightLaunch,
+    flightLand: flightLand ?? this.flightLand,
+    flightBow: flightBow ?? this.flightBow,
+    flightBias: flightBias ?? this.flightBias,
+    flightRunway: flightRunway ?? this.flightRunway,
+    headLead: headLead ?? this.headLead,
+    headFade: headFade ?? this.headFade,
+    flipStart: flipStart ?? this.flipStart,
+    flipStagger: flipStagger ?? this.flipStagger,
+    exitTaper: exitTaper ?? this.exitTaper,
+    exitFade: exitFade ?? this.exitFade,
+    assembleFade: assembleFade ?? this.assembleFade,
+    taperFloor: taperFloor ?? this.taperFloor,
+    assembleTaper: assembleTaper ?? this.assembleTaper,
+    perspective: perspective ?? this.perspective,
+    assemble: assemble ?? this.assemble,
+    exit: exit ?? this.exit,
+    flipSource: flipSource ?? this.flipSource,
+    flipTarget: flipTarget ?? this.flipTarget,
+  );
 
   // Value equality so that a copyWith producing identical fields compares == the
   // original — allowing the morph to skip the geometry recompute when nothing
@@ -349,6 +371,7 @@ class IconMorphPlan {
           other.flightBow == flightBow &&
           other.flightBias == flightBias &&
           other.flightRunway == flightRunway &&
+          other.flightContained == flightContained &&
           other.headLead == headLead &&
           other.headFade == headFade &&
           other.flipStart == flipStart &&
@@ -369,33 +392,33 @@ class IconMorphPlan {
   // in a late field collide.
   @override
   int get hashCode => Object.hashAll([
-        duration,
-        curve,
-        samples,
-        heroAnchor,
-        heroTargetIndex,
-        sourceAnchor,
-        sourceIndex,
-        flightLaunch,
-        flightLand,
-        flightBow,
-        flightBias,
-        flightRunway,
-        headLead,
-        headFade,
-        flipStart,
-        flipStagger,
-        exitTaper,
-        exitFade,
-        assembleFade,
-        taperFloor,
-        assembleTaper,
-        perspective,
-        assemble,
-        exit,
-        flipSource,
-        flipTarget,
-      ]);
+    duration,
+    curve,
+    samples,
+    heroAnchor,
+    heroTargetIndex,
+    sourceAnchor,
+    sourceIndex,
+    flightLaunch,
+    flightLand,
+    flightBow,
+    flightBias,
+    flightRunway,
+    headLead,
+    headFade,
+    flipStart,
+    flipStagger,
+    exitTaper,
+    exitFade,
+    assembleFade,
+    taperFloor,
+    assembleTaper,
+    perspective,
+    assemble,
+    exit,
+    flipSource,
+    flipTarget,
+  ]);
 
   /// Pick a contour by explicit [index] (wins), else nearest-centroid to
   /// [anchor], else the longest OPEN contour (closed rings de-weighted so a
@@ -408,7 +431,7 @@ class IconMorphPlan {
       var best = 0;
       var bestD = double.infinity;
       for (var i = 0; i < cs.length; i++) {
-        final d = (PathMorph.centroid(cs[i].points) - anchor).distanceSquared;
+        final d = (cs[i].centroid - anchor).distanceSquared;
         if (d < bestD) {
           bestD = d;
           best = i;

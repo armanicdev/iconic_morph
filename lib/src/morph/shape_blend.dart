@@ -1,0 +1,583 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui';
+
+import '../icon_contour.dart';
+import '../polybezier.dart';
+
+/// Two contours cut into matching segments, so that blending them is blending
+/// one list of numbers into another.
+///
+/// Each end of the blend is the contour itself, curve for curve, rather than a
+/// sampled likeness of it. A morph therefore starts and lands on exactly the
+/// picture the still icon shows, and every frame between is as smooth.
+final class LineBlend {
+  LineBlend._(this._a, this._b, this._straight, {required this.isClosed});
+
+  /// Blends [a] into [b], lined up so that points travel as little as they can.
+  /// [keepDirection] stops either from being turned round, for outlines whose
+  /// direction tells their inside from their outside.
+  factory LineBlend.between(
+    Polybezier a,
+    Polybezier b, {
+    bool keepDirection = false,
+  }) {
+    final (p, q) = align(a, b, keepDirection: keepDirection);
+    final (cutsP, cutsQ) = _commonCuts(p, q);
+    final from = p.recutAt(cutsP), to = q.recutAt(cutsQ);
+    final straight = Uint8List(from.segments);
+    for (var k = 0; k < straight.length; k++) {
+      straight[k] = from.straight[k] & to.straight[k];
+    }
+    return LineBlend._(
+      from.xy,
+      to.xy,
+      straight,
+      isClosed: a.isClosed && b.isClosed,
+    );
+  }
+
+  /// Blends [c] into the point it balances on: how a hole with no counterpart
+  /// closes.
+  factory LineBlend.toPoint(Polybezier c) {
+    final point = Float64List(c.xy.length);
+    for (var i = 0; i < point.length; i += 2) {
+      point[i] = c.centroid.dx;
+      point[i + 1] = c.centroid.dy;
+    }
+    return LineBlend._(c.xy, point, c.straight, isClosed: c.isClosed);
+  }
+
+  final Float64List _a;
+  final Float64List _b;
+  final Uint8List _straight;
+
+  /// Whether both ends are rings.
+  final bool isClosed;
+
+  /// The same blend run the other way.
+  LineBlend get reversed => LineBlend._(_b, _a, _straight, isClosed: isClosed);
+
+  /// Adds the contour [t] of the way through the blend to [out].
+  void appendAt(Path out, double t) {
+    final a = _a, b = _b;
+    double at(int i) => a[i] + (b[i] - a[i]) * t;
+    out.moveTo(at(0), at(1));
+    for (var k = 0; k < _straight.length; k++) {
+      final i = 6 * k;
+      if (_straight[k] == 1) {
+        out.lineTo(at(i + 6), at(i + 7));
+      } else {
+        out.cubicTo(
+          at(i + 2),
+          at(i + 3),
+          at(i + 4),
+          at(i + 5),
+          at(i + 6),
+          at(i + 7),
+        );
+      }
+    }
+    if (isClosed) out.close();
+  }
+
+  /// [count] points spread along one end of the blend, for inspection.
+  static List<Offset> pointsOf(
+    LineBlend blend,
+    int count, {
+    required bool end,
+  }) {
+    final path = Path();
+    blend.appendAt(path, end ? 1 : 0);
+    final metric = path.computeMetrics().firstOrNull;
+    final start = Offset(
+      end ? blend._b[0] : blend._a[0],
+      end ? blend._b[1] : blend._a[1],
+    );
+    return <Offset>[
+      for (var i = 0; i < count; i++)
+        metric
+                ?.getTangentForOffset(metric.length * i / (count - 1))
+                ?.position ??
+            start,
+    ];
+  }
+
+  // ── lining up ─────────────────────────────────────────────────────────────
+
+  static const int _probe = 24;
+  static const int _around = 72;
+
+  /// Turns and reopens the two so that each point of one lies as near as it can
+  /// to its partner on the other.
+  ///
+  /// An open line has two ways to run. A ring can also start anywhere, and
+  /// leaving two rings to start wherever their authors did makes them wring
+  /// through each other on the way.
+  static (Polybezier, Polybezier) align(
+    Polybezier a,
+    Polybezier b, {
+    bool keepDirection = false,
+  }) {
+    if (!a.isClosed && !b.isClosed) {
+      if (keepDirection) return (a, b);
+      final p = a.roughSample(_probe), q = b.roughSample(_probe);
+      var there = 0.0, back = 0.0;
+      for (var i = 0; i < _probe; i++) {
+        final j = _probe - 1 - i;
+        there += _squared(p, i, q, i);
+        back += _squared(p, i, q, j);
+      }
+      return (a, back < there ? b.reversed() : b);
+    }
+    // Hold one still and search round the other, which must be a ring.
+    if (!b.isClosed) {
+      final (q, p) = align(b, a, keepDirection: keepDirection);
+      return (p, q);
+    }
+    final still = a.roughSample(_probe + 1);
+    final ring = b.roughSample(_around + 1);
+    var best = double.infinity;
+    var offset = 0;
+    var reversed = false;
+    for (var way = 0; way < (keepDirection ? 1 : 2); way++) {
+      for (var k = 0; k < _around; k++) {
+        var cost = 0.0;
+        for (var i = 0; i < _probe && cost < best; i++) {
+          final step = i * _around ~/ _probe;
+          final j = way == 0 ? (k + step) % _around : (k - step) % _around;
+          cost += _squared(still, i, ring, j);
+        }
+        if (cost < best) {
+          best = cost;
+          offset = k;
+          reversed = way == 1;
+        }
+      }
+    }
+    // A corner close by makes a better start than the nearest sample: both
+    // outlines then turn in the same place.
+    var start = b.length * offset / _around;
+    var nearest = b.length * 1.5 / _around;
+    for (var k = 0; k < b.segments; k++) {
+      final gap = (b.lengths[k] - b.length * offset / _around).abs();
+      if (gap < nearest) {
+        nearest = gap;
+        start = b.lengths[k];
+      }
+    }
+    final opened = b.startingAt(start);
+    return (a, reversed ? opened.reversed() : opened);
+  }
+
+  static double _squared(Float64List p, int i, Float64List q, int j) {
+    final dx = p[2 * i] - q[2 * j], dy = p[2 * i + 1] - q[2 * j + 1];
+    return dx * dx + dy * dy;
+  }
+
+  /// Where to cut each contour so that both end up with the same number of
+  /// segments, and as many of their own joints as possible meet each other.
+  static (Float64List, Float64List) _commonCuts(Polybezier a, Polybezier b) {
+    final la = a.length, lb = b.length;
+    final fa = <double>[for (final s in a.lengths) la > 0 ? s / la : 0];
+    final fb = <double>[for (final s in b.lengths) lb > 0 ? s / lb : 0];
+
+    // Joints at nearly the same distance round are the same feature drawn twice.
+    const near = 0.03;
+    final anchors = <(double, double)>[(0, 0)];
+    var j = 1;
+    for (var i = 1; i < fa.length - 1; i++) {
+      while (j < fb.length - 1 && fb[j] < fa[i] - near) {
+        j++;
+      }
+      if (j >= fb.length - 1) break;
+      var pick = j;
+      while (pick + 1 < fb.length - 1 &&
+          (fb[pick + 1] - fa[i]).abs() < (fb[pick] - fa[i]).abs()) {
+        pick++;
+      }
+      if ((fb[pick] - fa[i]).abs() <= near) {
+        anchors.add((fa[i], fb[pick]));
+        j = pick + 1;
+      }
+    }
+    anchors.add((1, 1));
+
+    // Between two anchors, each contour's remaining joints are cut into the
+    // other in proportion.
+    final cutsA = <double>[0], cutsB = <double>[0];
+    void cut(double x, double y) {
+      if (x - cutsA.last < 1e-5 && y - cutsB.last < 1e-5) return;
+      cutsA.add(math.max(x, cutsA.last));
+      cutsB.add(math.max(y, cutsB.last));
+    }
+
+    for (var n = 1; n < anchors.length; n++) {
+      final (a0, b0) = anchors[n - 1];
+      final (a1, b1) = anchors[n];
+      final along = <double>[
+        for (final f in fa)
+          if (f > a0 + 1e-9 && f < a1 - 1e-9) (f - a0) / (a1 - a0),
+        for (final f in fb)
+          if (f > b0 + 1e-9 && f < b1 - 1e-9) (f - b0) / (b1 - b0),
+      ]..sort();
+      for (final u in along) {
+        cut(a0 + (a1 - a0) * u, b0 + (b1 - b0) * u);
+      }
+      cut(a1, b1);
+    }
+    return (
+      Float64List.fromList(<double>[for (final f in cutsA) f * la]),
+      Float64List.fromList(<double>[for (final f in cutsB) f * lb]),
+    );
+  }
+}
+
+/// A line that loses stretches of itself, or gets them back.
+///
+/// The crossed-out form of an icon is usually the same outline with a gap in it
+/// for the stroke that crosses it out. Nothing about it needs to move: the gap
+/// opens where it is.
+final class LineGaps {
+  LineGaps._(this._whole, this._kept);
+
+  /// What of [whole] is left in [parts], or null unless every one of them lies
+  /// along it, within [tolerance].
+  static LineGaps? find(
+    Polybezier whole,
+    List<Polybezier> parts,
+    double tolerance,
+  ) {
+    final kept = <(double, double)>[];
+    for (final part in parts) {
+      final span = _spanOf(whole, part, tolerance);
+      if (span == null) return null;
+      kept.add(span);
+    }
+    if (kept.isEmpty) return null;
+    kept.sort((a, b) => a.$1.compareTo(b.$1));
+    for (var i = 1; i < kept.length; i++) {
+      if (kept[i].$1 < kept[i - 1].$2) return null; // they overlap
+    }
+    final total = whole.length;
+    if (kept.last.$2 > total && kept.last.$2 - total > kept.first.$1) {
+      return null;
+    }
+    return LineGaps._(whole, kept);
+  }
+
+  final Polybezier _whole;
+
+  /// The stretches that stay, in order. On a ring the last may run past the
+  /// seam.
+  final List<(double, double)> _kept;
+
+  /// Adds the line to [out] with its gaps [open] of the way open.
+  ///
+  /// A gap between two stretches opens from its middle. An end that goes
+  /// missing is drawn back from the tip.
+  void appendAt(Path out, double open) {
+    final total = _whole.length;
+    if (open <= 0) return _whole.appendTo(out);
+    final n = _kept.length;
+    for (var i = 0; i < n; i++) {
+      final (from, to) = _kept[i];
+      double before, after;
+      if (i > 0) {
+        before = (from - _kept[i - 1].$2) / 2;
+      } else if (_whole.isClosed) {
+        before = (from + total - _kept[n - 1].$2) / 2;
+      } else {
+        before = from;
+      }
+      if (i < n - 1) {
+        after = (_kept[i + 1].$1 - to) / 2;
+      } else if (_whole.isClosed) {
+        after = (_kept[0].$1 + total - to) / 2;
+      } else {
+        after = total - to;
+      }
+      _append(out, from - before * (1 - open), to + after * (1 - open));
+    }
+  }
+
+  /// Adds a stretch that may run across the seam of a ring, as one line.
+  void _append(Path out, double from, double to) {
+    final total = _whole.length;
+    if (from < 0) {
+      from += total;
+      to += total;
+    }
+    if (to <= total) {
+      _whole.appendRange(out, from, to);
+    } else if (from >= total) {
+      _whole.appendRange(out, from - total, to - total);
+    } else {
+      (_acrossSeam ??= _whole.startingAt(
+        total / 2,
+      )).appendRange(out, from - total / 2, to - total / 2);
+    }
+  }
+
+  Polybezier? _acrossSeam;
+
+  /// Where along [whole] the line [part] lies, or null if it strays from it.
+  static (double, double)? _spanOf(
+    Polybezier whole,
+    Polybezier part,
+    double tolerance,
+  ) {
+    final total = whole.length;
+    // A dot lies along anything it touches, and that means nothing.
+    if (part.isClosed || part.length < 1 || part.length > total - 0.5) {
+      return null;
+    }
+    final box = whole.bounds.inflate(tolerance), inner = part.bounds;
+    if (inner.left < box.left ||
+        inner.right > box.right ||
+        inner.top < box.top ||
+        inner.bottom > box.bottom) {
+      return null;
+    }
+    const dense = 192;
+    final track = _tracks[whole] ??= whole.roughSample(dense + 1);
+    double? locate(Offset p) {
+      var best = double.infinity;
+      var at = 0.0;
+      for (var i = 0; i < dense; i++) {
+        final ax = track[2 * i], ay = track[2 * i + 1];
+        final dx = track[2 * i + 2] - ax, dy = track[2 * i + 3] - ay;
+        final l2 = dx * dx + dy * dy;
+        final t = l2 <= 0
+            ? 0.0
+            : (((p.dx - ax) * dx + (p.dy - ay) * dy) / l2).clamp(0.0, 1.0);
+        final ex = p.dx - ax - dx * t, ey = p.dy - ay - dy * t;
+        final d = ex * ex + ey * ey;
+        if (d < best) {
+          best = d;
+          at = (i + t) / dense * total;
+        }
+      }
+      return best <= tolerance * tolerance ? at : null;
+    }
+
+    const probes = 12;
+    double? first, previous;
+    var travelled = 0.0;
+    for (var i = 0; i <= probes; i++) {
+      final at = locate(part.pointAt(part.length * i / probes));
+      if (at == null) return null;
+      if (previous != null) {
+        var step = at - previous;
+        if (whole.isClosed) {
+          if (step > total / 2) step -= total;
+          if (step < -total / 2) step += total;
+        }
+        travelled += step;
+      }
+      first ??= at;
+      previous = at;
+    }
+    // Lying on the line is not enough; it has to run along it, once.
+    if ((travelled.abs() - part.length).abs() > 0.08 * part.length + 0.5) {
+      return null;
+    }
+    final from = travelled >= 0 ? first! : first! + travelled;
+    final start = whole.isClosed ? from % total : from;
+    return (start, start + travelled.abs());
+  }
+
+  static final Expando<Float64List> _tracks = Expando<Float64List>('LineGaps');
+}
+
+/// Decides which parts of one icon become which parts of another.
+final class PieceMatcher {
+  /// Matches [from] against [to].
+  PieceMatcher(this.from, this.to);
+
+  /// The parts to be matched, on either side.
+  final List<IconPiece> from, to;
+
+  /// Pairs that between them move the least, and keep the icon balanced while
+  /// they do.
+  ///
+  /// Travel alone would turn a menu into a cross out of its middle bar and one
+  /// other, lopsidedly. So the parts chosen on either side also have to balance
+  /// about the middle of their own icon. That retires the middle bar, and the
+  /// outer two fold in symmetrically.
+  List<(int, int)> match() {
+    final n = from.length, m = to.length;
+    if (n == 0 || m == 0) return const <(int, int)>[];
+    final cost = <List<double>>[
+      for (final a in from) <double>[for (final b in to) _travel(a, b)],
+    ];
+    final partner = n <= m
+        ? _assign(cost)
+        : _invert(_assign(_transpose(cost)), n);
+
+    // Optimal for travel. If one side has parts to spare, trading a used one
+    // for a spare while that lowers travel and tilt together settles which.
+    if (n > m) {
+      _balance(from, partner, cost);
+    } else if (m > n) {
+      final back = _invert(partner, m);
+      _balance(to, back, _transpose(cost));
+      partner.setAll(0, _invert(back, n));
+    }
+    return <(int, int)>[
+      for (var i = 0; i < n; i++)
+        if (partner[i] >= 0) (i, partner[i]),
+    ];
+  }
+
+  /// Improves [partner], which leaves some of [pieces] unused.
+  static void _balance(
+    List<IconPiece> pieces,
+    List<int> partner,
+    List<List<double>> cost,
+  ) {
+    final middle = _middle(pieces);
+    final n = pieces.length;
+    final x = <double>[for (final p in pieces) p.centroid.dx - middle.dx];
+    final y = <double>[for (final p in pieces) p.centroid.dy - middle.dy];
+    var tiltX = 0.0, tiltY = 0.0;
+    for (var i = 0; i < n; i++) {
+      if (partner[i] < 0) continue;
+      tiltX += x[i];
+      tiltY += y[i];
+    }
+    for (var pass = 0; pass < 4; pass++) {
+      var improved = false;
+      for (var i = 0; i < n; i++) {
+        for (var k = 0; k < n && partner[i] >= 0; k++) {
+          if (partner[k] >= 0) continue;
+          final j = partner[i];
+          final tx = tiltX - x[i] + x[k], ty = tiltY - y[i] + y[k];
+          final gain =
+              cost[i][j] -
+              cost[k][j] +
+              math.sqrt(tiltX * tiltX + tiltY * tiltY) -
+              math.sqrt(tx * tx + ty * ty);
+          if (gain <= 1e-6) continue;
+          partner[k] = j;
+          partner[i] = -1;
+          tiltX = tx;
+          tiltY = ty;
+          improved = true;
+        }
+      }
+      if (!improved) return;
+    }
+  }
+
+  static Offset _middle(List<IconPiece> pieces) {
+    var sum = Offset.zero;
+    var length = 0.0;
+    for (final p in pieces) {
+      sum += p.centroid * p.length;
+      length += p.length;
+    }
+    return length > 0 ? sum / length : pieces.first.centroid;
+  }
+
+  /// Roughly how far a point of [a] has to go to reach [b], with a little
+  /// added for each way the two are different kinds of thing.
+  double _travel(IconPiece a, IconPiece b) {
+    const n = 8, around = 16;
+    final p = a.outline.curve, q = b.outline.curve;
+    final ps = _samples[a] ??= p.roughSample(around + 1);
+    final qs = _samples[b] ??= q.roughSample(around + 1);
+    var best = double.infinity;
+    // A ring may meet its partner starting anywhere; a line only at its ends.
+    final starts = p.isClosed || q.isClosed ? around : 1;
+    for (var way = 0; way < 2; way++) {
+      for (var k = 0; k < starts; k++) {
+        var sum = 0.0;
+        for (var i = 0; i <= n && sum < best; i++) {
+          final along = i * around ~/ n;
+          final turned = way == 0 ? along : around - along;
+          final u = p.isClosed ? (along + k) % around : along;
+          final v = q.isClosed && !p.isClosed ? (turned + k) % around : turned;
+          final dx = ps[2 * u] - qs[2 * v], dy = ps[2 * u + 1] - qs[2 * v + 1];
+          sum += dx * dx + dy * dy;
+        }
+        if (sum < best) best = sum;
+      }
+    }
+    // Like should become like: a frame a frame and a dot a dot, even when a
+    // smaller part happens to lie closer.
+    final size = (math.log(p.length + 1) - math.log(q.length + 1)).abs();
+    return math.sqrt(best / (n + 1)) +
+        2.5 * size +
+        (p.isClosed == q.isClosed ? 0 : 1.5) +
+        (a.isFill == b.isFill ? 0 : 1);
+  }
+
+  static final Expando<Float64List> _samples = Expando<Float64List>(
+    'PieceMatcher',
+  );
+
+  static List<List<double>> _transpose(List<List<double>> c) => <List<double>>[
+    for (var j = 0; j < c.first.length; j++)
+      <double>[for (final row in c) row[j]],
+  ];
+
+  static List<int> _invert(List<int> partner, int length) {
+    final out = List<int>.filled(length, -1);
+    for (var i = 0; i < partner.length; i++) {
+      if (partner[i] >= 0) out[partner[i]] = i;
+    }
+    return out;
+  }
+
+  /// The Hungarian method: for each row of [cost], which has no more rows than
+  /// columns, the column that makes the total least.
+  static List<int> _assign(List<List<double>> cost) {
+    final n = cost.length, m = cost.first.length;
+    final u = List<double>.filled(n + 1, 0), v = List<double>.filled(m + 1, 0);
+    final row = List<int>.filled(m + 1, 0), way = List<int>.filled(m + 1, 0);
+    for (var i = 1; i <= n; i++) {
+      row[0] = i;
+      var j0 = 0;
+      final least = List<double>.filled(m + 1, double.infinity);
+      final seen = List<bool>.filled(m + 1, false);
+      do {
+        seen[j0] = true;
+        final i0 = row[j0];
+        var delta = double.infinity;
+        var j1 = 0;
+        for (var j = 1; j <= m; j++) {
+          if (seen[j]) continue;
+          final reduced = cost[i0 - 1][j - 1] - u[i0] - v[j];
+          if (reduced < least[j]) {
+            least[j] = reduced;
+            way[j] = j0;
+          }
+          if (least[j] < delta) {
+            delta = least[j];
+            j1 = j;
+          }
+        }
+        for (var j = 0; j <= m; j++) {
+          if (seen[j]) {
+            u[row[j]] += delta;
+            v[j] -= delta;
+          } else {
+            least[j] -= delta;
+          }
+        }
+        j0 = j1;
+      } while (row[j0] != 0);
+      while (j0 != 0) {
+        final j1 = way[j0];
+        row[j0] = row[j1];
+        j0 = j1;
+      }
+    }
+    final out = List<int>.filled(n, -1);
+    for (var j = 1; j <= m; j++) {
+      if (row[j] > 0) out[row[j] - 1] = j - 1;
+    }
+    return out;
+  }
+}

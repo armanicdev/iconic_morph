@@ -35,12 +35,11 @@ class IconAnimationProfile {
     IconEffect? intro,
     IconEffect? idle,
     IconMorphPlan? morphInto,
-  }) =>
-      IconAnimationProfile(
-        intro: intro ?? this.intro,
-        idle: idle ?? this.idle,
-        morphInto: morphInto ?? this.morphInto,
-      );
+  }) => IconAnimationProfile(
+    intro: intro ?? this.intro,
+    idle: idle ?? this.idle,
+    morphInto: morphInto ?? this.morphInto,
+  );
 }
 
 /// The central, declarative registry binding icons → [IconAnimationProfile].

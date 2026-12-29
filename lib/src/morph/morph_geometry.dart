@@ -1,162 +1,301 @@
+/// @docImport 'icon_morph.dart';
+library;
+
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/widgets.dart';
 
+import '../icon_contour.dart';
 import '../icon_geometry.dart';
+import '../polybezier.dart';
 import 'morph_plan.dart';
 import 'path_morph.dart';
 
-/// All morph geometry that depends only on (from, to, plan) — the precomputed
-/// hero lines, quintic flight curve, master polyline + arc-length table, and the
-/// source/target contour lists. Built once per (icon, plan) change and handed to
-/// the painter so per-frame repaints do zero geometry work.
+/// Everything about a worm morph that does not change from frame to frame: the
+/// route the travelling line takes, and the pieces that leave and arrive around
+/// it.
 ///
-/// Also houses the reusable [flightCurve] primitive and [resolveHeroLines] —
-/// pure functions with no painting or widget dependencies, available for external
-/// use (e.g. a custom debug overlay).
+/// Built once for a pair of icons and a plan. A frame then costs one cut out of
+/// [route] and nothing else.
 @immutable
 class MorphGeometry {
-  const MorphGeometry({
-    required this.master,
-    required this.cum,
+  const MorphGeometry._({
+    required this.route,
     required this.lSrc,
     required this.sEntry,
-    required this.lTot,
+    required this.sourceHero,
+    required this.targetHero,
     required this.srcRest,
     required this.flips,
-    required this.viewBox,
-    required this.samples,
+    required this.from,
+    required this.to,
   });
 
-  final List<Offset> master; // source → flight → target, one polyline
-  final List<double> cum; // cumulative arc length along [master]
-  final double lSrc; // arc length where the source shape ends
-  final double sEntry; // arc length where the target shape begins
-  final double lTot; // total arc length
-  final List<IconContour> srcRest; // source's other contours → leave (per plan.exit)
-  final List<IconContour> flips; // target's other contours → arrive (per plan.assemble)
-  final double viewBox;
-  final int samples; // worm render-point count (= plan.samples at build time)
+  /// The travelling line's whole path as one curve: along the source line,
+  /// through the flight, along the target line.
+  @internal
+  final Polybezier route;
 
+  /// Arc length at which the source line ends and the flight begins.
+  final double lSrc;
+
+  /// Arc length at which the flight lands and the target line begins.
+  final double sEntry;
+
+  /// Arc length of the whole route.
+  double get lTot => route.length;
+
+  /// The piece of the source icon that travels.
+  final IconPiece sourceHero;
+
+  /// The piece of the target icon it becomes.
+  final IconPiece targetHero;
+
+  /// The rest of the source icon, which leaves as [IconMorphPlan.exit] says.
+  final List<IconPiece> srcRest;
+
+  /// The rest of the target icon, which arrives as [IconMorphPlan.assemble]
+  /// says.
+  final List<IconPiece> flips;
+
+  /// The icon the morph starts from.
+  final IconGeometry from;
+
+  /// The icon it ends on.
+  final IconGeometry to;
+
+  /// Edge of the square box the morph is laid out on.
+  double get viewBox => to.viewBox;
+
+  /// The point [distance] along the route.
+  Offset pointAt(double distance) => route.pointAt(distance);
+
+  /// The direction of travel [distance] along the route.
+  Offset tangentAt(double distance) => route.tangentAt(distance);
+
+  /// Works out the morph from [from] to [to] under [plan].
   static MorphGeometry build(
     IconGeometry from,
     IconGeometry to,
     IconMorphPlan plan,
   ) {
-    // resolveSource/resolveHeroTarget return 0 for an empty contour list, which
-    // the indexing below would then read past — fail loud on an icon that parsed
-    // to zero contours (empty/typo'd SVG or manifest 'd').
-    assert(
-      from.contours.isNotEmpty && to.contours.isNotEmpty,
-      'IconicMorph: "from"/"to" icon parsed to zero contours — check the '
-      'SVG/manifest path data.',
-    );
-    final n = plan.samples;
-    final heroIdx = plan.resolveHeroTarget(to.contours);
-    final srcIdx = plan.resolveSource(from.contours);
-    // Hero lines resolved via resolveHeroLines (so any debug overlay reads the
-    // same geometry), oriented for travel.
-    final hero = resolveHeroLines(from, to, plan);
-    final src = hero.src, dst = hero.dst;
-    // The travel arc: the quintic-Hermite flight (launch/landing breathing + bow)
-    // from the source head, along its tangent, to the target entry along its
-    // tangent. [flightCurve] includes both endpoints; drop them (the master path
-    // already supplies the head via src and the entry via dst).
-    // Walk inward past any coincident end samples so a degenerate resample at the
-    // head/entry doesn't collapse the launch/landing tangent to unit()'s
-    // straight-up (0,-1) fallback — which would launch the worm the wrong way.
-    final headTan = _endTangent(src, fromEnd: true);
-    final entryTan = _endTangent(dst, fromEnd: false);
-    final full = flightCurve(
-      src.last,
-      headTan,
-      dst.first,
-      entryTan,
-      launch: plan.flightLaunch,
-      land: plan.flightLand,
-      bow: plan.flightBow,
-      bias: plan.flightBias,
-      runway: plan.flightRunway,
-    );
-    final flight = full.sublist(1, full.length - 1);
-
-    final master = <Offset>[...src, ...flight, ...dst];
-    final cum = List<double>.filled(master.length, 0);
-    for (var i = 1; i < master.length; i++) {
-      cum[i] = cum[i - 1] + (master[i] - master[i - 1]).distance;
+    if (from.pieces.isEmpty || to.pieces.isEmpty) {
+      throw ArgumentError(
+        'IconicMorph needs something to draw at both ends, and '
+        '${from.pieces.isEmpty ? 'the source' : 'the target'} icon has no '
+        'visible shapes. Check its path data.',
+      );
     }
-    return MorphGeometry(
-      master: master,
-      cum: cum,
-      lSrc: cum[n - 1], // end of the source shape
-      sEntry: cum[n + flight.length], // start of the target shape
-      lTot: cum.last,
-      srcRest: [
-        for (var i = 0; i < from.contours.length; i++)
-          if (i != srcIdx) from.contours[i],
-      ],
-      flips: [
-        for (var i = 0; i < to.contours.length; i++)
-          if (i != heroIdx) to.contours[i],
-      ],
-      viewBox: to.viewBox,
-      samples: n,
+    final trip = plan.choosesHeroes
+        ? _bestTrip(from, to, plan)
+        : _plannedTrip(from, to, plan);
+    final flight = trip.flight.toCurve();
+    return MorphGeometry._(
+      route: Polybezier.chain(<Polybezier>[
+        trip.source,
+        if (flight != null) flight,
+        trip.target,
+      ]),
+      lSrc: trip.source.length,
+      sEntry: trip.source.length + (flight?.length ?? 0),
+      sourceHero: from.pieces[trip.sourceAt],
+      targetHero: to.pieces[trip.targetAt],
+      srcRest: _without(from.pieces, trip.sourceAt),
+      flips: _without(to.pieces, trip.targetAt),
+      from: from,
+      to: to,
     );
   }
 
-  /// Resolve + orient the two hero lines exactly as the morph travels them: the
-  /// SOURCE line with its head (the launch end) on the RIGHT, and the TARGET
-  /// line oriented LEFT→RIGHT (entry = left/tail, head = right). Shared by the
-  /// painter and the flight-design debug overlay so the two never drift.
+  /// The trip a plan spells out.
+  static _Trip _plannedTrip(
+    IconGeometry from,
+    IconGeometry to,
+    IconMorphPlan plan,
+  ) {
+    final sourceAt = plan.resolveSource(_outlines(from));
+    final targetAt = plan.resolveHeroTarget(_outlines(to));
+    final (source, target) = _heroLines(
+      from.pieces[sourceAt].outline.curve,
+      to.pieces[targetAt].outline.curve,
+      plan,
+    );
+    return _Trip(
+      sourceAt,
+      targetAt,
+      source,
+      target,
+      _Flight.between(
+        source.pointAt(source.length),
+        source.tangentAt(source.length),
+        target.pointAt(0),
+        target.tangentAt(0),
+        plan,
+      ),
+    );
+  }
+
+  /// The trip that looks best when the plan leaves it open: between two lines
+  /// worth watching, by a flight with room to be graceful.
   ///
-  /// Orientation note: the default head/tail choice is by x-coordinate (left-to-
-  /// right bias). For a near-vertical hero line this discriminator is weak and the
-  /// chosen end is effectively arbitrary; for an RTL-natural glyph the default may
-  /// read "backwards". Use [IconMorphPlan.flipSource] / [flipTarget] to swap the
-  /// ends explicitly rather than relying on this heuristic.
+  /// Every way of leaving a good source line and joining a good target line is
+  /// judged roughly, and the most promising few are flown to see.
+  static _Trip _bestTrip(
+    IconGeometry from,
+    IconGeometry to,
+    IconMorphPlan plan,
+  ) {
+    // Long lines make the best travellers. Setting off from low in the icon is
+    // the signature, so it counts for something too.
+    double leaving(IconPiece p) =>
+        0.3 * (p.centroid - IconMorphPlan.kSourceAnchor).distance -
+        0.35 * math.min(p.outline.length, 24);
+    double joining(IconPiece p) => -0.45 * math.min(p.outline.length, 24);
+    List<int> shortlist(List<IconPiece> pieces, double Function(IconPiece) by) {
+      final order = List<int>.generate(pieces.length, (i) => i)
+        ..sort((a, b) {
+          final d = by(pieces[a]).compareTo(by(pieces[b]));
+          return d != 0 ? d : a.compareTo(b);
+        });
+      return order.take(4).toList();
+    }
+
+    final rough = <(double, int, int, _Gate, _Gate)>[];
+    final landings = <int, List<_Gate>>{};
+    for (final i in shortlist(from.pieces, leaving)) {
+      final source = from.pieces[i];
+      final out = _Gate.of(source.outline.curve, launching: true, any: true);
+      for (final j in shortlist(to.pieces, joining)) {
+        final target = to.pieces[j];
+        final into = landings[j] ??= _Gate.of(
+          target.outline.curve,
+          launching: false,
+          any: true,
+        );
+        var least = double.infinity;
+        var a = out.first, b = into.first;
+        for (final x in out) {
+          for (final y in into) {
+            final cost = x.costTo(y);
+            if (cost < least) {
+              least = cost;
+              a = x;
+              b = y;
+            }
+          }
+        }
+        rough.add((leaving(source) + joining(target) + least, i, j, a, b));
+      }
+    }
+    rough.sort((a, b) => a.$1.compareTo(b.$1));
+
+    _Trip? best;
+    var least = double.infinity;
+    for (final (cost, i, j, a, b) in rough) {
+      // They come cheapest first and strain only adds, so this is the end.
+      if (cost >= least) break;
+      final flight = _Flight.between(
+        a.point,
+        a.heading,
+        b.point,
+        b.heading,
+        plan,
+      );
+      final total = cost + flight.strain;
+      if (total >= least) continue;
+      least = total;
+      best = _Trip(
+        i,
+        j,
+        a.open(from.pieces[i].outline.curve),
+        b.open(to.pieces[j].outline.curve),
+        flight,
+      );
+    }
+    return best!;
+  }
+
+  static List<IconContour> _outlines(IconGeometry g) => <IconContour>[
+    for (final p in g.pieces) p.outline,
+  ];
+
+  static List<T> _without<T>(List<T> items, int index) => <T>[
+    for (var i = 0; i < items.length; i++)
+      if (i != index) items[i],
+  ];
+
+  /// The two lines the morph travels between, each running the way it does:
+  /// the source toward the end the head launches from, the target from the end
+  /// it lands on.
   static ({List<Offset> src, List<Offset> dst}) resolveHeroLines(
     IconGeometry from,
     IconGeometry to,
     IconMorphPlan plan,
   ) {
-    assert(
-      from.contours.isNotEmpty && to.contours.isNotEmpty,
-      'IconicMorph: "from"/"to" icon parsed to zero contours — check the '
-      'SVG/manifest path data.',
-    );
-    final n = plan.samples;
-    var src = PathMorph.resampleContour(
-      from.contours[plan.resolveSource(from.contours)],
-      n,
-    );
-    if (src.first.dx > src.last.dx) src = src.reversed.toList();
-    if (plan.flipSource) src = src.reversed.toList(); // swap source head/tail
-    final heroDst = PathMorph.resampleContour(
-      to.contours[plan.resolveHeroTarget(to.contours)],
-      n,
-    );
-    var dst = heroDst.first.dx <= heroDst.last.dx
-        ? heroDst
-        : heroDst.reversed.toList();
-    if (plan.flipTarget) dst = dst.reversed.toList(); // swap target entry/head
-    return (src: src, dst: dst);
+    final trip = plan.choosesHeroes
+        ? _bestTrip(from, to, plan)
+        : _plannedTrip(from, to, plan);
+    List<Offset> points(Polybezier c) =>
+        PathMorph.resampleContour(IconContour.along(c), plan.samples);
+    return (src: points(trip.source), dst: points(trip.target));
   }
 
-  /// A **natural, flowing** flight between two oriented ends. Base shape = a
-  /// **quintic Hermite with zero curvature at both ends**: it LEAVES [from] along
-  /// [fromTan] *flat* (curvature 0 → a smooth runway, not a tight hook), eases its
-  /// bend in over the middle, and ARRIVES at [to] along [toTan] *flat* again —
-  /// real launch/landing breathing, no sharp end-turn. [launch] / [land] are the
-  /// two end-velocity magnitudes (fraction of the gap) — how gradual the take-off
-  /// and touchdown are, split so each breathes independently.
+  /// Orients the hero lines for travel.
   ///
-  /// On its own a flat-ended quintic packs ALL its turning into the middle, so
-  /// when [fromTan] and [toTan] near-oppose it reverses hard there (the recurring
-  /// "sharp turn"). [bow] cures that: a signed lateral hump (fraction of the gap)
-  /// perpendicular to the chord that swings the whole path wide to ONE side,
-  /// spreading the reversal into a single broad arc. The hump is flat at both
-  /// ends, so it never disturbs the launch/landing tangents; [bias] slides where
-  /// it peaks. Sign of [bow] picks the side (CW vs CCW). [runway] prepends/appends
-  /// a STRAIGHT segment along each tangent (the literal "Npx ahead/before"), so
-  /// the curve only starts bending after that breathing gap. Both endpoints included.
+  /// An open line launches from its right-hand end and is landed on at its
+  /// left, unless the plan flips it. That is a convention, and for a nearly
+  /// vertical line an arbitrary one, which is what the plan's flips are for.
+  ///
+  /// A ring has no ends at all, only wherever its author happened to start
+  /// drawing. So it is opened at the point, and run in the direction, that
+  /// gives the flight the most natural way across. Flipping it sends the line
+  /// round the other way.
+  static (Polybezier, Polybezier) _heroLines(
+    Polybezier source,
+    Polybezier target,
+    IconMorphPlan plan,
+  ) {
+    Polybezier rightward(Polybezier c) =>
+        c.xy[0] <= c.xy[c.xy.length - 2] ? c : c.reversed();
+    var src = source.isClosed ? source : rightward(source);
+    var dst = target.isClosed ? target : rightward(target);
+    if (plan.flipSource && !src.isClosed) src = src.reversed();
+    if (plan.flipTarget && !dst.isClosed) dst = dst.reversed();
+    if (!src.isClosed && !dst.isClosed) return (src, dst);
+
+    final leaving = _Gate.of(src, launching: true);
+    final landing = _Gate.of(dst, launching: false);
+    var best = double.infinity;
+    var out = leaving.first, into = landing.first;
+    for (final a in leaving) {
+      for (final b in landing) {
+        final cost = a.costTo(b);
+        if (cost < best) {
+          best = cost;
+          out = a;
+          into = b;
+        }
+      }
+    }
+    final opened = out.open(src), joined = into.open(dst);
+    return (
+      plan.flipSource && src.isClosed ? opened.reversed() : opened,
+      plan.flipTarget && dst.isClosed ? joined.reversed() : joined,
+    );
+  }
+
+  /// The route between two oriented ends, as [steps] points and both ends: a
+  /// smooth curve that leaves [from] along [fromTan] and arrives at [to] along
+  /// [toTan].
+  ///
+  /// It leaves and arrives with no curvature, so there is never a hook at
+  /// either end. [launch] and [land] are how long each of those stretches
+  /// breathes, as a share of the gap. Two ends facing opposite ways would force
+  /// a hard reversal in the middle; [bow] swings the whole path out to one side
+  /// instead, by that share of the gap, its sign choosing the side and [bias]
+  /// where it peaks. [runway] adds a dead straight stretch at each end first.
   static List<Offset> flightCurve(
     Offset from,
     Offset fromTan,
@@ -169,88 +308,303 @@ class MorphGeometry {
     double runway = 0.0,
     int steps = 64,
   }) {
-    final fu = unit(fromTan), tu = unit(toTan);
-    final fullGap = (to - from).distance;
-    if (fullGap < 1e-6) return [from, to];
-
-    // [runway]: a STRAIGHT breathing segment along the tangent at each end before
-    // the curve is allowed to bend — the literal "Npx ahead of the head / before
-    // the tail." The quintic then runs between the runway ends (p1..q1), so launch
-    // and landing leave/arrive dead straight for `runway` units, then curve.
-    final r = runway.clamp(0.0, fullGap * 0.45);
-    final p1 = from + fu * r; // launch runway end (curve starts here)
-    final q1 = to - tu * r; // landing runway start (curve ends here)
-
-    final chord = q1 - p1;
-    final gap = chord.distance;
-    if (gap < 1e-6) return [from, p1, q1, to];
-    final v0 = fu * (launch.clamp(0.05, 2.0) * gap);
-    final v1 = tu * (land.clamp(0.05, 2.0) * gap);
-
-    // Lateral hump (the bow): perpendicular to the (inner) chord, signed by [bow].
-    // It is 0 AND flat at both ends, so it adds no end-velocity — the launch/
-    // landing tangents stay exactly the Hermite's. Peaks at [bias].
-    final dir = chord / gap;
-    final perp = Offset(-dir.dy, dir.dx); // chord rotated +90°
-    final amp = bow * gap;
-    final b = bias.clamp(0.05, 0.95);
-
-    final out = <Offset>[from]; // straight launch runway: from → p1
-    for (var i = 0; i <= steps; i++) {
-      final u = i / steps;
-      final u2 = u * u, u3 = u2 * u, u4 = u3 * u, u5 = u4 * u;
-      // Quintic Hermite with acceleration = 0 at both ends (those terms drop out).
-      final h0 = 1 - 10 * u3 + 15 * u4 - 6 * u5; // p1
-      final h1 = u - 6 * u3 + 8 * u4 - 3 * u5; // v0 (launch velocity)
-      final h4 = -4 * u3 + 7 * u4 - 3 * u5; // v1 (landing velocity)
-      final h5 = 10 * u3 - 15 * u4 + 6 * u5; // q1
-      var p = p1 * h0 + v0 * h1 + v1 * h4 + q1 * h5;
-      if (amp != 0) {
-        // Smoothstep bump: 0 + zero-slope at u=0 and u=1, =1 at u=bias. Zero slope
-        // at the ends is what keeps the launch/landing tangents untouched.
-        final w = u <= b ? smooth01(u / b) : smooth01((1 - u) / (1 - b));
-        p += perp * (amp * w);
-      }
-      out.add(p);
-    }
-    out.add(to); // straight landing runway: q1 → to
-    return out;
+    final flight = _Flight(
+      from,
+      unit(fromTan),
+      to,
+      unit(toTan),
+      launch: launch,
+      land: land,
+      bow: bow,
+      bias: bias,
+      runway: runway,
+    );
+    if (flight.isPointless) return <Offset>[from, to];
+    return <Offset>[
+      from,
+      for (var i = 0; i <= steps; i++) flight.at(i / steps),
+      to,
+    ];
   }
 
-  /// Unit vector of [v] (falls back to straight up for a zero vector). Public so
-  /// the painter (a separate file) can use it for tangents without re-deriving.
+  /// [v] scaled to unit length, or straight up for a zero vector.
   static Offset unit(Offset v) {
     final d = v.distance;
     return d < 1e-6 ? const Offset(0, -1) : v / d;
   }
 
-  /// Unit tangent at an end of [pts]: from the second-to-last toward the last
-  /// ([fromEnd] true) or the first toward the second (false), walking PAST any
-  /// coincident samples so a degenerate resample at the end yields the contour's
-  /// real direction instead of [unit]'s straight-up fallback.
-  static Offset _endTangent(List<Offset> pts, {required bool fromEnd}) {
-    if (pts.length < 2) return const Offset(0, -1);
-    if (fromEnd) {
-      final tip = pts.last;
-      for (var i = pts.length - 2; i >= 0; i--) {
-        final v = tip - pts[i];
-        if (v.distance >= 1e-6) return v / v.distance;
-      }
-    } else {
-      final tip = pts.first;
-      for (var i = 1; i < pts.length; i++) {
-        final v = pts[i] - tip;
-        if (v.distance >= 1e-6) return v / v.distance;
-      }
-    }
-    return const Offset(0, -1);
-  }
-
-  /// Hermite smoothstep 0→1 over [0,1] with zero slope at both ends — for
-  /// [flightCurve]'s bow hump, and the single shared smoothstep the morph
-  /// painter's `_smoothstep` also delegates to (no duplicated cubic).
+  /// Smoothstep: 0 to 1 over 0..1, flat at both ends.
   static double smooth01(double x) {
     final u = x.clamp(0.0, 1.0);
     return u * u * (3 - 2 * u);
+  }
+}
+
+/// Which lines travel, opened and turned the way they do, and the flight that
+/// joins them.
+final class _Trip {
+  const _Trip(
+    this.sourceAt,
+    this.targetAt,
+    this.source,
+    this.target,
+    this.flight,
+  );
+
+  final int sourceAt, targetAt;
+  final Polybezier source, target;
+  final _Flight flight;
+}
+
+/// A place where the travelling line could leave the source or join the target,
+/// and the way it would be heading.
+final class _Gate {
+  const _Gate(this.at, this.point, this.heading, {this.reversed = false});
+
+  /// How far round a ring this is; meaningless for an open line.
+  final double at;
+  final Offset point;
+  final Offset heading;
+
+  /// Whether the line is travelled against the way it was drawn.
+  final bool reversed;
+
+  /// Every gate worth trying: points all round a ring, in both directions, or
+  /// the one end of an open line that its direction makes the launch or the
+  /// landing. With [any], its other end as well.
+  static List<_Gate> of(
+    Polybezier c, {
+    required bool launching,
+    bool any = false,
+  }) {
+    if (!c.isClosed) {
+      final end = launching ? c.length : 0.0;
+      final other = c.length - end;
+      return <_Gate>[
+        _Gate(end, c.pointAt(end), c.tangentAt(end)),
+        if (any)
+          _Gate(other, c.pointAt(other), -c.tangentAt(other), reversed: true),
+      ];
+    }
+    const around = 16;
+    return <_Gate>[
+      for (var i = 0; i < around; i++) ..._both(c, c.length * i / around),
+    ];
+  }
+
+  static List<_Gate> _both(Polybezier c, double at) {
+    final point = c.pointAt(at), way = c.tangentAt(at);
+    return <_Gate>[
+      _Gate(at, point, way),
+      _Gate(at, point, -way, reversed: true),
+    ];
+  }
+
+  /// How awkward the trip from here to [other] would be: its length, made worse
+  /// by every bit of turning needed to set off and to line up again.
+  double costTo(_Gate other) {
+    final way = other.point - point;
+    final gap = way.distance;
+    // Lines that nearly touch leave no room to turn, so heading matters most.
+    final reach = math.max(gap, 4.0);
+    final dir = gap < 1e-6 ? heading : way / gap;
+    double miss(Offset v) => 1 - (v.dx * dir.dx + v.dy * dir.dy);
+    return gap + reach * (0.6 * miss(heading) + 0.6 * miss(other.heading));
+  }
+
+  /// [c] opened at this gate and turned to face its way.
+  Polybezier open(Polybezier c) {
+    final opened = c.isClosed ? c.startingAt(at) : c;
+    return reversed ? opened.reversed() : opened;
+  }
+}
+
+/// The flight between the two lines: a quintic that leaves and arrives with no
+/// curvature, swung out to one side by a hump that is flat at both ends, with
+/// an optional straight runway at each.
+final class _Flight {
+  _Flight(
+    this.from,
+    this.heading,
+    this.to,
+    this.arriving, {
+    required double launch,
+    required double land,
+    required double bow,
+    required double bias,
+    required double runway,
+  }) : gap = (to - from).distance,
+       bias = bias.clamp(0.05, 0.95) {
+    final r = runway.clamp(0.0, gap * 0.45);
+    p = from + heading * r;
+    q = to - arriving * r;
+    final chord = q - p;
+    final reach = chord.distance;
+    v0 = heading * (launch.clamp(0.05, 2.0) * reach);
+    v1 = arriving * (land.clamp(0.05, 2.0) * reach);
+    hump = reach < 1e-6
+        ? Offset.zero
+        : Offset(-chord.dy, chord.dx) * bow; // the chord turned a quarter
+  }
+
+  /// The flight [plan] asks for if it can be flown gracefully, and otherwise
+  /// the most graceful one there is.
+  ///
+  /// A long launch and a wide bow are what make a flight worth watching. But
+  /// between lines that lie close, or near an edge, the very same numbers tie
+  /// the path in a knot or throw it out of the picture, over whatever sits next
+  /// to the icon. So gentler launches are tried too, and bows to the other side.
+  factory _Flight.between(
+    Offset from,
+    Offset heading,
+    Offset to,
+    Offset arriving,
+    IconMorphPlan plan,
+  ) {
+    _Flight fly(double k, double side) => _Flight(
+      from,
+      heading,
+      to,
+      arriving,
+      launch: plan.flightLaunch * k,
+      land: plan.flightLand * k,
+      bow: plan.flightBow * k * side,
+      bias: plan.flightBias,
+      runway: plan.flightRunway * k,
+    );
+
+    var best = fly(1, 1);
+    if (!plan.flightContained || best.strain < 0.5) return best;
+    for (final k in const <double>[1, 0.75, 0.5, 0.3, 0.15]) {
+      for (final side in const <double>[1, 0, -1]) {
+        final other = fly(k, side);
+        // Changing the plan has to be worth it.
+        if (other.strain + 0.25 * (2 - k) < best.strain) best = other;
+      }
+    }
+    return best;
+  }
+
+  final Offset from, heading, to, arriving;
+  final double gap, bias;
+
+  /// Ends of the curved part, the velocities there, and the hump at its peak.
+  late final Offset p, q, v0, v1, hump;
+
+  /// The ends coincide: there is nowhere to fly.
+  bool get isPointless => gap < 1e-6;
+
+  Offset at(double u) {
+    final u2 = u * u, u3 = u2 * u, u4 = u3 * u, u5 = u4 * u;
+    final swing = u <= bias
+        ? MorphGeometry.smooth01(u / bias)
+        : MorphGeometry.smooth01((1 - u) / (1 - bias));
+    return p * (1 - 10 * u3 + 15 * u4 - 6 * u5) +
+        v0 * (u - 6 * u3 + 8 * u4 - 3 * u5) +
+        v1 * (-4 * u3 + 7 * u4 - 3 * u5) +
+        q * (10 * u3 - 15 * u4 + 6 * u5) +
+        hump * swing;
+  }
+
+  Offset _velocityAt(double u) {
+    final u2 = u * u, u3 = u2 * u, u4 = u3 * u;
+    final x = u <= bias ? u / bias : (1 - u) / (1 - bias);
+    final swing = 6 * x * (1 - x) * (u <= bias ? 1 / bias : -1 / (1 - bias));
+    return (q - p) * (30 * u2 - 60 * u3 + 30 * u4) +
+        v0 * (1 - 18 * u2 + 32 * u3 - 15 * u4) +
+        v1 * (-12 * u2 + 28 * u3 - 15 * u4) +
+        hump * swing;
+  }
+
+  /// How hard the flight is to look at: how far it strays outside the icon, and
+  /// how much of it bends too tightly for the line to be seen turning.
+  late final double strain = _judge();
+
+  static const int _looks = 24;
+
+  /// The four blending functions of the quintic at each place [_judge] looks.
+  static final Float64List _basis = () {
+    final out = Float64List(4 * (_looks + 1));
+    for (var i = 0; i <= _looks; i++) {
+      final u = i / _looks, u3 = u * u * u, u4 = u3 * u, u5 = u4 * u;
+      out[4 * i] = 1 - 10 * u3 + 15 * u4 - 6 * u5;
+      out[4 * i + 1] = u - 6 * u3 + 8 * u4 - 3 * u5;
+      out[4 * i + 2] = -4 * u3 + 7 * u4 - 3 * u5;
+      out[4 * i + 3] = 10 * u3 - 15 * u4 + 6 * u5;
+    }
+    return out;
+  }();
+
+  double _judge() {
+    if (isPointless) return 0;
+    const edge = 1.0; // half a stroke, so the line itself stays inside
+    const tightest = 1.8; // the least radius that still reads as a curve
+    const box = IconGeometry.grid - edge;
+    // Lines that already run outside are not the flight's fault.
+    final left = math.min(edge, math.min(from.dx, to.dx));
+    final top = math.min(edge, math.min(from.dy, to.dy));
+    final right = math.max(box, math.max(from.dx, to.dx));
+    final bottom = math.max(box, math.max(from.dy, to.dy));
+    final px = p.dx, py = p.dy, qx = q.dx, qy = q.dy;
+    final ax = v0.dx, ay = v0.dy, bx = v1.dx, by = v1.dy;
+    final hx = hump.dx, hy = hump.dy;
+
+    var bends = 0.0, strays = 0.0;
+    var x0 = from.dx, y0 = from.dy, wx = heading.dx, wy = heading.dy;
+    for (var i = 0; i <= _looks; i++) {
+      final e = _basis[4 * i], f = _basis[4 * i + 1];
+      final g = _basis[4 * i + 2], h = _basis[4 * i + 3];
+      final u = i / _looks;
+      final w = u <= bias ? u / bias : (1 - u) / (1 - bias);
+      final swing = w * w * (3 - 2 * w);
+      final x = px * e + ax * f + bx * g + qx * h + hx * swing;
+      final y = py * e + ay * f + by * g + qy * h + hy * swing;
+      final dx = x - x0, dy = y - y0;
+      final d = math.sqrt(dx * dx + dy * dy);
+      if (d < 1e-6) continue;
+      final nx = dx / d, ny = dy / d;
+      // How far this turn is over what the tightest good curve would make of
+      // the distance. Over small angles the sine is the angle; past a right
+      // angle it is a corner however it is measured.
+      final cos = wx * nx + wy * ny, sin = (wx * ny - wy * nx).abs();
+      final turn = cos > 0 ? sin * (1 + 0.17 * sin * sin) : 3 - sin;
+      if (turn > d / tightest) bends += turn - d / tightest;
+      final out =
+          math.max(0.0, left - x) +
+          math.max(0.0, x - right) +
+          math.max(0.0, top - y) +
+          math.max(0.0, y - bottom);
+      if (out > 0) strays += out * math.min(1, d);
+      x0 = x;
+      y0 = y;
+      wx = nx;
+      wy = ny;
+    }
+    return 3 * bends + 6 * strays;
+  }
+
+  /// The flight as cubics that match its position and velocity at every joint,
+  /// or null when there is none to make.
+  Polybezier? toCurve() {
+    if (isPointless) return null;
+    final b = PolybezierBuilder(keepDots: false)..moveTo(from.dx, from.dy);
+    b.lineTo(p.dx, p.dy);
+    // The hump changes its formula at the peak, so a joint has to fall there.
+    const half = 8;
+    var start = p;
+    for (var i = 1; i <= 2 * half; i++) {
+      double knot(int i) =>
+          i <= half ? bias * i / half : bias + (1 - bias) * (i - half) / half;
+      final u0 = knot(i - 1), u1 = knot(i);
+      final h = (u1 - u0) / 3;
+      final a = start + _velocityAt(u0) * h;
+      final end = i == 2 * half ? q : at(u1);
+      final c = end - _velocityAt(u1) * h;
+      b.cubicTo(a.dx, a.dy, c.dx, c.dy, end.dx, end.dy);
+      start = end;
+    }
+    b.lineTo(to.dx, to.dy);
+    final built = b.finish();
+    return built.isEmpty ? null : built.first;
   }
 }

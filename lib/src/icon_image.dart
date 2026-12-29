@@ -1,156 +1,142 @@
+/// @docImport 'animated_icon.dart';
+library;
+
 import 'package:flutter/widgets.dart';
 
-import 'icon_effect.dart' show kIconStrokeWidth;
+import 'icon_canvas.dart';
 import 'icon_geometry.dart';
+import 'playback.dart';
 
-/// Renders a static (un-animated) icon by stroking its SVG path at a constant
-/// width — the same geometry the animated effects use, so it stays
-/// pixel-consistent with every [IconicAnimatedIcon] at rest.
+/// An SVG icon, standing still.
 ///
-/// No `flutter_svg` or `vector_graphics` dependency needed. Also serves as the
-/// loading fallback shown by the animated widgets while geometry resolves, so
-/// the first frame is never blank.
+/// It draws the same geometry with the same pen as every animation in this
+/// package, so an [IconicAnimatedIcon] at rest and an [IconImage] of the same
+/// icon are the same picture.
 ///
 /// ```dart
-/// IconImage.asset('packages/iconic_morph/assets/icons/face-id.svg')
+/// IconImage.asset('assets/icons/menu.svg', size: 32)
 /// IconImage.svg('<svg viewBox="0 0 24 24">…</svg>', color: Colors.indigo)
 /// ```
 class IconImage extends StatefulWidget {
-  /// Load and render [asset] (any asset path resolvable by `rootBundle`, e.g.
-  /// `MorphIcons.lock` or your own SVG asset). Cached after first load.
+  /// An icon from the asset bundle, a manifest or a resolver. Loaded once and
+  /// remembered.
   const IconImage.asset(
-    this.asset, {
+    String this.asset, {
     super.key,
     this.size = 24,
     this.color,
-    this.strokeWidth = kIconStrokeWidth,
+    this.strokeWidth,
     this.semanticLabel,
   }) : svg = null;
 
-  /// Parse a raw SVG [svg] string directly — bring-your-own, no assets needed.
+  /// An icon from SVG markup. Ready on the first frame.
   const IconImage.svg(
-    this.svg, {
+    String this.svg, {
     super.key,
     this.size = 24,
     this.color,
-    this.strokeWidth = kIconStrokeWidth,
+    this.strokeWidth,
     this.semanticLabel,
   }) : asset = null;
 
+  /// The asset path, for [IconImage.asset].
   final String? asset;
+
+  /// The markup, for [IconImage.svg].
   final String? svg;
 
-  /// Width and height in logical pixels (icons are square). Defaults to 24.
+  /// Width and height, in logical pixels.
   final double size;
 
-  /// Stroke tint. Null resolves to the ambient [DefaultTextStyle] color (the
-  /// idiomatic "currentColor" for a dependency-free widget), then black.
+  /// The colour the icon is tinted, or null for that of the surrounding text.
   final Color? color;
 
-  /// Stroke width in viewBox units (2 at a 24 viewBox by default).
-  final double strokeWidth;
+  /// Stroke width on a 24-unit box, or null for the width the SVG was drawn
+  /// with.
+  final double? strokeWidth;
 
+  /// What a screen reader calls the icon. Null leaves it out, which suits an
+  /// icon that sits next to its own label.
   final String? semanticLabel;
 
   @override
   State<IconImage> createState() => _IconImageState();
 }
 
-class _IconImageState extends State<IconImage> {
-  IconGeometry? _geom;
+class _IconImageState extends State<IconImage> with IconRequests<IconImage> {
+  IconGeometry? _geometry;
+
+  String get _icon => widget.svg ?? widget.asset!;
 
   @override
   void initState() {
     super.initState();
-    _resolve();
+    reloadIcons();
   }
 
   @override
   void didUpdateWidget(IconImage old) {
     super.didUpdateWidget(old);
-    if (old.asset != widget.asset || old.svg != widget.svg) {
-      _geom = null;
-      _resolve();
-    }
+    if (old.asset != widget.asset || old.svg != widget.svg) reloadIcons();
   }
 
-  void _resolve() {
-    final svg = widget.svg;
-    if (svg != null) {
-      _geom = IconGeometry.parse(svg);
-      return;
-    }
-    final asset = widget.asset!;
-    final cached = IconGeometry.peek(asset);
-    if (cached != null) {
-      _geom = cached;
-      return;
-    }
-    IconGeometry.load(asset).then((g) {
-      if (mounted && asset == widget.asset) setState(() => _geom = g);
-    });
+  @override
+  void reloadIcons() {
+    // Until the new icon is ready the old one stays up: a frame of the wrong
+    // icon goes unnoticed, a frame of nothing is a flicker.
+    final ready = requestIcons(<String>[
+      _icon,
+    ], (loaded) => setState(() => _geometry = loaded.single));
+    if (ready != null) _geometry = ready.single;
   }
 
   @override
   Widget build(BuildContext context) {
-    final color = widget.color ??
-        DefaultTextStyle.of(context).style.color ??
-        const Color(0xFF000000);
-    final geom = _geom;
-
-    final Widget child = SizedBox(
-      width: widget.size,
-      height: widget.size,
-      child: geom == null
-          ? null // cold: a sized blank until geometry resolves (no flash)
-          : CustomPaint(
-              size: Size.square(widget.size),
-              painter: _StaticIconPainter(
-                geom: geom,
-                color: color,
-                strokeWidth: widget.strokeWidth,
-              ),
+    final geometry = _geometry;
+    return iconCanvas(
+      size: widget.size,
+      label: widget.semanticLabel,
+      isolated: false,
+      painter: geometry == null
+          ? null
+          : StillIconPainter(
+              geometry: geometry,
+              color: widget.color ?? ambientInk(context),
+              strokeWidth: widget.strokeWidth,
             ),
     );
-
-    final label = widget.semanticLabel;
-    if (label == null) return child;
-    return Semantics(label: label, image: true, child: child);
   }
 }
 
-/// Strokes a parsed icon path at a constant width, scaled from its viewBox to the
-/// requested size. The static sibling of the animated effect painters.
-class _StaticIconPainter extends CustomPainter {
-  _StaticIconPainter({
-    required this.geom,
+/// Paints an icon at rest.
+class StillIconPainter extends CustomPainter {
+  /// Paints [geometry] in [color].
+  const StillIconPainter({
+    required this.geometry,
     required this.color,
-    required this.strokeWidth,
+    this.strokeWidth,
   });
 
-  final IconGeometry geom;
+  /// The icon.
+  final IconGeometry geometry;
+
+  /// Its colour.
   final Color color;
-  final double strokeWidth;
+
+  /// Its stroke width, or null for its own.
+  final double? strokeWidth;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final s = size.shortestSide / geom.viewBox;
-    final paint = Paint()
-      ..style = geom.isFill ? PaintingStyle.fill : PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..isAntiAlias = true
-      ..color = color;
     canvas.save();
-    canvas.scale(s);
-    canvas.drawPath(geom.path, paint);
+    layOnBox(canvas, size, geometry.viewBox);
+    geometry.paint(canvas, geometry.pen(color, strokeWidth));
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_StaticIconPainter old) =>
-      !identical(old.geom, geom) ||
+  bool shouldRepaint(StillIconPainter old) =>
+      !identical(old.geometry, geometry) ||
       old.color != color ||
       old.strokeWidth != strokeWidth;
 }

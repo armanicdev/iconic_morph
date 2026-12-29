@@ -120,8 +120,10 @@ abstract final class StrokeTaper {
   /// retract, so the horizon is also capped at half its length — that keeps a
   /// hair-length authored dot (a keyhole) fading over its own second half
   /// instead of being deleted on frame one.
-  static double dotHorizon(double fullLength,
-      [double strokeWidth = kIconStrokeWidth]) {
+  static double dotHorizon(
+    double fullLength, [
+    double strokeWidth = kIconStrokeWidth,
+  ]) {
     if (fullLength <= 0) return 0;
     final dotLen = math.min(kDotWidths * strokeWidth, fullLength * 0.5);
     return (1 - dotLen / fullLength).clamp(0.0, 1.0);
