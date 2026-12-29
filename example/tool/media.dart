@@ -51,6 +51,7 @@ void main() {
             ).readAsStringSync(),
           ),
       };
+      await _film('poster', const Size.square(360), 4.2, _poster());
       await _film('states', const Size(800, 200), 4.8, _states());
       await _film('travel', const Size(800, 220), 5.4, _travel());
       await _film('effects', const Size(800, 400), _round, _effects());
@@ -116,21 +117,43 @@ double _since(double now, double from, double seconds) =>
 
 // ── states: icons that turn on and off again ────────────────────────────────
 
+/// How long an icon takes to turn on, in seconds.
+const double _beat = 0.5;
+
+/// [morph] turning on at the second [on], and off again at [off].
+CustomPainter _onAndOff(
+  ShapeMorphGeometry morph,
+  double now, {
+  required double on,
+  required double off,
+  Color color = _ink,
+  Color colorEnd = _ink,
+}) {
+  final back = _since(now, off, _beat);
+  return ShapeMorphPainter(
+    geometry: morph,
+    animation: AlwaysStoppedAnimation<double>(
+      back > 0 ? 1 - back : _since(now, on, _beat),
+    ),
+    reverse: back > 0,
+    color: color,
+    colorEnd: colorEnd,
+  );
+}
+
+ShapeMorphGeometry _between(String off, String on) =>
+    ShapeMorphGeometry.build(_icon(off), _icon(on), const ShapeMorphSpec());
+
 Scene _states() {
-  const pairs = <(String, String, String, Color)>[
-    ('Menu', DemoIcons.menu, DemoIcons.close, _ink),
-    ('Like', DemoIcons.heart, DemoIcons.heartSolid, rose),
-    ('Mute', DemoIcons.bell, DemoIcons.bellOff, _ink),
-    ('Play', DemoIcons.play, DemoIcons.pause, _ink),
-    ('Theme', DemoIcons.sun, DemoIcons.moon, accent),
-  ];
-  const spec = ShapeMorphSpec();
-  final morphs = <ShapeMorphGeometry>[
-    for (final (_, off, on, _) in pairs)
-      ShapeMorphGeometry.build(_icon(off), _icon(on), spec),
+  final icons = <(String, ShapeMorphGeometry, Color)>[
+    ('Menu', _between(DemoIcons.menu, DemoIcons.close), _ink),
+    ('Like', _between(DemoIcons.heart, DemoIcons.heartSolid), rose),
+    ('Mute', _between(DemoIcons.bell, DemoIcons.bellOff), _ink),
+    ('Play', _between(DemoIcons.play, DemoIcons.pause), _ink),
+    ('Theme', _between(DemoIcons.sun, DemoIcons.moon), accent),
   ];
   return (canvas, now) {
-    for (var i = 0; i < pairs.length; i++) {
+    for (final (i, (name, morph, color)) in icons.indexed) {
       final center = Offset(400 + (i - 2) * 148, 100);
       canvas.drawRRect(
         RRect.fromRectAndRadius(
@@ -139,25 +162,63 @@ Scene _states() {
         ),
         Paint()..color = _card,
       );
-      const beat = 0.5;
-      final on = _since(now, 0.5 + 0.16 * i, beat);
-      final off = _since(now, 2.9 + 0.16 * i, beat);
-      final back = off > 0;
       _at(
         canvas,
         center - const Offset(0, 12),
         76,
-        ShapeMorphPainter(
-          geometry: morphs[i],
-          spec: spec,
-          animation: AlwaysStoppedAnimation<double>(back ? 1 - off : on),
-          reverse: back,
-          color: _ink,
-          colorEnd: pairs[i].$4,
+        _onAndOff(
+          morph,
+          now,
+          on: 0.5 + 0.16 * i,
+          off: 2.9 + 0.16 * i,
+          colorEnd: color,
         ),
       );
-      _label(canvas, pairs[i].$1, center + const Offset(0, 52));
+      _label(canvas, name, center + const Offset(0, 52));
     }
+  };
+}
+
+// ── poster: the square one, whose first frame is the thumbnail on pub.dev ───
+
+Scene _poster() {
+  final menu = _between(DemoIcons.menu, DemoIcons.close);
+  final heart = _between(DemoIcons.heartSolid, DemoIcons.heart);
+  final moon = _between(DemoIcons.moon, DemoIcons.sun);
+  const plan = IconMorphPlan(sourceAnchor: Offset(12, 16));
+  final face = MorphGeometry.build(
+    _icon(MorphIcons.face),
+    _icon(MorphIcons.user),
+    plan,
+  );
+  return (canvas, now) {
+    void show(double x, double y, CustomPainter icon) =>
+        _at(canvas, Offset(x, y), 112, icon);
+    show(106, 106, _onAndOff(menu, now, on: 0.6, off: 2.6));
+    show(
+      254,
+      106,
+      _onAndOff(heart, now, on: 0.8, off: 2.8, color: rose, colorEnd: _ink),
+    );
+    final back = _since(now, 3, 0.8);
+    show(
+      106,
+      254,
+      IconicMorphPainter(
+        geom: face,
+        plan: plan,
+        color: _ink,
+        reverse: back > 0,
+        progress: AlwaysStoppedAnimation<double>(
+          back > 0 ? 1 - back : _since(now, 1, 0.8),
+        ),
+      ),
+    );
+    show(
+      254,
+      254,
+      _onAndOff(moon, now, on: 1.2, off: 3.2, color: accent, colorEnd: _ink),
+    );
   };
 }
 

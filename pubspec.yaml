@@ -7,8 +7,8 @@ version: 2.0.0
 repository: https://github.com/armanicdev/iconic_morph
 issue_tracker: https://github.com/armanicdev/iconic_morph/issues
 screenshots:
-  - description: Five icons turning on and off, each morphing between its two states.
-    path: doc/media/states.webp
+  - description: A menu becomes a cross, a heart empties, a face a person and a moon the sun.
+    path: doc/media/poster.webp
 topics:
   - icons
   - animation
