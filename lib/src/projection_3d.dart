@@ -6,8 +6,6 @@ library;
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:flutter/foundation.dart' show internal;
-
 /// Which way a glyph tumbles in depth.
 enum Spin3DAxis {
   /// Spin about the vertical axis: left and right edges swing in depth, the
@@ -109,15 +107,6 @@ class Projector3D {
   /// The axis the glyph turns about.
   final Spin3DAxis axis;
 
-  /// The view of a glyph turned by [angle] about the middle of its box.
-  @internal
-  PlaneView viewAt(double angle, double center) => PlaneView.turned(
-    Offset(center, center),
-    angleX: axis == Spin3DAxis.horizontal ? angle : 0,
-    angleY: axis == Spin3DAxis.vertical ? angle : 0,
-    perspective: perspective,
-  );
-
   /// Where the viewBox point [p] lands once the glyph has turned by [angle].
   Offset project(Offset p, double angle, double center) {
     final view = viewAt(angle, center);
@@ -143,4 +132,15 @@ class Projector3D {
     if (closed && points.isNotEmpty) path.close();
     return path;
   }
+}
+
+/// The workings of a projector, for the rest of the package. Not exported.
+extension ProjectorInternals on Projector3D {
+  /// The view of a glyph turned by [angle] about the middle of its box.
+  PlaneView viewAt(double angle, double center) => PlaneView.turned(
+    Offset(center, center),
+    angleX: axis == Spin3DAxis.horizontal ? angle : 0,
+    angleY: axis == Spin3DAxis.vertical ? angle : 0,
+    perspective: perspective,
+  );
 }

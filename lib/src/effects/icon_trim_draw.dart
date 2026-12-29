@@ -80,11 +80,11 @@ class IconTrimDraw extends IconEffect with IconEffectEquality {
       final shape = scratchPath();
       for (final c in geom.contours) {
         if (!continuous) {
-          c.curve.appendRange(shape, 0, c.length * drawn);
+          c.appendRange(shape, 0, c.length * drawn);
           continue;
         }
         if (left <= 0) break;
-        c.curve.appendRange(shape, 0, left);
+        c.appendRange(shape, 0, left);
         left -= c.length;
       }
       drawInk(canvas, shape, paint, style: PaintingStyle.stroke, alpha: alpha);

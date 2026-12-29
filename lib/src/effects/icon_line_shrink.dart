@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import '../icon_contour.dart';
 import '../icon_effect.dart';
 import '../icon_geometry.dart';
 import '../motion.dart';

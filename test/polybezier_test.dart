@@ -354,12 +354,11 @@ void main() {
         final ax = random.nextDouble() - 0.5;
         final ay = random.nextDouble() * 2 * math.pi;
         final m =
-            Matrix4.identity()
-              ..translateByDouble(12, 12, 0, 1)
+            Matrix4.translationValues(12, 12, 0)
               ..multiply(Matrix4.identity()..setEntry(3, 2, -0.0026))
               ..rotateY(ay)
               ..rotateX(ax)
-              ..translateByDouble(-12, -12, 0, 1);
+              ..multiply(Matrix4.translationValues(-12, -12, 0));
         final want = MatrixUtils.transformPoint(m, Offset(x, y));
         final view = PlaneView.turned(
           const Offset(12, 12),

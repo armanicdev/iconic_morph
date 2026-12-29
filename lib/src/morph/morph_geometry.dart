@@ -4,7 +4,6 @@ library;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/widgets.dart';
 
 import '../icon_contour.dart';
@@ -18,11 +17,11 @@ import 'path_morph.dart';
 /// it.
 ///
 /// Built once for a pair of icons and a plan. A frame then costs one cut out of
-/// [route] and nothing else.
+/// that route and nothing else.
 @immutable
 class MorphGeometry {
   const MorphGeometry._({
-    required this.route,
+    required Polybezier route,
     required this.lSrc,
     required this.sEntry,
     required this.sourceHero,
@@ -31,12 +30,11 @@ class MorphGeometry {
     required this.flips,
     required this.from,
     required this.to,
-  });
+  }) : _route = route;
 
   /// The travelling line's whole path as one curve: along the source line,
   /// through the flight, along the target line.
-  @internal
-  final Polybezier route;
+  final Polybezier _route;
 
   /// Arc length at which the source line ends and the flight begins.
   final double lSrc;
@@ -45,7 +43,7 @@ class MorphGeometry {
   final double sEntry;
 
   /// Arc length of the whole route.
-  double get lTot => route.length;
+  double get lTot => _route.length;
 
   /// The piece of the source icon that travels.
   final IconPiece sourceHero;
@@ -70,10 +68,10 @@ class MorphGeometry {
   double get viewBox => to.viewBox;
 
   /// The point [distance] along the route.
-  Offset pointAt(double distance) => route.pointAt(distance);
+  Offset pointAt(double distance) => _route.pointAt(distance);
 
   /// The direction of travel [distance] along the route.
-  Offset tangentAt(double distance) => route.tangentAt(distance);
+  Offset tangentAt(double distance) => _route.tangentAt(distance);
 
   /// Works out the morph from [from] to [to] under [plan].
   static MorphGeometry build(
@@ -247,7 +245,7 @@ class MorphGeometry {
             ? _bestTrip(from, to, plan)
             : _plannedTrip(from, to, plan);
     List<Offset> points(Polybezier c) =>
-        PathMorph.resampleContour(IconContour.along(c), plan.samples);
+        PathMorph.resampleContour(contourAlong(c), plan.samples);
     return (src: points(trip.source), dst: points(trip.target));
   }
 
@@ -347,6 +345,12 @@ class MorphGeometry {
     final u = x.clamp(0.0, 1.0);
     return u * u * (3 - 2 * u);
   }
+}
+
+/// The workings of a morph, for its painter. Not exported.
+extension MorphGeometryInternals on MorphGeometry {
+  /// The travelling line's whole path.
+  Polybezier get route => _route;
 }
 
 /// Which lines travel, opened and turned the way they do, and the flight that

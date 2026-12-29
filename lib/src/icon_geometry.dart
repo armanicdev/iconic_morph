@@ -3,7 +3,6 @@ library;
 
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/widgets.dart';
 
@@ -83,7 +82,7 @@ class IconGeometry {
       if (shape.ink.fill)
         ..._figures(shape.contours, shape.ink)
       else
-        for (final c in shape.contours) IconPiece(<IconContour>[c], shape.ink),
+        for (final c in shape.contours) pieceOf(<IconContour>[c], shape.ink),
   ];
 
   /// What each shape of the source drew.
@@ -151,64 +150,6 @@ class IconGeometry {
       }
     }
   }
-
-  /// Paints the icon as seen through [view], its lines at constant width.
-  ///
-  /// [edge] gives a silhouette that thickness, so that turned side-on it shows
-  /// as a sliver, as a line does, rather than vanishing. [skip] leaves a piece
-  /// out for the caller to draw some other way.
-  @internal
-  void paintThrough(
-    Canvas canvas,
-    PlaneView view,
-    Paint pen, {
-    double alpha = 1,
-    double edge = 0,
-    bool Function(int index)? skip,
-  }) {
-    if (_layers != null || isFill) {
-      for (var i = 0; i < pieces.length; i++) {
-        if (skip != null && skip(i)) continue;
-        pieces[i].paintThrough(canvas, view, pen, alpha: alpha, edge: edge);
-      }
-      return;
-    }
-    // Lines of a single ink go down in one draw.
-    final shape = scratchPath();
-    for (var i = 0; i < contours.length; i++) {
-      if (skip != null && skip(i)) continue;
-      contours[i].curve.appendProjected(shape, view);
-    }
-    drawInk(canvas, shape, pen, style: PaintingStyle.stroke, alpha: alpha);
-  }
-
-  /// Paints the settled icon with its line heavier by [swell], a share of the
-  /// pen's width. A silhouette swells by as much around its edge.
-  @internal
-  void paintSwollen(Canvas canvas, Paint pen, double swell) {
-    final width = pen.strokeWidth;
-    pen.strokeWidth = width * (1 + swell);
-    paint(canvas, pen);
-    pen.strokeWidth = width;
-    if (swell <= 0) return;
-    for (final piece in pieces) {
-      if (!piece.isFill) continue;
-      drawInk(
-        canvas,
-        piece.path,
-        pen,
-        style: PaintingStyle.stroke,
-        alpha: piece.opacity,
-        width: width * swell,
-        join: StrokeJoin.round,
-      );
-    }
-  }
-
-  /// Whether every piece is a line of the icon's own single ink, so that any
-  /// number of them can share one draw call.
-  @internal
-  bool get isPlainLines => _layers == null && !isFill;
 
   PaintingStyle get _style =>
       isFill ? PaintingStyle.fill : PaintingStyle.stroke;
@@ -404,7 +345,7 @@ class IconGeometry {
       parseSvgPathData(shape.data, builder);
       final contours = <IconContour>[
         for (final curve in builder.finish())
-          IconContour.along(curve, sampleStep: sampleStep),
+          contourAlong(curve, sampleStep: sampleStep),
       ];
       if (contours.isEmpty) continue;
 
@@ -487,7 +428,7 @@ class IconGeometry {
     final n = contours.length;
     if (n <= 1) {
       return <IconPiece>[
-        for (final c in contours) IconPiece([c], ink),
+        for (final c in contours) pieceOf([c], ink),
       ];
     }
     final figure = List<int>.generate(n, (i) => i);
@@ -525,7 +466,7 @@ class IconGeometry {
     for (var i = 0; i < n; i++) {
       (groups[root(i)] ??= <IconContour>[]).add(contours[i]);
     }
-    return <IconPiece>[for (final g in groups.values) IconPiece(g, ink)];
+    return <IconPiece>[for (final g in groups.values) pieceOf(g, ink)];
   }
 
   static double _area(IconContour c) => c.bounds.width * c.bounds.height;
@@ -581,4 +522,62 @@ final class _Shape {
       );
     }
   }
+}
+
+/// The workings of an icon, for the rest of the package. Not exported.
+extension GeometryInternals on IconGeometry {
+  /// Paints the icon as seen through [view], its lines at constant width.
+  ///
+  /// [edge] gives a silhouette that thickness, so that turned side-on it shows
+  /// as a sliver, as a line does, rather than vanishing. [skip] leaves a piece
+  /// out for the caller to draw some other way.
+  void paintThrough(
+    Canvas canvas,
+    PlaneView view,
+    Paint pen, {
+    double alpha = 1,
+    double edge = 0,
+    bool Function(int index)? skip,
+  }) {
+    if (_layers != null || isFill) {
+      for (var i = 0; i < pieces.length; i++) {
+        if (skip != null && skip(i)) continue;
+        pieces[i].paintThrough(canvas, view, pen, alpha: alpha, edge: edge);
+      }
+      return;
+    }
+    // Lines of a single ink go down in one draw.
+    final shape = scratchPath();
+    for (var i = 0; i < contours.length; i++) {
+      if (skip != null && skip(i)) continue;
+      contours[i].curve.appendProjected(shape, view);
+    }
+    drawInk(canvas, shape, pen, style: PaintingStyle.stroke, alpha: alpha);
+  }
+
+  /// Paints the settled icon with its line heavier by [swell], a share of the
+  /// pen's width. A silhouette swells by as much around its edge.
+  void paintSwollen(Canvas canvas, Paint pen, double swell) {
+    final width = pen.strokeWidth;
+    pen.strokeWidth = width * (1 + swell);
+    paint(canvas, pen);
+    pen.strokeWidth = width;
+    if (swell <= 0) return;
+    for (final piece in pieces) {
+      if (!piece.isFill) continue;
+      drawInk(
+        canvas,
+        piece.path,
+        pen,
+        style: PaintingStyle.stroke,
+        alpha: piece.opacity,
+        width: width * swell,
+        join: StrokeJoin.round,
+      );
+    }
+  }
+
+  /// Whether every piece is a line of the icon's own single ink, so that any
+  /// number of them can share one draw call.
+  bool get isPlainLines => _layers == null && !isFill;
 }

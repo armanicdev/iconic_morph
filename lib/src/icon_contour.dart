@@ -4,7 +4,6 @@ library;
 
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/widgets.dart';
 
 import 'ink.dart';
@@ -23,22 +22,15 @@ class IconContour {
   /// reports it. Icons parsed from SVG build their own contours; this is for
   /// geometry you generate yourself.
   IconContour(List<Offset> points, List<double> cumLength, bool isClosed)
-    : curve = Polybezier.through(points, isClosed: isClosed),
+    : _curve = Polybezier.through(points, isClosed: isClosed),
       _sampleStep = 0,
       _points = points,
       _cumLength = cumLength;
 
-  /// A contour along [curve], whose [points] are spaced by at most
-  /// [sampleStep].
-  @internal
-  IconContour.along(this.curve, {double sampleStep = 0.6})
-    : assert(sampleStep > 0, 'sampleStep must be > 0 (got $sampleStep)'),
-      _sampleStep = sampleStep;
+  IconContour._(this._curve, this._sampleStep)
+    : assert(_sampleStep > 0, 'sampleStep must be > 0 (got $_sampleStep)');
 
-  /// The geometry itself.
-  @internal
-  final Polybezier curve;
-
+  final Polybezier _curve;
   final double _sampleStep;
   List<Offset>? _points;
   List<double>? _cumLength;
@@ -56,6 +48,7 @@ class IconContour {
   List<double> get cumLength => _cumLength ?? _sample().$2;
 
   (List<Offset>, List<double>) _sample() {
+    final curve = _curve;
     final points = <Offset>[Offset(curve.xy[0], curve.xy[1])];
     final lengths = <double>[0];
     for (var k = 0; k < curve.segments; k++) {
@@ -73,34 +66,34 @@ class IconContour {
   }
 
   /// Whether the source subpath returns to its start.
-  bool get isClosed => curve.isClosed;
+  bool get isClosed => _curve.isClosed;
 
   /// Arc length of the whole line, in viewBox units.
-  double get length => curve.length;
+  double get length => _curve.length;
 
   /// The balance point of the line, each stretch weighing what it measures.
-  Offset get centroid => curve.centroid;
+  Offset get centroid => _curve.centroid;
 
   /// The tight bounding box of the line itself, without its stroke.
-  Rect get bounds => curve.bounds;
+  Rect get bounds => _curve.bounds;
 
   /// The whole line as a path, built once and shared. To move it, transform the
   /// canvas and draw it; never add to it.
-  Path get path => curve.path;
+  Path get path => _curve.path;
 
   /// The same as [path], under the name it had when a contour was a polygon.
-  Path get polygon => curve.path;
+  Path get polygon => _curve.path;
 
   /// The point [distance] along the line, clamped to its ends.
-  Offset pointAt(double distance) => curve.pointAt(distance);
+  Offset pointAt(double distance) => _curve.pointAt(distance);
 
   /// The unit direction of travel [distance] along the line.
-  Offset tangentAt(double distance) => curve.tangentAt(distance);
+  Offset tangentAt(double distance) => _curve.tangentAt(distance);
 
   /// Adds the stretch between arc lengths [from] and [to] to [out]. Covering
   /// the whole of a closed line closes it.
   void appendRange(Path out, double from, double to) =>
-      curve.appendRange(out, from, to);
+      _curve.appendRange(out, from, to);
 }
 
 /// One independently movable part of an icon: a stroked line, or a filled
@@ -111,17 +104,13 @@ class IconContour {
 /// and each part is inked the way its SVG authored it. In an outline icon every
 /// line is its own piece, in document order.
 class IconPiece {
-  /// A piece made of [contours], painted as [ink] says.
-  @internal
-  IconPiece(this.contours, this.ink) : assert(contours.isNotEmpty);
+  IconPiece._(this.contours, this._ink) : assert(contours.isNotEmpty);
 
   /// The lines of this piece: one for a stroke, the outline and its holes for a
   /// filled figure.
   final List<IconContour> contours;
 
-  /// How the piece is painted.
-  @internal
-  final Ink ink;
+  final Ink _ink;
 
   /// Whether the piece is a filled silhouette with no stroke of its own.
   bool get isFill => ink.fill && !ink.stroke;
@@ -167,62 +156,6 @@ class IconPiece {
   /// own weight restyles it for one draw and hands it back unchanged.
   void paint(Canvas canvas, Paint pen, {double alpha = 1}) =>
       paintAs(canvas, path, pen, alpha: alpha);
-
-  /// Paints [shape], some version of this piece's outline, inked as the piece
-  /// is.
-  @internal
-  void paintAs(Canvas canvas, Path shape, Paint pen, {double alpha = 1}) {
-    final a = alpha * ink.opacity;
-    if (ink.fill) {
-      drawInk(canvas, shape, pen, style: PaintingStyle.fill, alpha: a);
-    }
-    if (ink.stroke) strokeAs(canvas, shape, pen, alpha: a);
-  }
-
-  /// Strokes [shape] with this piece's own line, [weight] scaling its width.
-  @internal
-  void strokeAs(
-    Canvas canvas,
-    Path shape,
-    Paint pen, {
-    double alpha = 1,
-    double weight = 1,
-  }) => drawInk(
-    canvas,
-    shape,
-    pen,
-    style: PaintingStyle.stroke,
-    alpha: alpha,
-    width: pen.strokeWidth * ink.weight * weight,
-    cap: ink.cap,
-    join: ink.join,
-  );
-
-  /// Paints the piece as seen through [view], its line at constant width.
-  @internal
-  void paintThrough(
-    Canvas canvas,
-    PlaneView view,
-    Paint pen, {
-    double alpha = 1,
-    double edge = 0,
-  }) {
-    final shape = scratchPath()..fillType = ink.fillType;
-    for (final c in contours) {
-      c.curve.appendProjected(shape, view);
-    }
-    paintAs(canvas, shape, pen, alpha: alpha);
-    if (edge > 0 && !ink.stroke) {
-      drawInk(
-        canvas,
-        shape,
-        pen,
-        style: PaintingStyle.stroke,
-        alpha: alpha * ink.opacity,
-        width: edge,
-      );
-    }
-  }
 
   /// How far into a filled piece's draw its interior starts to flood, and how
   /// far in its outline has been traced all the way round.
@@ -292,5 +225,83 @@ class IconPiece {
   static double _smooth(double x) {
     final u = x.clamp(0.0, 1.0);
     return u * u * (3 - 2 * u);
+  }
+}
+
+// ── for the rest of the package ─────────────────────────────────────────────
+//
+// The library exports the two classes above and nothing else of this file, so
+// what follows never turns up in the documentation or an editor's suggestions.
+
+/// A contour along [curve], whose points are spaced by at most [sampleStep].
+IconContour contourAlong(Polybezier curve, {double sampleStep = 0.6}) =>
+    IconContour._(curve, sampleStep);
+
+/// A piece made of [contours], painted as [ink] says.
+IconPiece pieceOf(List<IconContour> contours, Ink ink) =>
+    IconPiece._(contours, ink);
+
+/// The workings of a contour.
+extension ContourInternals on IconContour {
+  /// The geometry itself.
+  Polybezier get curve => _curve;
+}
+
+/// The workings of a piece.
+extension PieceInternals on IconPiece {
+  /// How the piece is painted.
+  Ink get ink => _ink;
+
+  /// Paints [shape], some version of this piece's outline, inked as the piece
+  /// is.
+  void paintAs(Canvas canvas, Path shape, Paint pen, {double alpha = 1}) {
+    final a = alpha * ink.opacity;
+    if (ink.fill) {
+      drawInk(canvas, shape, pen, style: PaintingStyle.fill, alpha: a);
+    }
+    if (ink.stroke) strokeAs(canvas, shape, pen, alpha: a);
+  }
+
+  /// Strokes [shape] with this piece's own line, [weight] scaling its width.
+  void strokeAs(
+    Canvas canvas,
+    Path shape,
+    Paint pen, {
+    double alpha = 1,
+    double weight = 1,
+  }) => drawInk(
+    canvas,
+    shape,
+    pen,
+    style: PaintingStyle.stroke,
+    alpha: alpha,
+    width: pen.strokeWidth * ink.weight * weight,
+    cap: ink.cap,
+    join: ink.join,
+  );
+
+  /// Paints the piece as seen through [view], its line at constant width.
+  void paintThrough(
+    Canvas canvas,
+    PlaneView view,
+    Paint pen, {
+    double alpha = 1,
+    double edge = 0,
+  }) {
+    final shape = scratchPath()..fillType = ink.fillType;
+    for (final c in contours) {
+      c.curve.appendProjected(shape, view);
+    }
+    paintAs(canvas, shape, pen, alpha: alpha);
+    if (edge > 0 && !ink.stroke) {
+      drawInk(
+        canvas,
+        shape,
+        pen,
+        style: PaintingStyle.stroke,
+        alpha: alpha * ink.opacity,
+        width: edge,
+      );
+    }
   }
 }
