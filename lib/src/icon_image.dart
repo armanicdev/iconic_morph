@@ -23,7 +23,7 @@ class IconImage extends StatefulWidget {
   const IconImage.asset(
     String this.asset, {
     super.key,
-    this.size = 24,
+    this.size,
     this.color,
     this.strokeWidth,
     this.semanticLabel,
@@ -33,7 +33,7 @@ class IconImage extends StatefulWidget {
   const IconImage.svg(
     String this.svg, {
     super.key,
-    this.size = 24,
+    this.size,
     this.color,
     this.strokeWidth,
     this.semanticLabel,
@@ -45,10 +45,12 @@ class IconImage extends StatefulWidget {
   /// The markup, for [IconImage.svg].
   final String? svg;
 
-  /// Width and height, in logical pixels.
-  final double size;
+  /// Width and height, in logical pixels, or null for the size the surrounding
+  /// [IconTheme] sets: 24, unless something says otherwise.
+  final double? size;
 
-  /// The colour the icon is tinted, or null for that of the surrounding text.
+  /// The colour the icon is tinted. Null takes it from what surrounds it: the
+  /// [IconTheme] or the [DefaultTextStyle], whichever is closer.
   final Color? color;
 
   /// Stroke width on a 24-unit box, or null for the width the SVG was drawn
@@ -94,6 +96,7 @@ class _IconImageState extends State<IconImage> with IconRequests<IconImage> {
   Widget build(BuildContext context) {
     final geometry = _geometry;
     return iconCanvas(
+      context,
       size: widget.size,
       label: widget.semanticLabel,
       isolated: false,

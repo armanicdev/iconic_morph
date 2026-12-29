@@ -334,19 +334,21 @@ void main() {
       expect(painter<IconEffectPainter>(tester).geom, same(shown));
     });
 
-    testWidgets('its stand-in while loading keeps your stroke width', (
+    testWidgets('keeps its place, and says once if there is nothing to come', (
       tester,
     ) async {
-      Gate();
+      final gate = Gate();
       await tester.pumpWidget(
-        host(
-          const IconicAnimatedIcon('slow', effect: Still(), strokeWidth: 1.25),
-        ),
+        host(const IconicAnimatedIcon('slow broken', effect: Still())),
       );
       expect(
-        tester.widget<IconImage>(find.byType(IconImage)).strokeWidth,
-        1.25,
+        tester.getSize(find.byType(IconicAnimatedIcon)),
+        const Size.square(24),
       );
+      gate.open('slow broken');
+      await tester.pump();
+      // Two reports would come out as one string about both.
+      expect(tester.takeException(), isStateError);
     });
 
     testWidgets('can go at any moment', (tester) async {

@@ -38,7 +38,7 @@ class IconicMorphHero extends StatefulWidget {
     super.key,
     this.plan = const IconMorphPlan(),
     this.reverse = false,
-    this.size = 24,
+    this.size,
     this.color,
     this.intro,
     this.idle,
@@ -63,10 +63,12 @@ class IconicMorphHero extends StatefulWidget {
   /// exactly the way in, rewound. Read when [icon] changes.
   final bool reverse;
 
-  /// Width and height, in logical pixels.
-  final double size;
+  /// Width and height, in logical pixels, or null for the size the surrounding
+  /// [IconTheme] sets: 24, unless something says otherwise.
+  final double? size;
 
-  /// The colour the icon is tinted, or null for that of the surrounding text.
+  /// The colour the icon is tinted. Null takes it from what surrounds it: the
+  /// [IconTheme] or the [DefaultTextStyle], whichever is closer.
   final Color? color;
 
   /// Played once, when the first icon appears.
@@ -345,6 +347,7 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
     }
     final color = widget.color ?? ambientInk(context);
     return iconCanvas(
+      context,
       size: widget.size,
       label: widget.semanticLabel,
       painter:

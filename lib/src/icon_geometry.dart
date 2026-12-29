@@ -504,24 +504,8 @@ final class _Shape {
     return path;
   }();
 
-  void paint(Canvas canvas, Paint pen, double alpha) {
-    final a = alpha * ink.opacity;
-    if (ink.fill) {
-      drawInk(canvas, _path, pen, style: PaintingStyle.fill, alpha: a);
-    }
-    if (ink.stroke) {
-      drawInk(
-        canvas,
-        _path,
-        pen,
-        style: PaintingStyle.stroke,
-        alpha: a,
-        width: pen.strokeWidth * ink.weight,
-        cap: ink.cap,
-        join: ink.join,
-      );
-    }
-  }
+  void paint(Canvas canvas, Paint pen, double alpha) =>
+      ink.paint(canvas, _path, pen, alpha: alpha);
 }
 
 /// The workings of an icon, for the rest of the package. Not exported.
@@ -562,7 +546,8 @@ extension GeometryInternals on IconGeometry {
     pen.strokeWidth = width * (1 + swell);
     paint(canvas, pen);
     pen.strokeWidth = width;
-    if (swell <= 0) return;
+    // Some rasterizers draw a line of no width to speak of as a hairline.
+    if (width * swell < 1e-3) return;
     for (final piece in pieces) {
       if (!piece.isFill) continue;
       drawInk(

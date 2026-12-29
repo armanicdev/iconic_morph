@@ -1,11 +1,12 @@
 import 'package:flutter/widgets.dart';
 import 'package:iconic_morph/iconic_morph.dart';
 
+import 'effects.dart';
 import 'icons.dart';
 
 /// A gallery of everything `iconic_morph` does. No Material, no assets of its
 /// own: the icons are SVG markup in `icons.dart`, plus the three that come with
-/// the package.
+/// the package, and what they do is listed in `effects.dart`.
 void main() {
   // How an icon behaves wherever it appears, said once.
   IconAnimations.registerAll(<String, IconAnimationProfile>{
@@ -24,7 +25,6 @@ const Color _quiet = Color(0xFF8A93A0);
 const Color _paper = Color(0xFF0E1116);
 const Color _card = Color(0xFF161B22);
 const Color _edge = Color(0xFF232B36);
-const Color _accent = Color(0xFF6AA2FF);
 
 /// The gallery.
 class GalleryApp extends StatelessWidget {
@@ -34,7 +34,7 @@ class GalleryApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => WidgetsApp(
     title: 'iconic_morph',
-    color: _accent,
+    color: accent,
     debugShowCheckedModeBanner: false,
     builder:
         (context, _) => const ColoredBox(
@@ -123,7 +123,7 @@ class _Toggles extends StatelessWidget {
           on: DemoIcons.heartSolid,
           isOn: on,
           size: 48,
-          colorEnd: const Color(0xFFFF5A79),
+          colorEnd: rose,
         ),
       ),
       _Toggle(
@@ -229,7 +229,7 @@ class _TimelineState extends State<_Timeline> {
                     width: 22,
                     height: 22,
                     decoration: const BoxDecoration(
-                      color: _accent,
+                      color: accent,
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -249,52 +249,19 @@ class _TimelineState extends State<_Timeline> {
 class _Effects extends StatelessWidget {
   const _Effects();
 
-  static const List<(String, String, IconEffect)> _all =
-      <(String, String, IconEffect)>[
-        ('Spin 3D', MorphIcons.lock, IconSpin3D.unlock()),
-        ('Flip in', DemoIcons.gear, IconSpin3D.flipIn()),
-        ('Draw', DemoIcons.shield, IconTrimDraw()),
-        ('Bloom', MorphIcons.face, IconTrimDraw(continuous: false)),
-        ('Converge', DemoIcons.grid, IconConverge()),
-        ('Weight pulse', DemoIcons.heart, IconWeightPulse()),
-        ('Detail spin', DemoIcons.home, IconDetailSpin()),
-        ('Grid pop', DemoIcons.grid, IconGridPop()),
-        ('Line shrink', DemoIcons.menu, IconLineShrink()),
-        ('Shuffle', DemoIcons.card, IconShuffle()),
-        ('Riffle', DemoIcons.inbox, IconInboxRiffle(drop: 5, rise: 5)),
-        ('Lock engage', MorphIcons.lock, IconLockEngage()),
-        ('Blink', MorphIcons.face, IconBlink()),
-        ('Breathe', DemoIcons.heartSolid, IconBreathe()),
-        ('Idle tilt', DemoIcons.card, IconSpin3D.idleTilt()),
-        (
-          'Sequence',
-          DemoIcons.bell,
-          IconSequence(<IconStep>[
-            IconStep(IconTrimDraw(), start: 0, end: 0.6),
-            IconStep(IconSpin3D(), start: 0.6, end: 1),
-          ], duration: Duration(milliseconds: 1500)),
-        ),
-      ];
-
   @override
   Widget build(BuildContext context) => Wrap(
     alignment: WrapAlignment.center,
     spacing: 12,
     runSpacing: 12,
-    children: <Widget>[
-      for (final (label, icon, effect) in _all) _Effect(label, icon, effect),
-      const _Effect('Trace', DemoIcons.shield, IconTrace(), color: _accent),
-    ],
+    children: <Widget>[for (final demo in demos) _Effect(demo)],
   );
 }
 
 class _Effect extends StatefulWidget {
-  const _Effect(this.label, this.icon, this.effect, {this.color});
+  const _Effect(this.demo);
 
-  final String label;
-  final String icon;
-  final IconEffect effect;
-  final Color? color;
+  final Demo demo;
 
   @override
   State<_Effect> createState() => _EffectState();
@@ -311,14 +278,14 @@ class _EffectState extends State<_Effect> {
 
   @override
   Widget build(BuildContext context) => _Tile(
-    label: widget.label,
+    label: widget.demo.name,
     onTap: _remote.play,
     child: IconicAnimatedIcon(
-      widget.icon,
-      effect: widget.effect,
+      widget.demo.icon,
+      effect: widget.demo.effect,
       controller: _remote,
       size: 48,
-      color: widget.color,
+      color: widget.demo.color,
     ),
   );
 }

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../icon_animation_profile.dart';
+import '../icon_canvas.dart';
 import '../icon_effect.dart';
 import 'morph_hero.dart';
 import 'morph_plan.dart';
@@ -23,7 +24,7 @@ class IconicMorphSequence extends StatefulWidget {
   const IconicMorphSequence(
     this.icons, {
     super.key,
-    this.size = 24,
+    this.size,
     this.color,
     this.planFor,
     this.idleBuilder,
@@ -39,10 +40,12 @@ class IconicMorphSequence extends StatefulWidget {
   /// The icons, in order.
   final List<String> icons;
 
-  /// Width and height, in logical pixels.
-  final double size;
+  /// Width and height, in logical pixels, or null for the size the surrounding
+  /// [IconTheme] sets: 24, unless something says otherwise.
+  final double? size;
 
-  /// The colour the icons are tinted, or null for that of the surrounding text.
+  /// The colour the icons are tinted. Null takes it from what surrounds them: the
+  /// [IconTheme] or the [DefaultTextStyle], whichever is closer.
   final Color? color;
 
   /// How to morph into a given icon. Null asks [IconAnimations.planFor].
@@ -123,7 +126,9 @@ class _IconicMorphSequenceState extends State<IconicMorphSequence> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.icons.isEmpty) return SizedBox.square(dimension: widget.size);
+    if (widget.icons.isEmpty) {
+      return SizedBox.square(dimension: widget.size ?? ambientSize(context));
+    }
     final icon = widget.icons[_index];
     return IconicMorphHero(
       icon,

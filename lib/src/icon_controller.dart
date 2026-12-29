@@ -28,6 +28,9 @@ import 'package:flutter/foundation.dart';
 /// )
 /// ```
 class IconicAnimatedIconController extends ChangeNotifier {
+  /// A controller that has given no command yet.
+  IconicAnimatedIconController();
+
   int _epoch = 0;
   bool _stopRequested = false;
 

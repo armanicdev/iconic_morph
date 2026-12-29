@@ -14,7 +14,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
 
     for (final label in <String>[
-      'Menu', 'Like', 'Mute', 'Play', 'Theme', 'Copy', 'Spin 3D', 'Riffle', //
+      'Menu', 'Like', 'Mute', 'Play', 'Theme', 'Copy', 'Spin', 'Riffle', //
     ]) {
       await tester.tap(find.text(label));
       await tester.pump(const Duration(milliseconds: 120));

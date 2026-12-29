@@ -155,7 +155,7 @@ class IconPiece {
   /// The pen is borrowed: a piece that is filled, translucent or drawn at its
   /// own weight restyles it for one draw and hands it back unchanged.
   void paint(Canvas canvas, Paint pen, {double alpha = 1}) =>
-      paintAs(canvas, path, pen, alpha: alpha);
+      ink.paint(canvas, path, pen, alpha: alpha);
 
   /// How far into a filled piece's draw its interior starts to flood, and how
   /// far in its outline has been traced all the way round.
@@ -211,7 +211,7 @@ class IconPiece {
         return;
       }
     }
-    strokeAs(canvas, _stretch(from, to), pen, alpha: a, weight: weight);
+    ink.line(canvas, _stretch(from, to), pen, alpha: a, weight: weight);
   }
 
   Path _stretch(double from, double to) {
@@ -252,34 +252,6 @@ extension PieceInternals on IconPiece {
   /// How the piece is painted.
   Ink get ink => _ink;
 
-  /// Paints [shape], some version of this piece's outline, inked as the piece
-  /// is.
-  void paintAs(Canvas canvas, Path shape, Paint pen, {double alpha = 1}) {
-    final a = alpha * ink.opacity;
-    if (ink.fill) {
-      drawInk(canvas, shape, pen, style: PaintingStyle.fill, alpha: a);
-    }
-    if (ink.stroke) strokeAs(canvas, shape, pen, alpha: a);
-  }
-
-  /// Strokes [shape] with this piece's own line, [weight] scaling its width.
-  void strokeAs(
-    Canvas canvas,
-    Path shape,
-    Paint pen, {
-    double alpha = 1,
-    double weight = 1,
-  }) => drawInk(
-    canvas,
-    shape,
-    pen,
-    style: PaintingStyle.stroke,
-    alpha: alpha,
-    width: pen.strokeWidth * ink.weight * weight,
-    cap: ink.cap,
-    join: ink.join,
-  );
-
   /// Paints the piece as seen through [view], its line at constant width.
   void paintThrough(
     Canvas canvas,
@@ -292,7 +264,7 @@ extension PieceInternals on IconPiece {
     for (final c in contours) {
       c.curve.appendProjected(shape, view);
     }
-    paintAs(canvas, shape, pen, alpha: alpha);
+    ink.paint(canvas, shape, pen, alpha: alpha);
     if (edge > 0 && !ink.stroke) {
       drawInk(
         canvas,

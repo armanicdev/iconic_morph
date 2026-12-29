@@ -63,7 +63,7 @@ class IconicBlurSwap extends StatefulWidget {
   const IconicBlurSwap(
     this.icon, {
     super.key,
-    this.size = 24,
+    this.size,
     this.color,
     this.strokeWidth,
     this.duration = IconMotion.iconSwap,
@@ -77,10 +77,12 @@ class IconicBlurSwap extends StatefulWidget {
   /// The icon to show. Change it to swap.
   final String icon;
 
-  /// Width and height, in logical pixels.
-  final double size;
+  /// Width and height, in logical pixels, or null for the size the surrounding
+  /// [IconTheme] sets: 24, unless something says otherwise.
+  final double? size;
 
-  /// The colour the icon is tinted, or null for that of the surrounding text.
+  /// The colour the icon is tinted. Null takes it from what surrounds it: the
+  /// [IconTheme] or the [DefaultTextStyle], whichever is closer.
   final Color? color;
 
   /// Stroke width on a 24-unit box, or null for the width the SVG was drawn
@@ -202,6 +204,7 @@ class _IconicBlurSwapState extends State<IconicBlurSwap>
 
   @override
   Widget build(BuildContext context) => iconCanvas(
+    context,
     size: widget.size,
     label: widget.semanticLabel,
     painter: _BlurSwapPainter(

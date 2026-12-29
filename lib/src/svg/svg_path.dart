@@ -29,6 +29,9 @@ void parseSvgPathData(String? d, SvgPathSink sink) {
 /// Receiver for the normalized output of [parseSvgPathData]. Only these four
 /// commands are ever emitted; arcs and quadratics arrive as cubics.
 abstract class SvgPathSink {
+  /// Lets subclasses be const.
+  const SvgPathSink();
+
   /// Starts a new subpath at ([x], [y]).
   void moveTo(double x, double y);
 

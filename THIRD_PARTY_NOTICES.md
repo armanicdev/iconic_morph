@@ -1,8 +1,8 @@
 # Third-party notices
 
-`iconic_morph` vendors a modified SVG path-data reader
-(`lib/src/svg/svg_path.dart`) derived from the `path_parsing` package by
-Dan Field, used under the MIT license reproduced below.
+The SVG path reader in `lib/src/svg/svg_path.dart` follows the grammar and the arc
+normalization of the `path_parsing` package by Dan Field, itself a port of
+Chromium's SVG path parser. It is used under the MIT license reproduced below.
 
 ---
 

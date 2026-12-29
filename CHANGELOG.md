@@ -1,5 +1,137 @@
 # Changelog
 
+## 2.0.0
+
+**The same idea on a new engine.** Icons used to be turned into points along their
+lines. Now everything works on the curves the SVG drew, and SVG is read the way a
+browser reads it. Motion is smoother, most of it costs a fraction of what it did,
+and icons look like themselves: of 10,000 from 18 popular sets, 1.10.0 drew 64%
+visibly differently from Chromium, and this release 0.6%.
+
+### Upgrading
+
+Most code compiles and runs as it is. What to look at:
+
+- **Icons keep their own weight.** Each is drawn at the stroke width its SVG names,
+  with its caps and joins, where all of them used to be 2 units wide with round
+  ends. `strokeWidth: 2` brings that back.
+- **Silhouettes are filled.** A shape with no `fill` attribute is a solid one, as
+  SVG has it. It used to be drawn as an outline.
+- **Size and colour come from the `IconTheme` too**, so an icon in an
+  `IconButton`, a tab or a navigation bar looks as an `Icon` there would. The
+  colour of the text still counts wherever that is set closer by. `size` and
+  `strokeWidth` are nullable on every widget and painter, null being "whatever is
+  right here".
+- **Every icon is laid out on a 24-unit grid**, whatever its `viewBox`. Nothing
+  changes for icons drawn on 24 units. For any other, the anchors, distances and
+  widths you pass are now on that grid.
+- **`IconInboxRiffle` sheets rise back from below**, as its documentation always
+  said. A negative `rise` drops them from above, as before.
+- **Broken path data throws a `FormatException`** that says where, not a
+  `StateError`. An icon in a widget is reported the way a missing image is.
+- **Flutter 3.29 or newer.** The last release asked for Dart 3.10 and so, in
+  effect, for Flutter 3.38.
+
+And below the widgets:
+
+- `IconGeometry.pieces` are what moves: each line of an outline, and each figure of
+  a solid icon together with its holes. `heroTargetIndex`, `sourceIndex` and
+  `accentIndices` count those.
+- `MorphGeometry` has no `master`, `cum`, `samples` or public constructor any more.
+  Ask `pointAt`, `tangentAt` and `lTot` instead. `srcRest` and `flips` hold pieces.
+- `ShapeMorphGeometry.still`, `exits` and `enters` hold pieces too, and
+  `ShapeMorphPair` has no public constructor.
+- `Projector3D.matrixFor` and `projectInto` are gone, and with them the bundled
+  `Matrix4` and `Vector3`. `project` and `projectPolyline` are still there.
+- `samples` and `sampleStep` only decide which points your own code sees. Nothing
+  the package draws depends on them.
+- An effect that *implements* `IconEffect`, rather than extending it, needs a
+  `stillFrom`.
+
+Manifests baked by an earlier release still load, though a new bake carries more.
+
+### Added
+
+- **`IconicShapeMorph.toggle`** and **`IconicMorph.toggle`**: two icons and a
+  `bool`. They morph when it changes, turn round in mid-air when it changes back,
+  and never animate just for having appeared.
+- **SVG as icon sets write it**: every basic shape, groups, transforms, inline
+  styles, simple `<style>` rules, `<use>`, opacity, both fill rules, a width, caps
+  and joins for each shape, and any `viewBox`. Two-tone icons keep both tones.
+- **Solid icons take part in everything.** They are drawn on as an outline that
+  floods, turn in 3D without vanishing edge-on, and morph into outlines and back.
+- **Gaps that open.** When one icon is the other with an interruption in it, as a
+  crossed-out bell is, a shape morph leaves the outline where it is and opens the
+  gap (`ShapeMorphGap`).
+- SVG markup wherever an icon is asked for, and `IconicMorph.svg`, which the README
+  had been promising.
+- `onEnd` on `IconicAnimatedIcon`, `IconicMorph`, `IconicShapeMorph` and
+  `IconicBlurSwap`; `reverse` and `scrub` on `IconicShapeMorph`.
+- `IconGeometry.precache`, for icons that must be there on the first frame.
+- For effects of your own: `IconPiece`, `IconGeometry.paint` and `pen`,
+  `IconContour.pointAt`, `tangentAt`, `bounds` and `appendRange`,
+  `IconEffectEquality`, and `IconEffect.stillFrom` for a loop that acts and then
+  waits.
+- `IconMorphPlan.flightContained`, on by default, keeps a flight inside the icon's
+  box and out of knots. `IconTrace.glow` is the colour of the light.
+- `iconic_morph:bake` reads every path as it goes, names the icons it cannot read,
+  and then writes nothing, rather than a manifest with some of them missing.
+
+### Changed
+
+- A shape morph matches all the parts of two icons at once, so that they travel as
+  little as they can and the icon stays balanced on the way. A menu becomes a cross
+  out of its outer bars, not out of the middle one and a neighbour.
+- `IconicMorph` tries several lines and several ways across, and flies the one that
+  looks best, unless the plan says which.
+- `IconTrace` is one even comet where it was a string of beads, and dims the icon a
+  little when there is no brighter colour for it to turn.
+- `IconLineShrink` shortens a line without thinning it.
+- Changing an `IconicMorphHero` again during a morph turns it round, or carries on
+  from the nearer end. It used to jump.
+
+### Fixed
+
+- Two morphs in a row, or a slow asset, could leave an `IconicMorphHero` on the
+  wrong icon, cut a morph short, or throw.
+- `play()` before an icon had loaded was lost.
+- Rebuilding a parent restarted an animation whose effect was not `const`.
+- Some plays from a controller ignored reduced motion.
+- `strokeWidth` was dropped while an icon loaded, and when a hero came to rest.
+- `IconicMorphSequence` did not notice `autoplay` or `loop` changing.
+- `IconicBlurSwap` popped when it was changed half way, and flickered on the web.
+- Closed outlines wrung through themselves in a shape morph, and icons from sets of
+  different sizes came out at the wrong one.
+- The travelling line of a morph could swing out of the icon's box.
+- `IconDetailSpin` made an icon of a single part disappear.
+- Icons were cut off at the edges of their box, and sat to one side in a box that
+  was not square.
+- Many widgets asking for one icon at once each parsed it.
+- Hot reload kept showing the old version of an edited SVG.
+- An idle `IconBlink` kept the screen drawing at full rate between blinks. It now
+  asks for no frames at all until the next one.
+
+### Faster
+
+Microseconds of the UI thread to paint one icon for one frame, in a release build
+on a 2.1 GHz Xeon. The effects left out cost about what they did.
+
+| | 1.10.0 | 2.0.0 |
+| --- | ---: | ---: |
+| `IconicMorph` | 13.8 | 4.2 |
+| `IconicShapeMorph` | 9.2 | 3.8 |
+| `IconSpin3D` | 6.3 | 2.2 |
+| `IconTrimDraw` | 3.4 | 1.7 |
+| `IconDetailSpin` | 7.4 | 2.6 |
+| `IconGridPop` | 7.2 | 3.9 |
+| `IconBlink` | 2.3 | 1.0 |
+| `IconInboxRiffle` | 184 | 3.2 |
+| reading an SVG, once | 53 | 12 |
+
+The raster thread gains as well: 144 morphs on one screen take a software renderer
+5.4 ms a frame, where they took 17.3. Working out a morph takes longer than it did,
+70 to 100 µs instead of 25, spent once on finding a better one.
+
 ## 1.10.0
 
 **A blur cross-dissolve — the platform "replace" beat, for icons that are

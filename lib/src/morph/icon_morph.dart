@@ -40,7 +40,7 @@ class IconicMorph extends StatefulWidget {
     this.to, {
     super.key,
     this.plan = const IconMorphPlan(),
-    this.size = 24,
+    this.size,
     this.color,
     this.controller,
     this.autoplay = true,
@@ -52,7 +52,8 @@ class IconicMorph extends StatefulWidget {
     this.debugTangents = false,
     this.motionBlur = false,
     this.onEnd,
-  }) : _isToggle = false;
+  }) : assert(timeScale > 0, 'timeScale is how many times slower to play'),
+       _isToggle = false;
 
   /// An icon with two states: [off], and [on] while [isOn] is true. It morphs
   /// whenever that changes, and turns round in mid-air if it changes back.
@@ -70,14 +71,15 @@ class IconicMorph extends StatefulWidget {
     required String on,
     required bool isOn,
     this.plan = const IconMorphPlan(),
-    this.size = 24,
+    this.size,
     this.color,
     this.timeScale = 1,
     this.strokeWidth,
     this.semanticLabel,
     this.motionBlur = false,
     this.onEnd,
-  }) : from = off,
+  }) : assert(timeScale > 0, 'timeScale is how many times slower to play'),
+       from = off,
        to = on,
        reverse = !isOn,
        autoplay = false,
@@ -93,7 +95,7 @@ class IconicMorph extends StatefulWidget {
     this.to, {
     super.key,
     this.plan = const IconMorphPlan(),
-    this.size = 24,
+    this.size,
     this.color,
     this.controller,
     this.autoplay = true,
@@ -105,7 +107,8 @@ class IconicMorph extends StatefulWidget {
     this.debugTangents = false,
     this.motionBlur = false,
     this.onEnd,
-  }) : _isToggle = false;
+  }) : assert(timeScale > 0, 'timeScale is how many times slower to play'),
+       _isToggle = false;
 
   /// The icon to start from.
   final String from;
@@ -116,10 +119,12 @@ class IconicMorph extends StatefulWidget {
   /// How to get there.
   final IconMorphPlan plan;
 
-  /// Width and height, in logical pixels.
-  final double size;
+  /// Width and height, in logical pixels, or null for the size the surrounding
+  /// [IconTheme] sets: 24, unless something says otherwise.
+  final double? size;
 
-  /// The colour the icons are tinted, or null for that of the surrounding text.
+  /// The colour the icons are tinted. Null takes it from what surrounds them: the
+  /// [IconTheme] or the [DefaultTextStyle], whichever is closer.
   final Color? color;
 
   /// Plays the morph from outside. Stopping returns to the icon it starts from.
@@ -247,6 +252,7 @@ class _IconicMorphState extends State<IconicMorph>
     }
     final scrub = widget.scrub;
     return iconCanvas(
+      context,
       size: widget.size,
       label: widget.semanticLabel,
       painter: IconicMorphPainter(

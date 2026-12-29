@@ -1,0 +1,43 @@
+name: Publish
+
+# Pushing a tag such as v2.0.0 tests that version, publishes it to pub.dev and
+# makes a GitHub release of it.
+#
+# pub.dev has to be told to trust this repository first, which an admin of the
+# publisher does one time, with no password or token to store anywhere:
+#
+#   https://pub.dev/packages/iconic_morph/admin
+#   Automated publishing → Enable publishing from GitHub Actions
+#     Repository:  armanicdev/iconic_morph
+#     Tag pattern: v{{version}}
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: test
+    permissions:
+      id-token: write # what pub.dev accepts in place of a password
+    uses: dart-lang/setup-dart/.github/workflows/publish.yml@v1
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Release it with its part of the changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # A release shows every line break, so wrapped lines are joined up again.
+        run: |
+          awk -v version="${GITHUB_REF_NAME#v}" \
+            '/^## / { on = $2 == version; next } on' CHANGELOG.md |
+            perl -0pe 's/(?<=\S)\n *(?=[^\s|#-])/ /g' > notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md

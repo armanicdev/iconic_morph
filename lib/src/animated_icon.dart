@@ -4,7 +4,6 @@ import 'icon_canvas.dart';
 import 'icon_controller.dart';
 import 'icon_effect.dart';
 import 'icon_geometry.dart';
-import 'icon_image.dart';
 import 'playback.dart';
 
 /// An icon that plays an [IconEffect]: a 3D spin, a draw-on, a breathe.
@@ -23,7 +22,7 @@ class IconicAnimatedIcon extends StatefulWidget {
     this.asset, {
     super.key,
     required this.effect,
-    this.size = 24,
+    this.size,
     this.color,
     this.controller,
     this.autoplay = true,
@@ -31,7 +30,7 @@ class IconicAnimatedIcon extends StatefulWidget {
     this.strokeWidth,
     this.semanticLabel,
     this.onEnd,
-  });
+  }) : assert(timeScale > 0, 'timeScale is how many times slower to play');
 
   /// The icon: the path of an SVG asset, or SVG markup itself.
   final String asset;
@@ -40,10 +39,12 @@ class IconicAnimatedIcon extends StatefulWidget {
   /// is equal to the last changes nothing.
   final IconEffect effect;
 
-  /// Width and height, in logical pixels.
-  final double size;
+  /// Width and height, in logical pixels, or null for the size the surrounding
+  /// [IconTheme] sets: 24, unless something says otherwise.
+  final double? size;
 
-  /// The colour the icon is tinted, or null for that of the surrounding text.
+  /// The colour the icon is tinted. Null takes it from what surrounds it: the
+  /// [IconTheme] or the [DefaultTextStyle], whichever is closer.
   final Color? color;
 
   /// Plays and stops the effect from outside.
@@ -156,26 +157,20 @@ class _IconicAnimatedIconState extends State<IconicAnimatedIcon>
   @override
   Widget build(BuildContext context) {
     final geometry = _geometry;
-    final color = widget.color ?? ambientInk(context);
-    if (geometry == null) {
-      return IconImage.asset(
-        widget.asset,
-        size: widget.size,
-        color: color,
-        strokeWidth: widget.strokeWidth,
-        semanticLabel: widget.semanticLabel,
-      );
-    }
     return iconCanvas(
+      context,
       size: widget.size,
       label: widget.semanticLabel,
-      painter: IconEffectPainter(
-        effect: widget.effect,
-        geom: geometry,
-        color: color,
-        progress: clock,
-        strokeWidth: widget.strokeWidth,
-      ),
+      painter:
+          geometry == null
+              ? null
+              : IconEffectPainter(
+                effect: widget.effect,
+                geom: geometry,
+                color: widget.color ?? ambientInk(context),
+                progress: clock,
+                strokeWidth: widget.strokeWidth,
+              ),
     );
   }
 }

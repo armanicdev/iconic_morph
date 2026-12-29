@@ -1,0 +1,16 @@
+# What pub.dev need not carry. This file stands in for .gitignore there, so it
+# repeats what that says.
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec.lock
+*.iml
+.idea/
+.vscode/
+
+# The README shows these from GitHub.
+doc/media/effects.webp
+doc/media/travel.webp
+.github/

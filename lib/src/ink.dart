@@ -37,6 +37,33 @@ final class Ink {
   PathFillType get fillType =>
       evenOdd ? PathFillType.evenOdd : PathFillType.nonZero;
 
+  /// Paints [path] as this ink says, faded to [alpha], in the colour and at the
+  /// width of [pen].
+  void paint(Canvas canvas, Path path, Paint pen, {double alpha = 1}) {
+    final a = alpha * opacity;
+    if (fill) drawInk(canvas, path, pen, style: PaintingStyle.fill, alpha: a);
+    if (stroke) line(canvas, path, pen, alpha: a);
+  }
+
+  /// Strokes [path] with this ink's own pen, [weight] scaling its width. The
+  /// opacity is the caller's to apply.
+  void line(
+    Canvas canvas,
+    Path path,
+    Paint pen, {
+    double alpha = 1,
+    double weight = 1,
+  }) => drawInk(
+    canvas,
+    path,
+    pen,
+    style: PaintingStyle.stroke,
+    alpha: alpha,
+    width: pen.strokeWidth * this.weight * weight,
+    cap: cap,
+    join: join,
+  );
+
   @override
   bool operator ==(Object other) =>
       other is Ink &&

@@ -268,7 +268,7 @@ class ShapeMorphGap {
     final open = opens ? move / 0.65 : 1 - (move - 0.35) / 0.65;
     final shape = scratchPath();
     _line.appendAt(shape, open.clamp(0.0, 1.0));
-    whole.strokeAs(canvas, shape, pen, alpha: whole.opacity);
+    whole.ink.line(canvas, shape, pen, alpha: whole.opacity);
   }
 }
 
@@ -634,7 +634,7 @@ class IconicShapeMorph extends StatefulWidget {
     this.to, {
     super.key,
     this.spec = const ShapeMorphSpec(),
-    this.size = 24,
+    this.size,
     this.color,
     this.colorEnd,
     this.chromeColor,
@@ -660,7 +660,7 @@ class IconicShapeMorph extends StatefulWidget {
     required String on,
     required bool isOn,
     this.spec = const ShapeMorphSpec(),
-    this.size = 24,
+    this.size,
     this.color,
     this.colorEnd,
     this.chromeColor,
@@ -686,11 +686,12 @@ class IconicShapeMorph extends StatefulWidget {
   /// What becomes what, and with what feel.
   final ShapeMorphSpec spec;
 
-  /// Width and height, in logical pixels.
-  final double size;
+  /// Width and height, in logical pixels, or null for the size the surrounding
+  /// [IconTheme] sets: 24, unless something says otherwise.
+  final double? size;
 
-  /// Colour of the moving parts at the start, or null for that of the
-  /// surrounding text.
+  /// Colour of the moving parts at the start. Null takes it from what surrounds
+  /// the icon: the [IconTheme] or the [DefaultTextStyle], whichever is closer.
   final Color? color;
 
   /// Colour of the moving parts at the end, or null to keep [color].
@@ -823,6 +824,7 @@ class _IconicShapeMorphState extends State<IconicShapeMorph>
     }
     final scrub = widget.scrub;
     return iconCanvas(
+      context,
       size: widget.size,
       label: widget.semanticLabel,
       painter: ShapeMorphPainter(

@@ -403,13 +403,11 @@ _Node _parseMarkup(String s) {
 String _unescape(String value) =>
     value.replaceAllMapped(RegExp('&(#x?)?([0-9a-zA-Z]+);'), (m) {
       final body = m.group(2)!;
-      switch (m.group(1)) {
-        case '#':
-          final code = int.tryParse(body);
-          return code == null ? m.group(0)! : String.fromCharCode(code);
-        case '#x':
-          final code = int.tryParse(body, radix: 16);
-          return code == null ? m.group(0)! : String.fromCharCode(code);
+      if (m.group(1) case final numeric?) {
+        final code = int.tryParse(body, radix: numeric == '#x' ? 16 : 10);
+        return code == null || code > 0x10FFFF
+            ? m.group(0)!
+            : String.fromCharCode(code);
       }
       return const {
             'quot': '"',

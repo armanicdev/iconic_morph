@@ -1,145 +1,158 @@
 # iconic_morph
 
-**Path-level icon animation for Flutter**: morph one SVG icon into another, plus 3D constant-stroke spins, draw-on, trace, and idle loops, all drawn from your own SVGs.
+[![pub](https://img.shields.io/pub/v/iconic_morph.svg)](https://pub.dev/packages/iconic_morph)
+[![CI](https://github.com/armanicdev/iconic_morph/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/armanicdev/iconic_morph/actions/workflows/ci.yml)
 
-- 🪶 **Zero dependencies.** The SVG path parser and the 4x4 matrix math are vendored in-tree. `flutter pub get` pulls in nothing beyond the Flutter SDK, no Rive, no Lottie, no `flutter_svg`.
-- ✏️ **Real geometry, not frames.** Effects animate the icon's actual path (centerlines, arc-length), so a spin stays a crisp constant-width stroke edge-on instead of a thinning bitmap.
-- 🎯 **Bring your own icons.** An asset path, a raw SVG string, or a baked manifest. Three demo glyphs are bundled so it runs out of the box.
+**Your SVG icons, moving.** Morph one into another, turn it in 3D, draw it on, or
+keep it quietly alive.
+
+![Five icons turning on and off: a menu becomes a cross, a heart fills in, a bell is crossed out, a play button splits into a pause, a sun becomes a moon](doc/media/states.webp)
+
+- **Works with the icons you have.** Lucide, Tabler, Phosphor, Heroicons, Figma
+  exports: outlined, filled or two-toned, on a grid of any size.
+- **Drawn live from their curves.** No frames, no files to author, no blur at large
+  sizes. A line keeps its weight even edge-on in a 3D turn.
+- **Flutter and nothing else.** No Rive, no Lottie, no `flutter_svg`. Every
+  platform, WebAssembly included.
 
 > By [Armanic Studio](https://pub.dev/publishers/armanic.studio).
 
-## Install
+## Start here
 
-```yaml
-dependencies:
-  iconic_morph: ^1.10.0
+```bash
+flutter pub add iconic_morph
 ```
+
+Give it the two icons and say which one you want:
 
 ```dart
 import 'package:iconic_morph/iconic_morph.dart';
-```
 
-## Quick start
-
-```dart
-// Morph the bundled demo glyphs (works out of the box):
-IconicMorph(MorphIcons.user, MorphIcons.face);
-
-// A single icon, animated — a 3D unlock spin:
-IconicAnimatedIcon(MorphIcons.lock, effect: const IconSpin3D.unlock());
-
-// A static icon (no animation), stroked from its SVG path:
-IconImage.asset(MorphIcons.user, size: 32);
-```
-
-Colour follows the ambient `DefaultTextStyle` (like `currentColor`) unless you pass `color:`. So wrap your app in a `DefaultTextStyle`, or set it per-widget.
-
-### Bring your own SVG
-
-```dart
-// From your own asset path (declare it under `flutter: assets:` as usual):
-IconicMorph('assets/icons/menu.svg', 'assets/icons/close.svg');
-
-// Or straight from a raw SVG string — no asset needed:
-IconicMorph.svg(menuSvgString, closeSvgString);
-IconImage.svg('<svg viewBox="0 0 24 24">…</svg>', color: Colors.indigo);
-```
-
-## The effect catalog
-
-`IconicAnimatedIcon(asset, effect: …)` takes any of:
-
-| Effect | What it does |
-| --- | --- |
-| `IconSpin3D` / `.unlock()` / `.flipIn()` | constant-stroke 3D spin / unlock / flip-in |
-| `IconTrimDraw` | pen draws the glyph on |
-| `IconTrace` | a glow pulse runs along the centerline |
-| `IconBreathe` | gentle idle scale loop |
-| `IconBlink` | idle blink |
-| `IconConverge` | strokes assemble into place |
-| `IconWeightPulse` | stroke-weight emphasis pulse |
-| `IconDetailSpin` / `IconGridPop` / `IconLineShrink` / `IconShuffle` / `IconInboxRiffle` / `IconLockEngage` | misc. one-shots (press knocks, a riffle, a lock engage) |
-
-For a control that changes STATE between two unrelated glyphs, `IconicBlurSwap(icon)` plays a blur cross-dissolve when `icon` changes, the old glyph loses focus and slips away as the new one sharpens and springs in over the same centre (copy -> check, play -> pause). Neither a morph (no meaningless in-between shape) nor a cross-fade (no two ghosts). `BlurSwapFrame` exposes its timing law for hosts that paint their own glyphs.
-
-Compose them with `IconSequence([IconStep(...), …])`. Drive playback with an `IconicAnimatedIconController`, or declare per-icon defaults via `IconAnimations` + `IconAnimationProfile`. For multi-state morphs use `IconicMorphHero` / `IconicMorphSequence([a, b, c])`.
-
-All effects honour the OS reduce-motion setting (`IconMotion.reduced`) by snapping to their end state.
-
-## Two morphs: strangers fly, siblings become
-
-`IconicMorph` is the worm, for icons that share nothing. One real line of the source becomes a travelling worm (head launching along its own tangent, a tail catching up over a smooth flight), while the rest of the target draws itself on.
-
-`IconicShapeMorph` is the shape morph, for icons that are siblings. Any contour present in both icons is detected automatically and held perfectly still; the differing features are paired and point-lerped so a line physically bends from one shape into the other; anything unpaired pen-retracts out or draws on. Ink lerps with the geometry, the morphing shapes and the still chrome each take a begin -> end colour on the same eased clock.
-
-```dart
-// Auto: shared chrome stands still, closest features become each other.
-IconicShapeMorph('assets/icons/face-id.svg', 'assets/icons/face-id-check.svg')
-
-// Authored choreography + verdict colours:
-IconicShapeMorph(
-  'assets/icons/face-id.svg', 'assets/icons/face-id-alert.svg',
-  spec: const ShapeMorphSpec(pairs: [
-    (Offset(12, 10.5), Offset(12, 10)), // the nose becomes the "!" stem
-    (Offset(11, 16.3), Offset(12, 16)), // the smile becomes its dot
-  ]),
-  color: Color(0xFF0095E8), colorEnd: Color(0xFFDC2626), // mark -> red
-  chromeColorEnd: Color(0xFF6E737D), // frame -> secondary ink
+IconButton(
+  onPressed: () => setState(() => liked = !liked),
+  icon: IconicShapeMorph.toggle(
+    off: 'assets/icons/heart.svg',
+    on: 'assets/icons/heart_solid.svg',
+    isOn: liked,
+    colorEnd: Colors.pink,
+  ),
 )
 ```
 
-For a morph living inside a larger stateful glyph (several destinations, bespoke rest states), build a `ShapeMorphGeometry` per transition and drive a `ShapeMorphPainter` with your own controller.
+What the two have in common holds still, and the rest bends across. Tap again half
+way and it turns round in mid-air. Colour and size come from the button, as they
+would for an `Icon`.
 
-## Easing by feel
+Everywhere an icon is asked for you can give the path of an SVG asset or SVG
+markup itself. Three icons come with the package (`MorphIcons`), so you can try it
+before you have any of your own.
 
-The whole engine takes its velocity profiles from `IconicEase`: four curated profiles, named by feel, and every knob accepts any `Curve` of your own. As of 1.9.0 the vocabulary is total: every effect default speaks one of these names, so nothing in the library moves on an unnamed curve.
+## Which one do I want?
 
-| Profile | What it is | Feels like |
-| --- | --- | --- |
-| `IconicEase.glide` | symmetric ease-in-out | calm, a passive change nobody triggered |
-| `IconicEase.arrive` | deceleration-only ease-out | triggered detail, already moving at frame one, all settle |
-| `IconicEase.flight` | fast-launch ease-out | the worm's signature, leaves decisively, lands gently |
-| `IconicEase.snap` | critically-damped spring | platform-native, responds on the first frame, settles on an exponential tail |
+| You have | Use |
+| --- | --- |
+| two states of one thing: outline and solid, menu and close, bell and muted | `IconicShapeMorph.toggle` |
+| icons with little in common, and a story to tell | `IconicMorphHero`, `IconicMorph` |
+| two states that have nothing to do with each other: copy, copied | `IconicBlurSwap` |
+| one icon that should do something | `IconicAnimatedIcon` |
+| a list of icons to run through | `IconicMorphSequence` |
+| an icon that just stands there | `IconImage` |
 
-`snap` is an `IconicSpringCurve(omega, velocity)`: a real spring solution as a plain `Curve`, with genuine non-zero launch velocity (what cubics cannot give you). Keep `velocity < omega` and it is strictly monotone: no overshoot, the right law for stroke geometry.
+## One line travels
 
-```dart
-// The worm on a spring launch instead of its cubic:
-IconicMorph(a, b, plan: const IconMorphPlan(curve: IconicEase.snap))
+![A person, a face and a padlock turn into one another, as do a shield, a tick and a bell, and a heart, a house and a gear: each time one line of the old icon flies over and becomes part of the new one](doc/media/travel.webp)
 
-// A calm shape morph whose INK announces the verdict early:
-IconicShapeMorph(a, b, spec: const ShapeMorphSpec(
-  curve: IconicEase.glide, colorCurve: Curves.easeOutCubic))
-```
-
-Defaults: the worm rides `flight` (unchanged since 1.0), the shape morph rides `snap` at `IconMotion.shapeMorph` (460 ms).
-
-## Ink that lifts away (how a trim-path ends)
-
-A trim-path that animates length alone cannot vanish cleanly, a round-capped stroke shorter than its own width is a dot, so an un-draw ends on a fixed-size dot and then blinks out. The fix is an alpha dissolve: the ink retracts at its true weight, then fades. A transparent dot is simply not there.
-
-A trim has two ends and both fade: a draw-on that arrives at full opacity on its first frame pops into existence and only then draws, which is the same hard edge in reverse.
+A real line of the first icon lifts off, flies over and settles as a real line of
+the next, while everything else undraws and draws itself around it. Hand
+`IconicMorphHero` a different icon whenever you like:
 
 ```dart
-IconicMorph(MorphIcons.user, MorphIcons.face,
-  plan: const IconMorphPlan(
-    exitFade: 0.75,     // dissolve spans the last quarter of the timeline (1 = off)
-    assembleFade: 0.35, // fade in over the first third of each draw (0 = off)
-  ));
+IconicMorphHero(
+  switch (stage) {
+    Stage.account => 'assets/icons/user.svg',
+    Stage.verify => 'assets/icons/face.svg',
+    Stage.done => 'assets/icons/lock.svg',
+  },
+  size: 72,
+)
 ```
 
-Two timing details matter, and both are easy to get wrong:
+It is one element that never gets rebuilt from scratch, so it can sit above the
+pages of a flow and carry from each to the next. It can make an entrance
+(`intro`), stay alive at rest (`idle`) and react without changing
+(`actionEffect`).
 
-- **Where it ends.** At each contour's dot horizon, the moment its shrinking ink would stop reading as a line (`StrokeTaper.dotHorizon`), and nothing is drawn after that. A fade merely timed to the end of the exit still shows the dot at 30-70% alpha, because a stroke becomes one well before its length hits zero.
-- **How long it lasts.** `exitFade` is a fraction of the timeline, not of the exit's progress. Exit progress is smoothstepped, so "a quarter of the progress" lands where the smoothstep moves fastest and can be over in 43 ms, under three frames. A quarter of the timeline is 160 ms.
+Which line travels is chosen for you. When it matters, say so, with points on a
+24-unit box:
 
-**Why not thin the stroke instead?** Weight modulation is per-contour, and a staggered exit paints neighbours at different weights, so the glyph stops reading as one balanced drawing. The taper exists (`taperFloor`, `exitTaper`, `assembleTaper`: a pen lift and a nib press-down, plus a no-dot clamp) but is off by default; lower `taperFloor` below 1 to opt in.
+```dart
+// The shoulders become the smile.
+IconicMorph(
+  MorphIcons.user,
+  MorphIcons.face,
+  plan: const IconMorphPlan(heroAnchor: Offset(12, 16)),
+)
+```
 
-`StrokeTaper` is exported, so custom effects get the same law, note that `weighted()` returns `null` when the ink is gone, which means draw nothing (`strokeWidth = 0` is Skia's hairline mode, not invisibility).
+## One icon, doing something
 
-## Skip runtime SVG parsing (bake a manifest)
+![Eighteen effects side by side](doc/media/effects.webp)
 
-For production, parse your SVGs once at build time into a small JSON manifest and ship that instead of the SVGs:
+```dart
+IconicAnimatedIcon('assets/icons/lock.svg', effect: const IconSpin3D.unlock())
+```
+
+| Effect | What it does |
+| --- | --- |
+| `IconSpin3D` | a turn in depth; also `.unlock()`, `.flipIn()` and `.idleTilt()` |
+| `IconTrimDraw` | a pen draws it on, or erases it; or every line at once |
+| `IconTrace` | a comet of light runs along its lines; also `.idle()` |
+| `IconConverge` | its parts drift in and assemble |
+| `IconWeightPulse` | its lines thicken and settle; also `.heartbeat()` |
+| `IconBreathe`, `IconBlink` | keep it alive at rest |
+| `IconDetailSpin`, `IconGridPop`, `IconLineShrink`, `IconShuffle`, `IconInboxRiffle`, `IconLockEngage` | answer a press, each made for a kind of icon |
+| `IconSequence` | several of them, one after another |
+
+Play them when you want with a controller, which works for the morphs too:
+
+```dart
+final lock = IconicAnimatedIconController();
+
+IconicAnimatedIcon(
+  'assets/icons/lock.svg',
+  effect: const IconLockEngage(),
+  controller: lock,
+  autoplay: false,
+  onEnd: () => print('locked'),
+)
+
+lock.play();
+```
+
+To follow a slider, a scroll or a drag instead, hold a morph at a point with
+`scrub: 0.4`.
+
+## Your icons
+
+**What is understood.** Paths and every basic shape, groups and transforms,
+attributes, inline styles and simple `<style>` rules, `<use>`, opacity, both fill
+rules, and a line's own width, caps and joins. Any `viewBox`: icons are laid out on
+a 24-unit grid, so a 16 px icon can become one from a 256 px set. Held against
+Chromium's rendering of 10,000 icons from 18 popular sets, the median icon differs
+by 0.2% of its ink, and 99.4% of them by less than a tenth.
+
+**What is not.** An icon has one colour, the one you give it, at whatever opacity
+its parts have. Masks, clip paths, dashes, text and images are ignored.
+
+**Loading.** Markup is ready on the first frame, and an asset from the second time
+it is shown. To have assets ready the first time too:
+
+```dart
+await IconGeometry.precache(['assets/icons/menu.svg', 'assets/icons/close.svg']);
+```
+
+**Baking.** In an app with many icons you can read them all once, at build time,
+and ship one small file in place of the SVGs:
 
 ```bash
 dart run iconic_morph:bake assets/icons assets/icons.json
@@ -153,12 +166,99 @@ void main() {
 }
 ```
 
-Now every `IconicMorph` / `IconicAnimatedIcon` / `IconImage` reads geometry from the manifest, no runtime XML parse, and you don't have to bundle the raw SVGs. For full control, set `IconGeometry.resolver` yourself.
+The names you give your widgets stay the same. If your icons live somewhere else
+altogether, set `IconGeometry.resolver`.
 
-## Supported SVGs
+## Feel
 
-The parser is intentionally small. It reads flat `<path>` elements with a 0-origin, square `viewBox` (e.g. `viewBox="0 0 24 24"`), the shape of a typical icon export. It does not flatten `<g transform>`, `<rect>`/`<circle>` primitives, or `<style>` blocks. Stroke-vs-fill is detected from the `stroke` / `fill` attributes. Flatten such SVGs to `<path>`s first (most icon tools can).
+Every animation moves on one of four curves, named for how they feel. Each takes
+any `Curve` of yours instead.
+
+| Curve | How it moves | What for |
+| --- | --- | --- |
+| `IconicEase.glide` | speeds up, slows down | calm, for a change nobody asked for just now |
+| `IconicEase.arrive` | moving at once, then all settling | detail that answers a press |
+| `IconicEase.flight` | leaves decisively, lands gently | how a line travels |
+| `IconicEase.snap` | a spring with no overshoot | how a shape morphs, and how native controls move |
+
+```dart
+IconicMorph(a, b, plan: const IconMorphPlan(curve: IconicEase.snap))
+
+// What becomes what can be a design decision too.
+IconicShapeMorph(
+  'assets/icons/face.svg',
+  'assets/icons/face_alert.svg',
+  spec: const ShapeMorphSpec(pairs: [
+    (Offset(12, 10.5), Offset(12, 10)), // the nose becomes the stem of the "!"
+    (Offset(12, 16), Offset(12, 16)), //   and the smile its dot
+  ]),
+  colorEnd: const Color(0xFFDC2626),
+)
+```
+
+Lines never end on a dot. A round-capped stroke shorter than it is wide *is* a
+dot, so anything that draws itself on or off fades while it is still a line.
+`StrokeTaper` has the timing, for effects of your own.
+
+When the system asks for reduced motion, every widget here shows where the motion
+would have ended.
+
+## An effect of your own
+
+```dart
+import 'dart:math';
+
+class IconWobble extends IconEffect with IconEffectEquality {
+  const IconWobble({this.angle = 0.2});
+
+  final double angle; // radians
+
+  @override
+  Duration get duration => const Duration(milliseconds: 500);
+
+  @override
+  List<Object?> get props => [angle];
+
+  @override
+  void paint(Canvas canvas, Size size, IconGeometry geom, double t, Paint paint) {
+    for (final piece in geom.pieces) {
+      final c = piece.centroid;
+      canvas
+        ..save()
+        ..translate(c.dx, c.dy)
+        ..rotate(angle * sin(t * pi * 4) * (1 - t))
+        ..translate(-c.dx, -c.dy);
+      piece.paint(canvas, paint);
+      canvas.restore();
+    }
+  }
+}
+```
+
+An icon comes apart into `pieces`: each line of an outline, each figure of a solid
+one together with its holes. `contours` go further, down to the point and
+direction at any distance along a curve. To paint with a clock of your own,
+`IconEffectPainter`, `IconicMorphPainter` and `ShapeMorphPainter` are ordinary
+`CustomPainter`s.
+
+## What it costs
+
+On a 2.1 GHz server core, painting one animated icon takes the UI thread 1 to 7 µs
+of the 8,300 it has for a frame at 120 Hz. Reading an SVG takes about 10 µs, and
+working out a morph 5 to 100, once. Only the icon's own layer repaints, no widget
+rebuilds, and an idle blink asks for no frames at all until the next one.
+
+[`example/tool/benchmark.dart`](example/tool/benchmark.dart) measures it on your
+own device.
+
+## From 1.x
+
+Most code runs unchanged, and looks better: icons are drawn at the weight they
+were designed with, and filled ones are filled. The
+[changelog](CHANGELOG.md#200) lists what to look at.
 
 ## License
 
-[MIT](LICENSE) © Armanic Studio. The SVG path reader (`lib/src/svg/svg_path.dart`) derives from Dan Field's `path_parsing` (MIT, see `THIRD_PARTY_NOTICES.md`).
+[MIT](LICENSE) © Armanic Studio. The grammar of the SVG path reader follows Dan
+Field's `path_parsing`; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,0 +1,8 @@
+# Made by `flutter create .` for whoever wants to run this.
+/android/
+/ios/
+/linux/
+/macos/
+/web/
+/windows/
+.metadata
