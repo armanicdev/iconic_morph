@@ -6,13 +6,14 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import '../icon_contour.dart';
+import 'shape_blend.dart';
 import 'shape_figure.dart';
 
 /// Parts of one icon and of another that have most of their ink in the same place,
 /// such as an outline and its solid form, a padlock and what it looks like open, or a
 /// bell and what a slash leaves of it.
 final class Kin {
-  Kin._(this._pens);
+  Kin._(this._pens, this._middles);
 
   /// The parts of the first icon, and of the second.
   final List<IconPiece> goes = <IconPiece>[], comes = <IconPiece>[];
@@ -20,12 +21,16 @@ final class Kin {
   /// How wide the lines of either icon are.
   final (double, double) _pens;
 
+  /// The lines whose middle is closer to the edges of the solids in the other icon
+  /// than their own edge is, and how much of it is there.
+  final Map<IconPiece, double> _middles;
+
   /// What there is of the kind among [sources] and [targets], whose lines are [pens]
   /// units wide.
   ///
-  /// A solid counts in with what it has [least] of the edges in common with, one's
-  /// part and the other's taken together. Two lines that [belong] together do so
-  /// however little they have.
+  /// Two solids have to have [least] of their edges in common, one's part and the
+  /// other's taken together. Two lines that [belong] together are kin however little
+  /// they have.
   static List<Kin> among(
     List<IconPiece> sources,
     List<IconPiece> targets,
@@ -34,52 +39,60 @@ final class Kin {
     required Set<(IconPiece, IconPiece)> belong,
   }) {
     final n = sources.length, m = targets.length;
-    final group = List<int>.generate(n + m, (i) => i);
-    int root(int i) => group[i] == i ? i : group[i] = root(group[i]);
-    void join(int i, int j) => group[root(i)] = root(n + j);
-
-    // How much of the edge of each line lies on that of each of the other icon.
-    final there = <Float64List>[for (final _ in sources) Float64List(m)];
-    final back = <Float64List>[for (final _ in targets) Float64List(n)];
+    final ties = _Ties(n, m);
+    final outer = <IconPiece, double>{}, middle = <IconPiece, double>{};
+    final maybe = <(int, int)>[];
     for (var i = 0; i < n; i++) {
       for (var j = 0; j < m; j++) {
         final a = sources[i], b = targets[j];
-        final areLines = !a.ink.fill && !b.ink.fill;
-        if (belong.contains((a, b))) join(i, j);
+        if (belong.contains((a, b))) ties.join(i, j);
         if (!_mayBeKin(a, b, pens)) continue;
         final p = InkMap.of(a, pens.$1), q = InkMap.of(b, pens.$2);
-        final e = p.edgeSharedWith(q), f = q.edgeSharedWith(p);
-        if (areLines) {
-          there[i][j] = e;
-          back[j][i] = f;
-        } else if (e + f > least ||
-            p.sharedWith(q) > 0.5 * math.min(p.area, q.area)) {
-          join(i, j);
+        if (a.ink.fill == b.ink.fill) {
+          final there = p.edgeSharedWith(q), back = q.edgeSharedWith(p);
+          if (!a.ink.fill) {
+            ties.lay(i, j, there, back);
+          } else if (there + back > least ||
+              p.sharedWith(q) > 0.5 * math.min(p.area, q.area)) {
+            ties.join(i, j);
+          }
+          continue;
+        }
+        final (line, solid) = a.ink.fill ? (b, a) : (a, b);
+        final seam = a.ink.fill ? _Seam(line, q, p) : _Seam(line, p, q);
+        a.ink.fill
+            ? ties.lay(i, j, seam.ofSolid, seam.ofLine)
+            : ties.lay(i, j, seam.ofLine, seam.ofSolid);
+        outer[line] = (outer[line] ?? 0) + seam.outer;
+        middle[line] = (middle[line] ?? 0) + seam.middle;
+        if (seam.isTight) {
+          ties.join(i, j);
+        } else if (seam.within > 0.5) {
+          maybe.add((i, j));
         }
       }
     }
-    // Lines are never far from one another. For them to be kin, one has to lie on the
-    // other, or on several that the other icon has in its place.
-    void joinLines(List<Float64List> shares, void Function(int, int) join) {
-      for (final (i, row) in shares.indexed) {
-        if (row.fold(0.0, (sum, share) => sum + share) < 0.7) continue;
-        for (final (j, share) in row.indexed) {
-          if (share > 0.2) join(i, j);
-        }
-      }
+    // What a solid has most of is swallowed up by it, unless it is a mark and the
+    // solid has another one cut out across it. That is no line's edge.
+    for (final (i, j) in maybe) {
+      final known = sources[i].ink.fill ? ties.there[i] : ties.back[j];
+      if (_Ties.sum(known) > 0.9) ties.join(i, j);
     }
+    ties.joinWhatLiesOnOthers();
 
-    joinLines(there, join);
-    joinLines(back, (j, i) => join(i, j));
-
+    middle.removeWhere((line, share) => share <= outer[line]!);
     final found = <int, Kin>{};
     for (var i = 0; i < n + m; i++) {
-      final kin = found[root(i)] ??= Kin._(pens);
+      final kin = found[ties.root(i)] ??= Kin._(pens, middle);
       i < n ? kin.goes.add(sources[i]) : kin.comes.add(targets[i - n]);
     }
     return <Kin>[
       for (final kin in found.values)
-        if (kin.goes.isNotEmpty && kin.comes.isNotEmpty && kin._isClose) kin,
+        if (kin.goes.isNotEmpty &&
+            kin.comes.isNotEmpty &&
+            kin._isClose &&
+            !kin._isDash(sources, targets))
+          kin,
     ];
   }
 
@@ -128,10 +141,29 @@ final class Kin {
   late final InkMap _after = InkMap.ofAll(comes, _pens.$2);
   late final InkMap _both = _before & _after;
 
-  /// How much of their edges the two share, one's part and the other's taken
-  /// together. For an outline and its solid form it is about one and a half.
-  late final double _edges =
-      _before.edgeSharedWith(_after) + _after.edgeSharedWith(_before);
+  /// How much of its edges either of the two shares with the other.
+  late final (double, double) _edgesOfEach = () {
+    (double, double) between(InkMap a, InkMap b) => (
+      a.edgeSharedWith(b),
+      b.edgeSharedWith(a),
+    );
+    final edges = between(_before, _after);
+    if (!goes.followedBy(comes).any(_middles.containsKey)) return edges;
+    InkMap thin(List<IconPiece> parts, double pen) => parts
+        .map(
+          (part) =>
+              _middles.containsKey(part)
+                  ? InkMap.middleOf(part)
+                  : InkMap.of(part, pen),
+        )
+        .reduce((a, b) => a | b);
+    final middles = between(thin(goes, _pens.$1), thin(comes, _pens.$2));
+    return middles.$1 + middles.$2 > edges.$1 + edges.$2 ? middles : edges;
+  }();
+
+  /// The two taken together. For an outline and its solid form it is about one and a
+  /// half.
+  late final double _edges = _edgesOfEach.$1 + _edgesOfEach.$2;
 
   /// Whether they have enough in common for one to be a state of the other.
   bool get _isClose {
@@ -141,6 +173,28 @@ final class Kin {
     // What has other edges may yet be the same, only bolder or sharper.
     return both > 0.6 * math.min(a, b) &&
         (_edges > 0.7 || both > 0.6 * (a + b - both));
+  }
+
+  /// Whether one is but a dash to the other, which has nothing to do with it. That is so
+  /// if it only touches that, or if there is something much more like that in the dash's
+  /// own icon, out of [sources] or [targets].
+  bool _isDash(List<IconPiece> sources, List<IconPiece> targets) {
+    final a = _before.area, b = _after.area, both = _both.area, isFirst = a > b;
+    final share = isFirst ? _edgesOfEach.$1 : _edgesOfEach.$2;
+    if (share > 0.15 || both > 0.15 * math.max(a, b)) return false;
+    if (both < 0.5 * math.min(a, b)) return true;
+    final (wholes, dashes, all) =
+        isFirst ? (goes, comes, targets) : (comes, goes, sources);
+    bool isLike(IconPiece a, IconPiece b) =>
+        a.ink.fill == b.ink.fill &&
+        a.outline.isClosed == b.outline.isClosed &&
+        Figure.of(a).isBuiltLike(Figure.of(b)) &&
+        PieceMatcher.unlike(a.length, b.length) < 1.2;
+    return all.any(
+      (other) =>
+          !dashes.contains(other) &&
+          wholes.any((whole) => isLike(whole, other)),
+    );
   }
 
   /// Whether there are both lines and solids among them. Neither has anything in the
@@ -164,7 +218,8 @@ final class Kin {
   /// ink half way.
   ///
   /// There is no bending a ring into one that a slash has cut open. What is the same
-  /// in both would be gone on the way, only to come back.
+  /// in both would be gone on the way, only to come back. And a detail that is new in
+  /// the middle of a shape would grow out of a wall, as a blot.
   bool isMessy(InkMap half) {
     final both = _both.area, apart = _before.area + _after.area - 2 * both;
     final lost = (_both - half).area, stray = (half - (_before | _after)).area;
@@ -172,43 +227,146 @@ final class Kin {
       // A knob that slides takes a bite out of what it slides on, but no more than
       // half of what it changes there. And without a hole, there is no knob.
       final slides = Figure.of(goes.single).holes.isNotEmpty;
-      return lost > 0.1 * both && lost > 0.6 * apart ||
-          _edges > 1 && lost > 0.3 * both && !slides;
+      if (lost > 0.1 * both && lost > 0.6 * apart) return true;
+      if (_edges <= 1) return false;
+      if (lost > 0.3 * both && !slides) return true;
+      // Nothing slides where one has all that the other has.
+      final isMore = both > 0.95 * math.min(_before.area, _after.area);
+      return stray > math.max((isMore ? 0.2 : 0.35) * both, 0.65 * apart);
     }
     // The more alike the two are, the less of a detour there is reason for.
     return _edges > 1
         ? lost > 0.06 * both || lost + stray > 0.3 * both
         : lost > 0.2 * both ||
-            lost + stray > math.max(0.15 * both, 0.75 * apart);
+            lost + stray > math.max(0.15 * both, 0.5 * apart);
   }
+
+  /// Whether [part] is a line that is the edge of a solid in the other icon. All it
+  /// has to do is to become a hair.
+  bool isEdge(IconPiece part) => (_middles[part] ?? 0) > 0.7;
 
   /// Whether the second is a solid that comes up over the first, as it does over the
   /// lines of an icon that is drawn in those.
-  bool get fillsIn => _covers(_after, _before);
+  bool get fillsIn => _covers(_after, _before, goes, _pens.$1);
 
   /// The same the other way round.
-  bool get empties => _covers(_before, _after);
+  bool get empties => _covers(_before, _after, comes, _pens.$2);
 
-  bool _covers(InkMap solid, InkMap part) =>
-      solid.area > 1.25 * part.area && _both.area > 0.95 * part.area;
+  bool _covers(InkMap solid, InkMap whole, List<IconPiece> parts, double pen) {
+    if (solid.area <= 1.25 * whole.area) return false;
+    final inner = parts.where((part) => !isEdge(part));
+    if (inner.isEmpty) return true;
+    final ink = InkMap.ofAll(inner, pen);
+    return ink.sharedWith(solid) > 0.95 * ink.area;
+  }
 
   /// Each part with the one on the other side that it has the most in common with.
-  List<(IconPiece, IconPiece)> get couples {
+  Set<(IconPiece, IconPiece)> get couples {
     double shared(IconPiece a, IconPiece b) =>
         InkMap.of(a, _pens.$1).sharedWith(InkMap.of(b, _pens.$2));
-    final found = <(IconPiece, IconPiece)>[
+    return <(IconPiece, IconPiece)>{
       for (final a in goes)
         (a, comes.reduce((b, c) => shared(a, c) > shared(a, b) ? c : b)),
-    ];
-    for (final b in comes) {
-      if (found.any((couple) => identical(couple.$2, b))) continue;
-      found.add((
-        goes.reduce((a, c) => shared(c, b) > shared(a, b) ? c : a),
-        b,
-      ));
-    }
-    return found;
+      for (final b in comes)
+        (goes.reduce((a, c) => shared(c, b) > shared(a, b) ? c : a), b),
+    };
   }
+}
+
+/// Which of the parts of two icons belong together.
+final class _Ties {
+  _Ties(this._n, int m)
+    : _group = List<int>.generate(_n + m, (i) => i),
+      there = <Float64List>[for (var i = 0; i < _n; i++) Float64List(m)],
+      back = <Float64List>[for (var j = 0; j < m; j++) Float64List(_n)];
+
+  final int _n;
+
+  /// For each part of both, one after the other, one that it belongs to.
+  final List<int> _group;
+
+  /// How much of the edge of each part of the first icon lies on that of each of the
+  /// second, and the other way round.
+  final List<Float64List> there, back;
+
+  /// The part that stands for all of those that the [i]th belongs to.
+  int root(int i) => _group[i] == i ? i : _group[i] = root(_group[i]);
+
+  void join(int i, int j) => _group[root(i)] = root(_n + j);
+
+  void lay(int i, int j, double here, double other) {
+    there[i][j] = here;
+    back[j][i] = other;
+  }
+
+  static double sum(Float64List shares) =>
+      shares.fold(0, (sum, share) => sum + share);
+
+  /// Lines are never far from one another. For them to be kin, one has to lie on the
+  /// other, or on several that the other icon has in its place.
+  void joinWhatLiesOnOthers() {
+    void joinAll(List<Float64List> shares, void Function(int, int) join) {
+      for (final (i, row) in shares.indexed) {
+        if (sum(row) < 0.7) continue;
+        for (final (j, share) in row.indexed) {
+          if (share > 0.2) join(i, j);
+        }
+      }
+    }
+
+    joinAll(there, join);
+    joinAll(back, (j, i) => join(i, j));
+  }
+}
+
+/// How a line of one icon lies along a solid of the other.
+///
+/// Some sets draw the solid form of an outline over its outer edge, and others fill
+/// the very same path.
+final class _Seam {
+  factory _Seam(IconPiece line, InkMap ink, InkMap solid) {
+    final hair = InkMap.middleOf(line);
+    final shared = ink.sharedWith(solid);
+    return _Seam._(
+      // The inner edge is somewhere in the solid.
+      outer: 2 * ink.edgeSharedWith(solid),
+      onOuter: solid.edgeSharedWith(ink),
+      middle: hair.edgeSharedWith(solid),
+      onMiddle: solid.edgeSharedWith(hair),
+      within: shared / ink.area,
+      covers: shared / solid.area,
+    );
+  }
+
+  _Seam._({
+    required this.outer,
+    required this.middle,
+    required this.within,
+    required double onOuter,
+    required double onMiddle,
+    required double covers,
+  }) : ofSolid = math.max(onOuter, onMiddle),
+       isTight =
+           outer / 2 + onOuter > 0.7 ||
+           middle + onMiddle > 0.7 ||
+           within > 0.9 ||
+           covers > 0.5 ||
+           // A mark that is cut out of the solid, or a line that mostly is not.
+           math.max(outer, middle) > 0.6 && (within < 0.1 || within > 0.5);
+
+  /// How much of the outer edge of the line, and of its middle, is the edge of the
+  /// solid.
+  final double outer, middle;
+  double get ofLine => math.max(outer, middle);
+
+  /// How much of the edge of the solid it accounts for.
+  final double ofSolid;
+
+  /// How much of its ink the solid has.
+  final double within;
+
+  /// Whether that is enough for the one to be a form of the other, or a part of it.
+  final bool isTight;
 }
 
 /// Where a drawing has ink, for telling how much of it another has as well.
@@ -251,11 +409,19 @@ final class InkMap {
   factory InkMap.of(IconPiece part, double pen) =>
       _made[part] ??= _read(part, pen);
 
+  /// A [line] as thin as a hair, so that all it has is the edge of what it goes
+  /// round.
+  factory InkMap.middleOf(IconPiece line) =>
+      _middles[line] ??= InkMap.along(_linesOf(line), 0.1, StrokeCap.butt);
+
+  static List<(Float64List, bool)> _linesOf(IconPiece part) =>
+      <(Float64List, bool)>[
+        for (final c in part.contours) (c.curve.flattened(0.1), c.isClosed),
+      ];
+
   static InkMap _read(IconPiece part, double pen) {
     final ink = part.ink;
-    final lines = <(Float64List, bool)>[
-      for (final c in part.contours) (c.curve.flattened(0.1), c.isClosed),
-    ];
+    final lines = _linesOf(part);
     InkMap solid() =>
         InkMap.within(lines.map((l) => l.$1), evenOdd: ink.evenOdd);
     InkMap drawn() => InkMap.along(lines, pen * ink.weight, ink.cap);
@@ -268,6 +434,7 @@ final class InkMap {
       parts.map((part) => InkMap.of(part, pen)).reduce((a, b) => a | b);
 
   static final Expando<InkMap> _made = Expando<InkMap>('InkMap');
+  static final Expando<InkMap> _middles = Expando<InkMap>('InkMap');
 
   final _Lines _across, _down;
 

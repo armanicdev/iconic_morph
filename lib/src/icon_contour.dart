@@ -259,10 +259,24 @@ extension ContourInternals on IconContour {
         .._cumLength = _cumLength?.map((l) => l * k).toList();
 }
 
+/// The inks of [a] and [b] for a line that is on its way from the one to the other.
+///
+/// One that has no corners leaves it to the other what they look like. They would
+/// turn into something on the way that neither has.
+(Ink, Ink) inksBetween(IconPiece a, IconPiece b) {
+  final p = a.ink, q = b.ink;
+  if (!p.stroke || !q.stroke || p.join == q.join) return (p, q);
+  if (!b._hasCorners) return (p, q.withJoin(p.join));
+  if (!a._hasCorners) return (p.withJoin(q.join), q);
+  return (p, q);
+}
+
 /// The workings of a piece.
 extension PieceInternals on IconPiece {
   /// How the piece is painted.
   Ink get ink => _ink;
+
+  bool get _hasCorners => contours.any((c) => c.curve.hasCorners);
 
   /// What it is a piece of: the same object for all of a shape's.
   Object get shape => _shape ?? this;

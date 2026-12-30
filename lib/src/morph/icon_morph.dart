@@ -443,12 +443,13 @@ class IconicMorphPainter extends CustomPainter {
       _pen.maskFilter = blurOf(_blurMax * 4 * t * (1 - t), scale);
     }
     final (tail, head) = _reach(t);
+    final (before, after) = geom.inks;
     drawLineBetween(
       canvas,
       geom.viewBox,
       _pen,
-      source.ink,
-      target.ink,
+      before,
+      after,
       t,
       (path) => geom.route.appendRange(path, tail, head),
       alpha: source.opacity + (target.opacity - source.opacity) * t,

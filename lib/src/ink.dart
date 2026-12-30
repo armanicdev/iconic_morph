@@ -48,32 +48,31 @@ final class Ink {
       StrokeJoin.miter => StrokeCap.square,
       StrokeJoin.bevel => StrokeCap.butt,
     };
-    return cap == fitting
-        ? this
-        : Ink(
-          fill: fill,
-          stroke: stroke,
-          evenOdd: evenOdd,
-          weight: weight,
-          opacity: opacity,
-          cap: fitting,
-          join: join,
-        );
+    return _with(fitting, join);
   }
 
   /// This ink for a line that has no corners, until it becomes something that does.
   ///
   /// Those begin as the turn at its end, and have to look like that, or they would
   /// show at once.
-  Ink get forBar => Ink(
-    fill: fill,
-    stroke: stroke,
-    evenOdd: evenOdd,
-    weight: weight,
-    opacity: opacity,
-    cap: cap,
-    join: cap == StrokeCap.round ? StrokeJoin.round : StrokeJoin.bevel,
-  );
+  Ink get forBar =>
+      withJoin(cap == StrokeCap.round ? StrokeJoin.round : StrokeJoin.bevel);
+
+  /// This ink with other corners.
+  Ink withJoin(StrokeJoin join) => _with(cap, join);
+
+  Ink _with(StrokeCap cap, StrokeJoin join) =>
+      cap == this.cap && join == this.join
+          ? this
+          : Ink(
+            fill: fill,
+            stroke: stroke,
+            evenOdd: evenOdd,
+            weight: weight,
+            opacity: opacity,
+            cap: cap,
+            join: join,
+          );
 
   /// Paints [path] as this ink says, faded to [alpha], in the colour and at the
   /// width of [pen].
@@ -172,6 +171,22 @@ void drawAsOne(
     mayBeBlurred ? _fadingBlur(color.a) : _fading(color.a),
   );
   draw(color.withValues(alpha: 1));
+  canvas.restore();
+}
+
+/// The same for a part that [draw] draws with [pen], at full strength, among those of
+/// an icon. It comes out [alpha] as strong.
+void drawPartAsOne(
+  Canvas canvas,
+  double box,
+  Paint pen,
+  double alpha,
+  void Function() draw,
+) {
+  _putDown(canvas, pen);
+  canvas.saveLayer(_roomFor(box), _fading(alpha));
+  draw();
+  _putDown(canvas, pen);
   canvas.restore();
 }
 

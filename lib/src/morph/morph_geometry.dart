@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 
 import '../icon_contour.dart';
 import '../icon_geometry.dart';
+import '../ink.dart';
 import '../polybezier.dart';
 import 'flight.dart';
 import 'likeness.dart';
@@ -386,6 +387,9 @@ extension MorphGeometryInternals on MorphGeometry {
   /// The travelling line's whole path.
   Polybezier get route => _trip.route;
 
+  /// How it is inked at either end.
+  (Ink, Ink) get inks => _trip.inks;
+
   /// Paints what stays where it is, at the moment [t], when what moves is [move] of
   /// the way.
   void paintStill(Canvas canvas, Paint pen, double t, double move) =>
@@ -432,6 +436,8 @@ final class _Trip {
             if (flight?.curve case final curve?) curve,
             targetLine,
           ]);
+
+  late final (Ink, Ink) inks = inksBetween(source, target);
 
   /// How far along the [route] the line leaves the source, and joins the target.
   double get leaves => sourceLine.length;

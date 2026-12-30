@@ -398,6 +398,17 @@ final class LineGaps {
   /// seam.
   final List<_Span> _kept;
 
+  /// The widest gap there is between two stretches. What an end is short of counts for
+  /// less, for so it is where the line is only another size.
+  double get widest {
+    final before = _kept.first.from, after = _whole.length - _kept.last.to;
+    var most = _whole.isClosed ? before + after : math.max(before, after) / 4;
+    for (var i = 1; i < _kept.length; i++) {
+      most = math.max(most, _kept[i].from - _kept[i - 1].to);
+    }
+    return most;
+  }
+
   /// How each of them becomes the part itself, where that is drawn a hair
   /// differently.
   late final List<LineBlend>? _eases =
@@ -591,9 +602,14 @@ final class PieceMatcher {
   List<(int, int)> match() {
     final n = from.length, m = to.length;
     if (n == 0 || m == 0) return const <(int, int)>[];
-    final cost = <List<double>>[
-      for (final a in from) <double>[for (final b in to) _travel(a, b)],
-    ];
+    final ends = <Float64List>[for (final b in to) _pointsOf(b)];
+    final cost = <Float64List>[for (final _ in from) Float64List(m)];
+    for (var i = 0; i < n; i++) {
+      final points = _pointsOf(from[i]);
+      for (var j = 0; j < m; j++) {
+        cost[i][j] = _travel(from[i], points, to[j], ends[j]);
+      }
+    }
     final partner = assign(cost);
 
     // Optimal for travel. If one side has parts to spare, trading a used one
@@ -612,10 +628,13 @@ final class PieceMatcher {
   }
 
   /// Improves [partner], which leaves some of [pieces] unused.
+  ///
+  /// It only ever trades one for its like: a bar of a menu for another. Anything else in
+  /// its place would be a mistake, however well it kept the balance.
   static void _balance(
     List<IconPiece> pieces,
     List<int> partner,
-    List<List<double>> cost,
+    List<Float64List> cost,
   ) {
     final middle = _middle(pieces);
     final n = pieces.length;
@@ -639,7 +658,7 @@ final class PieceMatcher {
               cost[k][j] +
               math.sqrt(tiltX * tiltX + tiltY * tiltY) -
               math.sqrt(tx * tx + ty * ty);
-          if (gain <= 1e-6) continue;
+          if (gain <= 1e-6 || !_isSame(pieces[i], pieces[k])) continue;
           partner[k] = j;
           partner[i] = -1;
           tiltX = tx;
@@ -661,34 +680,66 @@ final class PieceMatcher {
     return length > 0 ? sum / length : pieces.first.centroid;
   }
 
-  /// Roughly how far a point of [a] has to go to reach [b], with a little
-  /// added for each way the two are different kinds of thing.
-  double _travel(IconPiece a, IconPiece b) {
-    const n = 8, around = 16;
+  /// How many steps apart the points are that [_travel] goes by, one after the other
+  /// to the end of a line or round a ring. A power of two.
+  static const int _around = 16;
+
+  static Float64List _pointsOf(IconPiece piece) =>
+      _points[piece] ??= piece.outline.curve.roughSample(_around + 1);
+
+  static final Expando<Float64List> _points = Expando<Float64List>(
+    'PieceMatcher',
+  );
+
+  /// Roughly how far a point of [a], which goes through [ps], has to go to reach
+  /// [b], which goes through [qs], with a little added for each way the two are
+  /// different kinds of thing.
+  static double _travel(
+    IconPiece a,
+    Float64List ps,
+    IconPiece b,
+    Float64List qs,
+  ) => math.sqrt(_squaredTravel(a, ps, b, qs)) + _unlike(a, b);
+
+  static double _unlike(IconPiece a, IconPiece b) =>
+      unlike(a.length, b.length) +
+      (a.outline.isClosed == b.outline.isClosed ? 0 : 1.5) +
+      (a.isFill == b.isFill ? 0 : 1);
+
+  /// Whether [a] is much the same as [b], wherever the two are.
+  static bool _isSame(IconPiece a, IconPiece b) {
+    // What there is to travel for all of it is only the way from here to there.
+    final way = (a.centroid - b.centroid).distanceSquared;
+    final all = _squaredTravel(a, _pointsOf(a), b, _pointsOf(b));
+    return math.sqrt(math.max(0, all - way)) + _unlike(a, b) < 1.5;
+  }
+
+  static double _squaredTravel(
+    IconPiece a,
+    Float64List ps,
+    IconPiece b,
+    Float64List qs,
+  ) {
     final p = a.outline.curve, q = b.outline.curve;
-    final ps = _samples[a] ??= p.roughSample(around + 1);
-    final qs = _samples[b] ??= q.roughSample(around + 1);
+    final isRing = p.isClosed, meetsRing = q.isClosed && !isRing;
     var best = double.infinity;
     // A ring may meet its partner starting anywhere; a line only at its ends.
-    final starts = p.isClosed || q.isClosed ? around : 1;
+    final starts = isRing || meetsRing ? _around : 1;
     for (var way = 0; way < 2; way++) {
       for (var k = 0; k < starts; k++) {
         var sum = 0.0;
-        for (var i = 0; i <= n && sum < best; i++) {
-          final along = i * around ~/ n;
-          final turned = way == 0 ? along : around - along;
-          final u = p.isClosed ? (along + k) % around : along;
-          final v = q.isClosed && !p.isClosed ? (turned + k) % around : turned;
-          final dx = ps[2 * u] - qs[2 * v], dy = ps[2 * u + 1] - qs[2 * v + 1];
+        // Every other point tells enough.
+        for (var i = 0; i <= _around && sum < best; i += 2) {
+          final j = way == 0 ? i : _around - i;
+          final u = 2 * (isRing ? (i + k) & (_around - 1) : i);
+          final v = 2 * (meetsRing ? (j + k) & (_around - 1) : j);
+          final dx = ps[u] - qs[v], dy = ps[u + 1] - qs[v + 1];
           sum += dx * dx + dy * dy;
         }
         if (sum < best) best = sum;
       }
     }
-    return math.sqrt(best / (n + 1)) +
-        unlike(p.length, q.length) +
-        (p.isClosed == q.isClosed ? 0 : 1.5) +
-        (a.isFill == b.isFill ? 0 : 1);
+    return best / (_around / 2 + 1);
   }
 
   /// What it costs two lines to be of the lengths [a] and [b]. Like should become
@@ -697,13 +748,9 @@ final class PieceMatcher {
   static double unlike(double a, double b) =>
       2.5 * (math.log(a + 1) - math.log(b + 1)).abs();
 
-  static final Expando<Float64List> _samples = Expando<Float64List>(
-    'PieceMatcher',
-  );
-
-  static List<List<double>> _transpose(List<List<double>> c) => <List<double>>[
+  static List<Float64List> _transpose(List<Float64List> c) => <Float64List>[
     for (var j = 0; j < c.first.length; j++)
-      <double>[for (final row in c) row[j]],
+      Float64List.fromList(<double>[for (final row in c) row[j]]),
   ];
 
   static List<int> _invert(List<int> partner, int length) {
@@ -716,11 +763,11 @@ final class PieceMatcher {
 
   /// How many ways there may be to match two lists before one is as good as
   /// another. The work of finding the best goes with the cube of what is in them.
-  static const int crowd = 100000;
+  static const int crowd = 1600;
 
   /// For each row of [cost] the column that makes the total least, or -1 where
   /// there are not enough to go round.
-  static List<int> assign(List<List<double>> cost) {
+  static List<int> assign(List<Float64List> cost) {
     final n = cost.length;
     if (n == 0 || cost.first.isEmpty) return List<int>.filled(n, -1);
     if (n * cost.first.length > crowd) {
@@ -739,23 +786,25 @@ final class PieceMatcher {
   }
 
   /// The Hungarian method, for no more rows than columns.
-  static List<int> _assign(List<List<double>> cost) {
+  static List<int> _assign(List<Float64List> cost) {
     final n = cost.length, m = cost.first.length;
-    final u = List<double>.filled(n + 1, 0), v = List<double>.filled(m + 1, 0);
+    final u = Float64List(n + 1), v = Float64List(m + 1);
     final row = List<int>.filled(m + 1, 0), way = List<int>.filled(m + 1, 0);
+    final least = Float64List(m + 1);
+    final seen = List<bool>.filled(m + 1, false);
     for (var i = 1; i <= n; i++) {
       row[0] = i;
       var j0 = 0;
-      final least = List<double>.filled(m + 1, double.infinity);
-      final seen = List<bool>.filled(m + 1, false);
+      least.fillRange(0, m + 1, double.infinity);
+      seen.fillRange(0, m + 1, false);
       do {
         seen[j0] = true;
-        final i0 = row[j0];
+        final i0 = row[j0], costs = cost[i0 - 1];
         var delta = double.infinity;
         var j1 = 0;
         for (var j = 1; j <= m; j++) {
           if (seen[j]) continue;
-          final reduced = cost[i0 - 1][j - 1] - u[i0] - v[j];
+          final reduced = costs[j - 1] - u[i0] - v[j];
           if (reduced < least[j]) {
             least[j] = reduced;
             way[j] = j0;

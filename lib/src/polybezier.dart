@@ -739,6 +739,32 @@ final class Polybezier {
     return Polybezier._(out, flags, false);
   }
 
+  /// Whether it turns on the spot anywhere but at its ends.
+  late final bool hasCorners = () {
+    for (var k = isClosed ? 0 : 1; k < segments; k++) {
+      final before = k == 0 ? segments - 1 : k - 1;
+      final (ax, ay) = _heading(before, atEnd: true);
+      final (bx, by) = _heading(k, atEnd: false);
+      final a = ax * ax + ay * ay, b = bx * bx + by * by;
+      // Ten degrees.
+      if (ax * bx + ay * by < 0.985 * math.sqrt(a * b)) return true;
+    }
+    return false;
+  }();
+
+  /// Which way segment [k] sets off, or arrives.
+  (double, double) _heading(int k, {required bool atEnd}) {
+    // A handle may sit on its own end point. The next one along gives the way.
+    for (var i = 1; i < 3; i++) {
+      final from = 6 * k + (atEnd ? 6 - 2 * i : 0);
+      final to = 6 * k + (atEnd ? 6 : 2 * i);
+      final dx = xy[to] - xy[from], dy = xy[to + 1] - xy[from + 1];
+      if (dx * dx + dy * dy > 1e-9) return (dx, dy);
+    }
+    final i = 6 * k;
+    return (xy[i + 6] - xy[i], xy[i + 7] - xy[i + 1]);
+  }
+
   /// Twice the area enclosed, positive when the contour runs clockwise on
   /// screen (y down). An open contour counts as closed by a straight edge.
   double get doubleArea {

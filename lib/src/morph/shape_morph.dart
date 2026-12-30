@@ -20,6 +20,7 @@ import '../stroke_taper.dart';
 import 'likeness.dart';
 import 'morph_cache.dart';
 import 'shape_blend.dart';
+import 'shape_copy.dart';
 import 'shape_figure.dart';
 import 'shape_ink.dart';
 
@@ -59,12 +60,14 @@ class ShapeMorphSpec {
   /// Whether to pair up everything [pairs] leaves over. If not, that leaves and
   /// arrives on its own.
   ///
-  /// Like is matched with like, so that parts travel as little as possible and the
-  /// icon stays balanced as they do. What has most of its ink in the same place in
-  /// both icons does not travel at all. An outline fills in, or empties, where it is.
-  /// One that is only interrupted in the other icon, to let a slash through, opens a
-  /// gap. And of a solid that is cut or opened, such as a bell that is muted or a
-  /// padlock, only what is different fades.
+  /// Like is matched with like, so that parts travel as little as possible. An icon
+  /// that is in the other as a whole, as a heart is in a heart with a circle around it,
+  /// only changes its size.
+  ///
+  /// What has most of its ink in the same place in both icons does not travel at all.
+  /// An outline fills in, or empties, where it is. One that is only interrupted in the
+  /// other icon, to let a slash through, opens a gap. And where one solid is another
+  /// with a piece cut out of it, or a detail more, only that fades.
   final bool autoPair;
 
   /// How many points [ShapeMorphPair.from] and [ShapeMorphPair.to] report. The
@@ -74,6 +77,9 @@ class ShapeMorphSpec {
   /// How far apart two parts may lie, in viewBox units, and still count as the
   /// same part, which then holds still, or eases over that distance. It is too
   /// little to mistake one feature for another.
+  ///
+  /// What a slash leaves of an outline may be up to six times as far from it, though no
+  /// further than a unit and a half. Some sets draw it a little smaller.
   final double stillTolerance;
 
   /// The share of the clock by which parts with no partner are gone.
@@ -137,16 +143,23 @@ class ShapeMorphPair {
        _holes = holes,
        _rule = rule,
        _swells = swells,
+       _isEdge = false,
        _change = _Change.bends;
 
   /// Two parts of which nothing moves.
-  ShapeMorphPair._still(this.source, this.target, this._samples, this._change)
-    : _lines = const <LineBlend>[],
-      _closing = const <LineBlend>[],
-      _opening = const <LineBlend>[],
-      _holes = const <LineBlend>[],
-      _rule = PathFillType.nonZero,
-      _swells = false;
+  ShapeMorphPair._still(
+    this.source,
+    this.target,
+    this._samples,
+    this._change, {
+    bool isEdge = false,
+  }) : _isEdge = isEdge,
+       _lines = const <LineBlend>[],
+       _closing = const <LineBlend>[],
+       _opening = const <LineBlend>[],
+       _holes = const <LineBlend>[],
+       _rule = PathFillType.nonZero,
+       _swells = false;
 
   factory ShapeMorphPair._between(IconPiece a, IconPiece b, int samples) {
     if (!a.ink.fill && !b.ink.fill) {
@@ -168,13 +181,13 @@ class ShapeMorphPair {
     final lines = <LineBlend>[between(from.edge, to.edge)];
     final closing = <LineBlend>[], opening = <LineBlend>[];
     void match(List<Polybezier> here, List<Polybezier> there) {
-      final partner = PieceMatcher.assign(<List<double>>[
+      final partner = PieceMatcher.assign(<Float64List>[
         for (final c in here)
-          <double>[
+          Float64List.fromList(<double>[
             for (final d in there)
               (from.carry(c.centroid, to) - d.centroid).distance +
                   PieceMatcher.unlike(c.length, d.length),
-          ],
+          ]),
       ]);
       // What has no partner closes, or opens, in its place in the shape and goes
       // along with that.
@@ -241,12 +254,21 @@ class ShapeMorphPair {
 
   final _Change _change;
 
+  /// Whether one is a line and the other the solid it is the edge of.
+  final bool _isEdge;
+
   /// Whether a single straight line becomes a solid, or the other way round.
   late final bool _isBar = () {
     if (source.ink.fill == target.ink.fill) return false;
     final line = (source.ink.fill ? target : source).outline;
     return !line.isClosed && line.curve.segments == 1;
   }();
+
+  /// How the line is drawn on the way from the one to the other.
+  late final (Ink, Ink) _inks =
+      _isBar
+          ? (source.ink.forBar, target.ink.forBar)
+          : inksBetween(source, target);
 
   late final LineBlend _outline =
       _lines.isEmpty
@@ -283,16 +305,35 @@ class ShapeMorphPair {
 
     final a = source.ink, b = target.ink;
     final u = move.clamp(0.0, 1.0);
-    double mix(double from, double to) => from + (to - from) * u;
+    final opacity = a.opacity + (b.opacity - a.opacity) * u;
+    if (opacity < 1 && (a.fill || b.fill) && (a.stroke || b.stroke)) {
+      // The half of the line that is on the shape would show.
+      return drawPartAsOne(
+        canvas,
+        IconGeometry.grid,
+        pen,
+        opacity,
+        () => _draw(canvas, pen, move, 1),
+      );
+    }
+    _draw(canvas, pen, move, opacity);
+  }
+
+  /// Paints it on the way, in ink that is as strong as [opacity] says.
+  void _draw(Canvas canvas, Paint pen, double move, double opacity) {
+    final a = source.ink, b = target.ink;
+    final u = move.clamp(0.0, 1.0);
 
     // A fill floods in or drains out as an outline becomes a solid, while the
     // stroke it no longer needs thins away.
-    final solid = switch ((a.fill, b.fill)) {
-      (false, false) => 0.0,
-      (true, false) when !_swells => a.opacity * _flooded(1 - u),
-      (false, true) when !_swells => b.opacity * _flooded(u),
-      _ => mix(a.opacity, b.opacity),
-    };
+    final solid =
+        opacity *
+        switch ((a.fill, b.fill)) {
+          (false, false) => 0,
+          (true, false) when !_swells => _flooded(1 - u),
+          (false, true) when !_swells => _flooded(u),
+          _ => 1,
+        };
     if (solid > 0 && _lots.isNotEmpty) {
       drawCut(
         canvas,
@@ -321,29 +362,33 @@ class ShapeMorphPair {
         canvas,
         IconGeometry.grid,
         pen,
-        _isBar ? a.forBar : a,
-        _isBar ? b.forBar : b,
+        _inks.$1,
+        _inks.$2,
         u,
         (path) {
           for (final line in lines) {
             line.appendAt(path, move);
           }
         },
-        alpha: mix(a.opacity, b.opacity),
+        alpha: opacity,
         width: pen.strokeWidth * weight,
       );
     }
 
-    stroke(_lines, mix(before, after));
+    stroke(_lines, before + (after - before) * u);
     // Drawn at full weight, what is still no more than a point would be a dot.
-    stroke(_closing, mix(before, 0));
-    stroke(_opening, mix(0, after));
+    stroke(_closing, before * (1 - u));
+    stroke(_opening, after * u);
   }
 
   /// By when a solid that comes up in an outline is all there.
   static const double _full = 0.7;
 
   static double _flooded(double u) => math.min(1, u / _full);
+
+  /// The ink there is when all of [pairs] are half way.
+  static InkMap _inkOf(List<ShapeMorphPair> pairs, (double, double) pens) =>
+      pairs.map((pair) => pair._halfWay(pens)).reduce((a, b) => a | b);
 
   /// The ink there is half way from a solid to another, or from a line to another,
   /// the lines at either end being [pens] units wide.
@@ -360,11 +405,25 @@ class ShapeMorphPair {
       lines.map((line) => line.halfWay),
       evenOdd: _rule == PathFillType.evenOdd,
     );
-    return _holes.isEmpty
-        ? within(_lines.followedBy(_closing).followedBy(_opening))
-        : _holes
-            .map((hole) => within(<LineBlend>[hole]))
-            .fold(within(_lines.take(1)), (ink, hole) => ink - hole);
+    final all = _lines.followedBy(_closing).followedBy(_opening);
+    final solid =
+        _holes.isEmpty
+            ? within(all)
+            : _holes
+                .map((hole) => within(<LineBlend>[hole]))
+                .fold(within(_lines.take(1)), (ink, hole) => ink - hole);
+    final width =
+        ((a.stroke ? pens.$1 * a.weight : 0) +
+            (b.stroke ? pens.$2 * b.weight : 0)) /
+        2;
+    return width == 0
+        ? solid
+        : solid |
+            InkMap.along(
+              all.map((line) => (line.halfWay, true)),
+              width,
+              StrokeCap.butt,
+            );
   }
 }
 
@@ -385,9 +444,28 @@ enum _Change {
 
 /// The parts of which nothing moves, but which turn into others where they are.
 final class _Dissolve {
-  _Dissolve(this.change, Iterable<ShapeMorphPair> pairs)
-    : _goes = _drawnAs(pairs.map((pair) => pair.source).toSet()),
-      _comes = _drawnAs(pairs.map((pair) => pair.target).toSet());
+  _Dissolve._(this.change, this._goes, this._comes, this._thins, this._swells);
+
+  factory _Dissolve(_Change change, Iterable<ShapeMorphPair> pairs) {
+    bool isEdge(IconPiece part) =>
+        !part.ink.fill &&
+        pairs
+            .where(
+              (p) => identical(p.source, part) || identical(p.target, part),
+            )
+            .every((pair) => pair._isEdge);
+    List<(Ink, Path)> drawn(Set<IconPiece> parts, {required bool edges}) =>
+        _drawnAs(parts.where((part) => isEdge(part) == edges));
+    final goes = pairs.map((pair) => pair.source).toSet();
+    final comes = pairs.map((pair) => pair.target).toSet();
+    return _Dissolve._(
+      change,
+      drawn(goes, edges: false),
+      drawn(comes, edges: false),
+      drawn(goes, edges: true),
+      drawn(comes, edges: true),
+    );
+  }
 
   /// What there is of each kind among [pairs].
   static List<_Dissolve> among(List<ShapeMorphPair> pairs) => <_Dissolve>[
@@ -399,6 +477,15 @@ final class _Dissolve {
 
   final _Change change;
   final List<(Ink, Path)> _goes, _comes;
+
+  /// The lines that are the edge of a solid. They thin away as it comes up, or are
+  /// there before it has gone.
+  final List<(Ink, Path)> _thins, _swells;
+
+  late final Iterable<(Ink, Path)> _all = _goes
+      .followedBy(_comes)
+      .followedBy(_thins)
+      .followedBy(_swells);
 
   /// [parts] in as few drawings as show them the way they are in their icon. Lines
   /// of one ink are one, or the soft edges of two would show where they meet, and
@@ -422,18 +509,30 @@ final class _Dissolve {
   }
 
   /// What all of it takes up on the canvas, but for the width of the lines.
-  late final Rect _box = _goes
-      .followedBy(_comes)
+  late final Rect _box = _all
       .map((drawing) => drawing.$2.getBounds())
       .reduce((a, b) => a.expandToInclude(b));
 
   /// The heaviest line in it, to that of the icon.
-  late final double _heaviest = _goes
-      .followedBy(_comes)
+  late final double _heaviest = _all
       .map((drawing) => drawing.$1.stroke ? drawing.$1.weight : 0.0)
       .reduce(math.max);
 
+  /// Kin are all as strong as each other.
+  late final double _opacity = _all.first.$1.opacity;
+
   void paint(Canvas canvas, Paint pen, double move) {
+    if (_opacity == 1) return _draw(canvas, pen, move);
+    drawPartAsOne(
+      canvas,
+      IconGeometry.grid,
+      pen,
+      _opacity,
+      () => _draw(canvas, pen, move),
+    );
+  }
+
+  void _draw(Canvas canvas, Paint pen, double move) {
     final there = switch (change) {
       _Change.fillsIn => ShapeMorphPair._flooded(move),
       _Change.empties => 1 - ShapeMorphPair._flooded(1 - move),
@@ -441,20 +540,37 @@ final class _Dissolve {
     };
     void draw(List<(Ink, Path)> parts, double alpha) {
       for (final (ink, path) in parts) {
-        ink.paint(canvas, path, pen, alpha: alpha);
+        ink.paint(canvas, path, pen, alpha: alpha / _opacity);
       }
     }
 
-    if (there <= 0) return draw(_goes, 1);
-    if (there >= 1) return draw(_comes, 1);
-    dissolve(
-      canvas,
-      // However sharp its corners, a line reaches no further than twice its width.
-      _box.inflate(1 + 2 * _heaviest * pen.strokeWidth),
-      pen,
-      comes: () => draw(_comes, there),
-      goes: () => draw(_goes, 1 - there),
-    );
+    if (there <= 0) {
+      draw(_goes, 1);
+    } else if (there >= 1) {
+      draw(_comes, 1);
+    } else {
+      dissolve(
+        canvas,
+        // However sharp its corners, a line reaches no further than twice its width.
+        _box.inflate(1 + 2 * _heaviest * pen.strokeWidth),
+        pen,
+        comes: () => draw(_comes, there),
+        goes: () => draw(_goes, 1 - there),
+      );
+    }
+    void edge(List<(Ink, Path)> lines, double weight) {
+      for (final (ink, path) in lines) {
+        ink.line(
+          canvas,
+          pen,
+          (line) => line.addPath(path, Offset.zero),
+          weight: weight,
+        );
+      }
+    }
+
+    edge(_thins, 1 - move);
+    edge(_swells, move);
   }
 }
 
@@ -517,11 +633,8 @@ final class CommonGround {
     final planner = _Planner(from, to, const ShapeMorphSpec());
     but.forEach(planner.sources.remove);
     but.forEach(planner.targets.remove);
-    if (!planner.isCrowd) {
-      planner
-        .._findStill()
-        .._findRemains();
-    }
+    planner._findStill();
+    if (!planner._isCrowd) planner._findRemains();
     return planner.common;
   }
 
@@ -573,34 +686,38 @@ final class _Planner {
   final List<ShapeMorphGap> _gaps = <ShapeMorphGap>[];
   final List<ShapeMorphPair> _pairs = <ShapeMorphPair>[];
 
-  /// Every part of the one is weighed up against every part of the other. No icon has
-  /// so many that this would take long, and if one does, any will do.
-  late final bool isCrowd =
-      sources.length * targets.length > PieceMatcher.crowd;
+  /// Every part of the one is weighed up against every part of the other. Hardly any
+  /// icon has so many left that this would take long, and if one does, any will do.
+  bool get _isCrowd => sources.length * targets.length > PieceMatcher.crowd;
+
+  /// The same for telling whether they are alike, which takes next to nothing for each.
+  static const int _multitude = 100000;
 
   CommonGround get common =>
       CommonGround._(_still, _shifts, _gaps, sources, targets);
 
   ShapeMorphGeometry plan() {
-    if (!isCrowd) _findStill();
+    _findStill();
     for (final (a, b) in spec.pairs) {
       if (sources.isEmpty || targets.isEmpty) break;
       _pair(_nearest(sources, a), _nearest(targets, b));
     }
-    if (spec.autoPair && isCrowd) {
+    if (spec.autoPair && _isCrowd) {
       while (sources.isNotEmpty && targets.isNotEmpty) {
         _pair(sources.first, targets.first);
       }
     } else if (spec.autoPair) {
+      // Three parts are no coincidence. With fewer there may be something better.
+      _findCopy(3);
       _findRemains();
-      _findKin(0.7);
+      final all = sources.followedBy(targets);
+      if (all.any((part) => part.ink.fill)) _findKin(0.7, isLast: false);
       // Of an outline that is divided up, each compartment may be a solid in the other
       // icon. That has less in common with it than all of them together.
-      if (sources.followedBy(targets).any((part) => part.ink.fill)) {
-        _findKin(0.4);
-      }
+      _findKin(0.4);
       // Better a line that is not all accounted for than none.
       _findGaps(spec.stillTolerance, 1 / 8, inFull: false);
+      _findCopy(1);
       final a = List<IconPiece>.of(sources), b = List<IconPiece>.of(targets);
       for (final (i, j) in PieceMatcher(a, b).match()) {
         _pair(a[i], b[j]);
@@ -609,14 +726,27 @@ final class _Planner {
     return ShapeMorphGeometry._(common, pairs: _pairs, from: from, to: to);
   }
 
+  /// Finds what is left of one icon in the other as a whole, if it is there at another
+  /// size or in another place, and that is [least] parts or more.
+  void _findCopy(int least) {
+    final found = IconCopy.find(sources, targets);
+    if (found.length < least) return;
+    for (final (a, b) in found) {
+      _pair(a, b);
+    }
+  }
+
   /// Finds the lines that one icon has only a stretch or two of.
   ///
   /// That may be anything that lies on the line, but for a dash, which may well have
   /// nothing to do with it. Some sets draw it a little smaller than the whole. Then it
-  /// takes more of it to tell.
+  /// takes more of it to tell, and a gap that is wider than it is off. Without one it
+  /// is only the same line at another size, and may as well bend.
   void _findRemains() {
-    _findGaps(spec.stillTolerance, 1 / 8);
-    _findGaps(6 * spec.stillTolerance, 1 / 2);
+    final near = spec.stillTolerance;
+    _findGaps(near, 1 / 8);
+    final far = math.min(6 * near, 1.5);
+    if (far > near) _findGaps(far, 1 / 2, gap: far);
   }
 
   final Map<(IconPiece, IconPiece), ShapeMorphPair> _bent =
@@ -635,6 +765,7 @@ final class _Planner {
 
   /// Finds what is the same in both.
   void _findStill() => sources.removeWhere((a) {
+    if (sources.length * targets.length > _multitude) return false;
     var likest = Likeness.none;
     var at = 0;
     for (var i = 0; i < targets.length; i++) {
@@ -651,8 +782,14 @@ final class _Planner {
   });
 
   /// Finds the lines of one icon that the other has the remains of. These come to the
-  /// share [least] of the line, and lie within [tolerance] of it.
-  void _findGaps(double tolerance, double least, {bool inFull = true}) {
+  /// share [least] of the line, lie within [tolerance] of it, and leave a [gap] of so
+  /// much between them.
+  void _findGaps(
+    double tolerance,
+    double least, {
+    double gap = 0,
+    bool inFull = true,
+  }) {
     for (final opens in const <bool>[true, false]) {
       final (wholes, parts) = opens ? (sources, targets) : (targets, sources);
       final (pen, partPen) = opens ? _pens : (_pens.$2, _pens.$1);
@@ -678,6 +815,7 @@ final class _Planner {
         );
         if (found == null) return false;
         final (line, curves) = found;
+        if (line.widest < gap) return false;
         final remains = <IconPiece>[
           for (final part in maybe)
             if (curves.contains(part.outline.curve)) part,
@@ -711,7 +849,7 @@ final class _Planner {
 
   /// Finds what has most of its ink in the same place in both. A solid is taken for a
   /// part of it that has [least] of the edges in common with another.
-  void _findKin(double least) {
+  void _findKin(double least, {bool isLast = true}) {
     for (final kin in Kin.among(
       sources,
       targets,
@@ -720,35 +858,48 @@ final class _Planner {
       belong: _belong,
     )) {
       final goes = kin.goes, comes = kin.comes;
-      if (_mayBend.any(
-        (other) =>
-            listEquals(other.goes, goes) && listEquals(other.comes, comes),
-      )) {
-        continue;
-      }
-      InkMap half() => PieceMatcher(goes, comes)
-          .match()
-          .map((pair) => _bend(goes[pair.$1], comes[pair.$2])._halfWay(_pens))
-          .reduce((a, b) => a | b);
-      if (kin.isMixed || kin.isMessy(half())) {
-        final change =
-            kin.fillsIn
-                ? _Change.fillsIn
-                : kin.empties
-                ? _Change.empties
-                : _Change.dissolves;
-        for (final (a, b) in kin.couples) {
-          _take(ShapeMorphPair._still(a, b, spec.samples, change));
-        }
-      } else if (kin.isOne) {
-        _pair(goes.single, comes.single);
+      late final there = <ShapeMorphPair>[
+        for (final (i, j) in PieceMatcher(goes, comes).match())
+          _bend(goes[i], comes[j]),
+      ];
+      // The way back is not always the same way, and what is a mess on the one is none
+      // to be seen on the other.
+      late final back = <ShapeMorphPair>[
+        for (final (i, j) in PieceMatcher(comes, goes).match())
+          ShapeMorphPair._between(comes[i], goes[j], spec.samples),
+      ];
+      final isFine =
+          _mayBend.any(
+            (other) =>
+                listEquals(other.goes, goes) && listEquals(other.comes, comes),
+          ) ||
+          !kin.isMixed &&
+              !kin.isMessy(ShapeMorphPair._inkOf(there, _pens)) &&
+              !kin.isMessy(ShapeMorphPair._inkOf(back, (_pens.$2, _pens.$1)));
+      if (!isFine) {
+        _dissolve(kin);
+      } else if (isLast || kin.isOne) {
+        there.forEach(_take);
       } else {
         _mayBend.add(kin);
       }
     }
   }
 
-  /// Kin that nothing is wrong with, and that may yet be matched otherwise.
+  void _dissolve(Kin kin) {
+    final change =
+        kin.fillsIn
+            ? _Change.fillsIn
+            : kin.empties
+            ? _Change.empties
+            : _Change.dissolves;
+    for (final (a, b) in kin.couples) {
+      final isEdge = a.ink.fill != b.ink.fill && kin.isEdge(a.ink.fill ? b : a);
+      _take(ShapeMorphPair._still(a, b, spec.samples, change, isEdge: isEdge));
+    }
+  }
+
+  /// Kin that nothing is wrong with, but that there may be more of.
   final List<Kin> _mayBend = <Kin>[];
 
   static IconPiece _nearest(List<IconPiece> pieces, Offset anchor) =>
@@ -760,8 +911,6 @@ final class _Planner {
                 : a,
       );
 }
-
-/// How much two parts have in common, from the least to the most.
 
 /// A shape morph worked out: what holds still, what becomes what, what leaves
 /// and what arrives. That happens once for a pair of icons and a spec, however

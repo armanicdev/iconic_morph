@@ -28,7 +28,8 @@ What moves it:
   still, where a gap opens, what fills in or fades, what becomes what. The matching
   and the blending are in `morph/shape_blend.dart`. `morph/likeness.dart` tells
   whether two parts are the same, `morph/shape_ink.dart` how much they have in common,
-  and `morph/shape_figure.dart` takes a solid apart into its edge and its holes. What
+  and `morph/shape_copy.dart` whether one icon is in the other as a whole, at another
+  size. `morph/shape_figure.dart` takes a solid apart into its edge and its holes. What
   two icons share, its `CommonGround`, stays where it is in the other morph as well.
 - **`playback.dart`** decides when anything starts, rests, turns round or stops,
   once, for every widget. The widgets only say what that looks like.
@@ -46,7 +47,8 @@ What moves it:
   not.
 - Whatever is translucent is faded as a whole (`drawAsOne` in `ink.dart`), and no
   line shows through another. Nor does anything jump: where there is nothing between
-  two things, one dissolves into the other (`dissolve`).
+  two things, one dissolves into the other (`dissolve`). Only a mitred corner that
+  folds up on the way still loses its spike at once, as strokes do.
 - While painting, a curve is asked with `at`, and not with `transform`, whose answers
   go up in steps.
 - Tests measure how much ink lands where. There are no golden images to go stale

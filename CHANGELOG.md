@@ -91,13 +91,16 @@ And below the widgets:
   an artboard left behind the icon does not cover it.
 - **Solid icons take part in everything.** They are drawn on as an outline that
   floods, turn in 3D without vanishing edge-on, and morph into outlines and back.
-- **What two icons share stays where it is**, however their files put it. The circle
-  round a tick does not move while the tick becomes a cross. A line that is
-  interrupted to let a slash through opens a gap (`ShapeMorphGap`), and the shackle of
-  a padlock lifts by its end. That goes for both morphs: what is left bends, slides,
-  leaves or arrives in the one, and travels in the other. In a shape morph an outline
-  also fills in where it is when the other icon is its solid form, and where a solid is
-  cut or opened, like a bell that is muted, only the difference fades.
+- **What two icons share stays where it is.** The circle round a tick does not move
+  while the tick becomes a cross. A line that is interrupted to let a slash through
+  opens a gap (`ShapeMorphGap`), and the shackle of a padlock lifts by its end. That
+  goes for both morphs: what is left bends, slides, leaves or arrives in the one, and
+  travels in the other.
+- **A shape morph knows a thing when it sees it again.** An outline fills in where it
+  is when the other icon is its solid form. Where a solid has only been cut or opened,
+  or has got a detail more, no more than that fades. And a heart that comes back in a
+  circle changes its size, and nothing else about it, while the circle draws itself
+  around it.
 - SVG markup wherever an icon is asked for, and `IconicMorph.svg`, which the README
   had been promising.
 - `onEnd` on `IconicAnimatedIcon`, `IconicMorph`, `IconicShapeMorph` and
@@ -118,9 +121,10 @@ And below the widgets:
 
 ### Changed
 
-- A shape morph matches all the parts of two icons at once, so that they travel as
-  little as they can and the icon stays balanced on the way. A menu becomes a cross
-  out of its outer bars, not out of the middle one and a neighbour.
+- A shape morph matches all the parts of two icons at once, like with like, so that
+  they travel as little as they can. Where it could be one as well as another, the icon
+  stays balanced on the way: a menu becomes a cross out of its outer bars, not out of
+  the middle one and a neighbour.
 - `IconicMorph` tries several lines and several ways across, and flies the one that
   looks best, unless the plan says which. What arrives does not wait where no line has
   to travel, so a minus becomes a plus at once.
