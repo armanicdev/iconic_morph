@@ -53,14 +53,24 @@ class IconicAnimatedIconController extends ChangeNotifier {
   void _command({required bool stop}) {
     _stopRequested = stop;
     _epoch++;
-    // A test may well do without a binding. There are no frames there.
-    if (!kDebugMode || BindingBase.debugBindingType() != null) {
+    if (_scheduler case final scheduler?) {
       _isFresh = true;
-      SchedulerBinding.instance
+      scheduler
         ..addPostFrameCallback((_) => _isFresh = false)
         ..ensureVisualUpdate(); // or it would be fresh until there is one
     }
     notifyListeners();
+  }
+
+  /// What schedules frames, or null as long as there is no such thing: in `main`
+  /// before `runApp`, or in a test of nothing but logic.
+  static SchedulerBinding? get _scheduler {
+    if (kDebugMode && BindingBase.debugBindingType() == null) return null;
+    try {
+      return SchedulerBinding.instance;
+    } on Object {
+      return null; // the only way to tell in a release build
+    }
   }
 }
 
