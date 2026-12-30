@@ -1331,8 +1331,8 @@ class ShapeMorphPainter extends CustomPainter {
 }
 
 /// Morphs one icon into another in place: what the two share holds still, an
-/// outline fills in or empties where it is, and each remaining part bends into its
-/// counterpart.
+/// outline fills in or empties where it is, an arrow that points another way turns,
+/// and each remaining part bends into its counterpart.
 ///
 /// Made for icons that are variations of each other: an outline and its solid
 /// form, a padlock and the same one open, a frame whose mark changes, a menu and a
