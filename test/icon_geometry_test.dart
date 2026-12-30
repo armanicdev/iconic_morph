@@ -246,6 +246,73 @@ void main() {
     });
   });
 
+  group('geometry of your own', () {
+    const corners = [
+      Offset(4, 4),
+      Offset(20, 4),
+      Offset(20, 20),
+      Offset(4, 20),
+    ];
+
+    IconGeometry square({required bool isFill}) {
+      final around = [...corners, corners.first];
+      final line = IconContour(around, [
+        for (var i = 0; i < around.length; i++) 16.0 * i,
+      ], true);
+      return IconGeometry(
+        path: Path()..addPolygon(corners, true),
+        contours: [line],
+        viewBox: 24,
+        isFill: isFill,
+      );
+    }
+
+    testWidgets('draws, plays and morphs like that of any icon', (
+      tester,
+    ) async {
+      for (final isFill in [false, true]) {
+        final own = square(isFill: isFill);
+        final paint =
+            isFill
+                ? 'fill="red"'
+                : 'fill="none" stroke="red" stroke-width="2" '
+                    'stroke-linecap="round" stroke-linejoin="round"';
+        final read = IconGeometry.parse(
+          '<svg viewBox="0 0 24 24"><path d="M4 4h16v16H4Z" $paint/></svg>',
+        );
+        expect(own.pieces.single.isFill, isFill);
+        expect(own.totalLength, 64);
+        expect('$own', '$read');
+        for (final (a, b) in <(CustomPainter, CustomPainter)>[
+          (still(own), still(read)),
+          for (final effect in const <IconEffect>[
+            IconSpin3D(),
+            IconTrimDraw(),
+            IconTrace(),
+          ])
+            (effectAt(effect, own, 0.4), effectAt(effect, read, 0.4)),
+        ]) {
+          final mine = await inkOf(tester, a), theirs = await inkOf(tester, b);
+          expect(mine.differenceFrom(theirs), lessThan(0.005));
+        }
+        final heart = IconGeometry.parse(Icons.heart);
+        for (final (from, to) in [(own, heart), (heart, own)]) {
+          const plan = IconMorphPlan();
+          final ends = await inkOf(
+            tester,
+            IconicMorphPainter(
+              geom: MorphGeometry.build(from, to, plan),
+              plan: plan,
+              color: black,
+              progress: const AlwaysStoppedAnimation<double>(1),
+            ),
+          );
+          expect(ends.differenceFrom(await inkOf(tester, still(to))), 0);
+        }
+      }
+    });
+  });
+
   group('a translucent colour', () {
     Future<double> darkest(WidgetTester tester, CustomPainter painter) async {
       final ink = await inkOf(tester, painter);
@@ -269,6 +336,24 @@ void main() {
         );
         expect(most, closeTo(faded.a, 0.01), reason: name);
       }
+    });
+
+    testWidgets('is drawn straight where no part can show through another', (
+      tester,
+    ) async {
+      final apart = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24"><path stroke="red" stroke-width="2" '
+        'd="M2 4h20"/><path fill="red" d="M2 14h20v6H2Z"/></svg>',
+      );
+      expect(
+        (Canvas canvas) => apart.paint(canvas, apart.pen(faded)),
+        paintsExactlyCountTimes(#saveLayer, 0),
+      );
+      final most = await darkest(
+        tester,
+        _Draw((canvas) => apart.paint(canvas, apart.pen(faded))),
+      );
+      expect(most, closeTo(faded.a, 0.01));
     });
 
     testWidgets('and stays that way while it moves', (tester) async {
@@ -455,6 +540,21 @@ void main() {
           expect((await IconGeometry.load('x')).pieces, hasLength(2));
         },
       );
+
+      test('an entry that is not one names itself', () async {
+        serve({'icons.json': '{"x":"y.svg"}'});
+        IconGeometry.useManifest('icons.json');
+        await expectLater(
+          IconGeometry.load('x'),
+          throwsA(
+            isFormatException.having(
+              (e) => e.message,
+              'message',
+              contains('"x"'),
+            ),
+          ),
+        );
+      });
 
       test('one that did not load is tried again', () async {
         serve({});

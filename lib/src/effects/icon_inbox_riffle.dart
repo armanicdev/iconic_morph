@@ -94,6 +94,7 @@ class IconInboxRiffle extends IconEffect with IconEffectEquality {
       for (final j in cover[i]) {
         final (fy, shown) = _pose(j, tray, t);
         if (shown <= 0) continue; // a sheet that has gone hides nothing
+        if (dy == 0 && fy == 0) continue; // nor does one where both belong
         if (!sheets[j].bounds.shift(Offset(0, fy)).overlaps(moving)) continue;
         canvas.translate(0, fy);
         canvas.clipPath(_outside[sheets[j]] ??= _everythingBut(sheets[j]));

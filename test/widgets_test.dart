@@ -156,6 +156,18 @@ void main() {
   });
 
   group('IconicAnimatedIcon', () {
+    testWidgets('an effect that is new waits, where the one before it did', (
+      tester,
+    ) async {
+      Widget build(IconEffect effect) =>
+          host(IconicAnimatedIcon(Icons.menu, effect: effect, autoplay: false));
+      await tester.pumpWidget(build(const Still()));
+      expect(progress(tester), 0.5);
+      await tester.pumpWidget(build(const IconSpin3D()));
+      expect(progress(tester), 0);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
     testWidgets('plays once ready, says when it is done, and stays there', (
       tester,
     ) async {
@@ -1152,6 +1164,45 @@ void main() {
       reduced: reduced,
     );
 
+    testWidgets('answers to a new controller, and no longer to the old one', (
+      tester,
+    ) async {
+      final old = IconicAnimatedIconController();
+      final fresh = IconicAnimatedIconController();
+      addTearDown(old.dispose);
+      addTearDown(fresh.dispose);
+      const action = Still(id: 7);
+      await tester.pumpWidget(hero(Icons.menu, action: action, remote: old));
+      await tester.pumpWidget(hero(Icons.menu, action: action, remote: fresh));
+      old.play();
+      await tester.pump();
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      fresh.play();
+      await tester.pump();
+      expect(tester.binding.hasScheduledFrame, isTrue);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('asked for calm in mid-air, it lands, and says so', (
+      tester,
+    ) async {
+      await tester.pumpWidget(hero(Icons.menu));
+      await tester.pump();
+      settled = 0;
+      await tester.pumpWidget(hero(Icons.close));
+      await tester.pump();
+      await tester.pump(ms100);
+      expect(painter<CustomPainter>(tester), isA<IconicMorphPainter>());
+      await tester.pumpWidget(hero(Icons.close, reduced: true));
+      await tester.pump();
+      final ink = await inkOf(tester, painter(tester));
+      final close = await inkOf(tester, _stillPainter(Icons.close));
+      expect(ink.differenceFrom(close), lessThan(0.002));
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      await tester.pump(ms200);
+      expect(settled, 1);
+    });
+
     testWidgets('settles, morphs on change, and settles again', (tester) async {
       await tester.pumpWidget(hero(Icons.menu));
       expect(settled, 1);
@@ -1760,6 +1811,25 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('hot reload gives an icon that would not load another chance', (
+      tester,
+    ) async {
+      final gate = Gate()..open('slow broken');
+      await tester.pumpWidget(
+        sequence(list: const [Icons.menu, 'slow broken', Icons.heart]),
+      );
+      await watch(tester, const Duration(milliseconds: 700));
+      expect(tester.takeException(), isStateError);
+      // Whatever was wrong with it has been put right.
+      IconGeometry.resolver =
+          (_) async => (viewBox: 24.0, isFill: false, pathData: ['M4 12h16']);
+      tester.binding.buildOwner!.reassemble(tester.binding.rootElement!);
+      final seen = await watch(tester, const Duration(milliseconds: 1700));
+      expect(seen, contains('slow broken'));
+      gate.open('slow');
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('takes its manners from the registry', (tester) async {
       IconAnimations.register(
         Icons.menu,
@@ -1851,6 +1921,24 @@ void main() {
           IconicBlurSwap(icon, duration: ms200, onEnd: onEnd),
           reduced: reduced,
         );
+
+    testWidgets('asked for calm half way, it is over at once', (tester) async {
+      var ends = 0;
+      void onEnd() => ends++;
+      await tester.pumpWidget(swap(Icons.menu, onEnd: onEnd));
+      await tester.pumpWidget(swap(Icons.close, onEnd: onEnd));
+      await tester.pump();
+      await tester.pump(ms100);
+      await tester.pumpWidget(swap(Icons.close, onEnd: onEnd, reduced: true));
+      await tester.pump();
+      final ink = await inkOf(tester, painter(tester));
+      final close = await inkOf(tester, _stillPainter(Icons.close));
+      expect(ink.differenceFrom(close), lessThan(0.002));
+      await tester.pump(ms200);
+      expect(ends, 1);
+      await tester.pump(ms200);
+      expect(ends, 1);
+    });
 
     testWidgets('interrupted, it goes on from exactly what is on screen', (
       tester,

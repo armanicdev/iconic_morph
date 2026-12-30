@@ -376,6 +376,32 @@ void main() {
     }
   });
 
+  testWidgets('two colours meet the still icon at both ends as well', (
+    tester,
+  ) async {
+    // What holds still has a colour of its own here, so the ends are put together
+    // from parts, the outline with its gap among them.
+    final whole = lines('M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18');
+    final cut = lines('M20.5 9a9 9 0 1 1-6-5.6M12 8v8');
+    final g = ShapeMorphGeometry.build(whole, cut, const ShapeMorphSpec());
+    expect(g.gaps, isNotEmpty);
+    for (final (t, icon) in [(0.0, whole), (1.0, cut)]) {
+      final ink = await inkOf(
+        tester,
+        ShapeMorphPainter(
+          geometry: g,
+          animation: AlwaysStoppedAnimation<double>(t),
+          color: black,
+          chromeColor: const Color(0xFF223344),
+        ),
+      );
+      expect(
+        ink.differenceFrom(await inkOf(tester, still(icon))),
+        lessThan(0.01),
+      );
+    }
+  });
+
   test('a morph is worked out once for two icons and a spec', () {
     final a = icons['menu']!, b = icons['close']!;
     final first = ShapeMorphGeometry.build(a, b, const ShapeMorphSpec());
