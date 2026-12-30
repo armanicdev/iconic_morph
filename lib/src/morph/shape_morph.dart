@@ -17,6 +17,7 @@ import '../motion.dart';
 import '../playback.dart';
 import '../polybezier.dart';
 import '../stroke_taper.dart';
+import 'likeness.dart';
 import 'morph_cache.dart';
 import 'shape_blend.dart';
 import 'shape_figure.dart';
@@ -502,6 +503,56 @@ class ShapeMorphGap {
   }
 }
 
+/// What two icons have in common, which stays where it is while the one becomes the
+/// other. Not exported.
+final class CommonGround {
+  CommonGround._(this.still, this._shifts, this.gaps, this.goes, this.comes);
+
+  /// That of [from] and [to], leaving out the pieces in [but].
+  factory CommonGround.of(
+    IconGeometry from,
+    IconGeometry to, {
+    List<IconPiece> but = const <IconPiece>[],
+  }) {
+    final planner = _Planner(from, to, const ShapeMorphSpec());
+    but.forEach(planner.sources.remove);
+    but.forEach(planner.targets.remove);
+    if (!planner.isCrowd) {
+      planner
+        .._findStill()
+        .._findRemains();
+    }
+    return planner.common;
+  }
+
+  /// The parts both have, as the second draws them.
+  final List<IconPiece> still;
+
+  /// Those of which one has only a stretch or two.
+  final List<ShapeMorphGap> gaps;
+
+  /// How each of [still] eases over to that, or null where the two are the same to
+  /// the last digit that shows.
+  final List<ShapeMorphPair?> _shifts;
+
+  /// What is left of the first icon, and of the second.
+  final List<IconPiece> goes, comes;
+
+  /// Paints it all with [pen] at the moment [t], when what moves is [move] of the
+  /// way.
+  void paint(Canvas canvas, Paint pen, double t, double move) {
+    for (var i = 0; i < still.length; i++) {
+      final shift = _shifts[i];
+      shift == null
+          ? still[i].paint(canvas, pen)
+          : shift._paint(canvas, pen, t, move);
+    }
+    for (final gap in gaps) {
+      gap._paint(canvas, pen, t, move);
+    }
+  }
+}
+
 /// Works out what becomes of every part. Each step takes what it can explain out of
 /// [sources] and [targets], and leaves the rest to the next.
 final class _Planner {
@@ -522,10 +573,15 @@ final class _Planner {
   final List<ShapeMorphGap> _gaps = <ShapeMorphGap>[];
   final List<ShapeMorphPair> _pairs = <ShapeMorphPair>[];
 
+  /// Every part of the one is weighed up against every part of the other. No icon has
+  /// so many that this would take long, and if one does, any will do.
+  late final bool isCrowd =
+      sources.length * targets.length > PieceMatcher.crowd;
+
+  CommonGround get common =>
+      CommonGround._(_still, _shifts, _gaps, sources, targets);
+
   ShapeMorphGeometry plan() {
-    // Every part of the one is weighed up against every part of the other. No icon
-    // has so many that this would take long, and if one does, any will do.
-    final isCrowd = sources.length * targets.length > PieceMatcher.crowd;
     if (!isCrowd) _findStill();
     for (final (a, b) in spec.pairs) {
       if (sources.isEmpty || targets.isEmpty) break;
@@ -536,11 +592,7 @@ final class _Planner {
         _pair(sources.first, targets.first);
       }
     } else if (spec.autoPair) {
-      // What is left of a line may be anything that lies on it, but for a dash, which
-      // may well have nothing to do with it. Some sets draw it a little smaller than
-      // the whole. Then it takes more of it to tell.
-      _findGaps(spec.stillTolerance, 1 / 8);
-      _findGaps(6 * spec.stillTolerance, 1 / 2);
+      _findRemains();
       _findKin(0.7);
       // Of an outline that is divided up, each compartment may be a solid in the other
       // icon. That has less in common with it than all of them together.
@@ -554,16 +606,17 @@ final class _Planner {
         _pair(a[i], b[j]);
       }
     }
-    return ShapeMorphGeometry._(
-      still: _still,
-      shifts: _shifts,
-      gaps: _gaps,
-      pairs: _pairs,
-      exits: sources,
-      enters: targets,
-      from: from,
-      to: to,
-    );
+    return ShapeMorphGeometry._(common, pairs: _pairs, from: from, to: to);
+  }
+
+  /// Finds the lines that one icon has only a stretch or two of.
+  ///
+  /// That may be anything that lies on the line, but for a dash, which may well have
+  /// nothing to do with it. Some sets draw it a little smaller than the whole. Then it
+  /// takes more of it to tell.
+  void _findRemains() {
+    _findGaps(spec.stillTolerance, 1 / 8);
+    _findGaps(6 * spec.stillTolerance, 1 / 2);
   }
 
   final Map<(IconPiece, IconPiece), ShapeMorphPair> _bent =
@@ -582,18 +635,18 @@ final class _Planner {
 
   /// Finds what is the same in both.
   void _findStill() => sources.removeWhere((a) {
-    var likest = _Likeness.none;
+    var likest = Likeness.none;
     var at = 0;
     for (var i = 0; i < targets.length; i++) {
-      final likeness = _compare(a, targets[i], spec.stillTolerance);
+      final likeness = Likeness.of(a, targets[i], spec.stillTolerance);
       if (likeness.index <= likest.index) continue;
       likest = likeness;
       at = i;
     }
-    if (likest == _Likeness.none) return false;
+    if (likest == Likeness.none) return false;
     final b = targets.removeAt(at);
     _still.add(b);
-    _shifts.add(likest == _Likeness.same ? null : _bend(a, b));
+    _shifts.add(likest == Likeness.same ? null : _bend(a, b));
     return true;
   });
 
@@ -610,7 +663,7 @@ final class _Planner {
         final ends = !curve.isClosed;
         final maybe = <IconPiece>[
           for (final part in parts)
-            if (_sameInk(part.ink, whole.ink, ends: ends) &&
+            if (areInkedAlike(part.ink, whole.ink, ends: ends) &&
                 LineGaps.isInReach(curve, part.outline.curve, tolerance))
               part,
         ];
@@ -698,66 +751,6 @@ final class _Planner {
   /// Kin that nothing is wrong with, and that may yet be matched otherwise.
   final List<Kin> _mayBend = <Kin>[];
 
-  /// Whether two pieces are the same drawing, or nearly: give or take
-  /// [tolerance].
-  static _Likeness _compare(IconPiece a, IconPiece b, double tolerance) {
-    if (a.contours.length != b.contours.length || !_sameInk(a.ink, b.ink)) {
-      return _Likeness.none;
-    }
-    var least = _Likeness.same;
-    final left = List<IconContour>.of(b.contours);
-    for (final c in a.contours) {
-      var likest = _Likeness.none;
-      var at = 0;
-      for (var i = 0; i < left.length; i++) {
-        final likeness = _compareLines(c, left[i], tolerance);
-        if (likeness.index <= likest.index) continue;
-        likest = likeness;
-        at = i;
-      }
-      if (likest == _Likeness.none) return likest;
-      if (likest == _Likeness.near) least = likest;
-      left.removeAt(at);
-    }
-    return least;
-  }
-
-  /// Whether two parts are inked alike, down to the [ends] of their lines if those
-  /// matter.
-  static bool _sameInk(Ink a, Ink b, {bool ends = true}) =>
-      a.fill == b.fill &&
-      a.stroke == b.stroke &&
-      a.opacity == b.opacity &&
-      (!a.fill || a.evenOdd == b.evenOdd) &&
-      (!a.stroke ||
-          (!ends || a.cap == b.cap) &&
-              a.join == b.join &&
-              (a.weight - b.weight).abs() <= 0.05);
-
-  static _Likeness _compareLines(
-    IconContour a,
-    IconContour b,
-    double tolerance,
-  ) {
-    final p = a.bounds, q = b.bounds;
-    if (a.isClosed != b.isClosed ||
-        (p.left - q.left).abs() > tolerance ||
-        (p.top - q.top).abs() > tolerance ||
-        (p.right - q.right).abs() > tolerance ||
-        (p.bottom - q.bottom).abs() > tolerance) {
-      return _Likeness.none;
-    }
-    final (c, d) = LineBlend.align(a.curve, b.curve);
-    if (c.isNear(d, math.min(rounding, tolerance))) return _Likeness.same;
-    const probe = 24;
-    final x = c.roughSample(probe), y = d.roughSample(probe);
-    for (var i = 0; i < probe; i++) {
-      final dx = x[2 * i] - y[2 * i], dy = x[2 * i + 1] - y[2 * i + 1];
-      if (dx * dx + dy * dy > tolerance * tolerance) return _Likeness.none;
-    }
-    return _Likeness.near;
-  }
-
   static IconPiece _nearest(List<IconPiece> pieces, Offset anchor) =>
       pieces.reduce(
         (a, b) =>
@@ -769,44 +762,37 @@ final class _Planner {
 }
 
 /// How much two parts have in common, from the least to the most.
-enum _Likeness { none, near, same }
 
 /// A shape morph worked out: what holds still, what becomes what, what leaves
 /// and what arrives. That happens once for a pair of icons and a spec, however
 /// many widgets show them. A [ShapeMorphPainter] paints it.
 @immutable
 class ShapeMorphGeometry {
-  ShapeMorphGeometry._({
-    required this.still,
-    required List<ShapeMorphPair?> shifts,
-    required this.gaps,
+  ShapeMorphGeometry._(
+    this._common, {
     required this.pairs,
-    required this.exits,
-    required this.enters,
     required this.from,
     required this.to,
-  }) : _shifts = shifts;
+  });
+
+  final CommonGround _common;
 
   /// The parts both icons have, as the second draws them. They hold still, but
   /// for one that the first draws a hair differently: that eases over.
-  final List<IconPiece> still;
-
-  /// How each of [still] does so, or null where the two are the same to the last
-  /// digit that shows.
-  final List<ShapeMorphPair?> _shifts;
+  List<IconPiece> get still => _common.still;
 
   /// The parts that hold still too, but for a stretch that opens or closes.
-  final List<ShapeMorphGap> gaps;
+  List<ShapeMorphGap> get gaps => _common.gaps;
 
   /// The parts that become each other. One may be in several pairs, if it takes the
   /// place of several: a solid that of the lines it is drawn over, say.
   final List<ShapeMorphPair> pairs;
 
   /// The parts only the first icon has.
-  final List<IconPiece> exits;
+  List<IconPiece> get exits => _common.goes;
 
   /// The parts only the second icon has.
-  final List<IconPiece> enters;
+  List<IconPiece> get enters => _common.comes;
 
   /// The first icon.
   final IconGeometry from;
@@ -972,15 +958,7 @@ class ShapeMorphPainter extends CustomPainter {
 
     if (still) {
       tint(chromeColor, chromeColorEnd, colors);
-      for (var i = 0; i < geometry.still.length; i++) {
-        final shift = geometry._shifts[i];
-        shift == null
-            ? geometry.still[i].paint(canvas, _pen)
-            : shift._paint(canvas, _pen, t, move);
-      }
-      for (final gap in geometry.gaps) {
-        gap._paint(canvas, _pen, t, move);
-      }
+      geometry._common.paint(canvas, _pen, t, move);
     }
     if (!moving) return;
 

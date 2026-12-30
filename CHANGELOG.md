@@ -58,6 +58,9 @@ And below the widgets:
   with `piece.paint(canvas, paint)`.
 - `MorphGeometry` has no `master`, `cum`, `samples` or public constructor any more.
   Ask `pointAt`, `tangentAt` and `lTot` instead. `srcRest` and `flips` hold pieces.
+  `still` and `gaps` are new, and a painter of your own has to draw them: what the two
+  icons share is there now, and not among those. Where nothing `travels`, the route
+  leads nowhere.
 - `ShapeMorphGeometry.still`, `exits` and `enters` hold pieces too, and
   `ShapeMorphPair` has no public constructor. `gaps` is new, and a painter of your
   own has to draw it: an outline that is only interrupted in the other icon is there
@@ -88,11 +91,13 @@ And below the widgets:
   an artboard left behind the icon does not cover it.
 - **Solid icons take part in everything.** They are drawn on as an outline that
   floods, turn in 3D without vanishing edge-on, and morph into outlines and back.
-- **What two icons share stays where it is** in a shape morph, however their files
-  put it. An outline fills in where it is when the other icon is its solid form. A
-  line that is interrupted to let a slash through opens a gap (`ShapeMorphGap`). And
-  where a solid is cut or opened, like a bell that is muted or a padlock, only the
-  difference fades. What is left bends, slides, leaves or arrives.
+- **What two icons share stays where it is**, however their files put it. The circle
+  round a tick does not move while the tick becomes a cross. A line that is
+  interrupted to let a slash through opens a gap (`ShapeMorphGap`), and the shackle of
+  a padlock lifts by its end. That goes for both morphs: what is left bends, slides,
+  leaves or arrives in the one, and travels in the other. In a shape morph an outline
+  also fills in where it is when the other icon is its solid form, and where a solid is
+  cut or opened, like a bell that is muted, only the difference fades.
 - SVG markup wherever an icon is asked for, and `IconicMorph.svg`, which the README
   had been promising.
 - `onEnd` on `IconicAnimatedIcon`, `IconicMorph`, `IconicShapeMorph` and
@@ -103,7 +108,8 @@ And below the widgets:
   `IconContour.pointAt`, `tangentAt`, `bounds` and `appendRange`,
   `IconEffectEquality`, `IconEffect.stillFrom` for a loop that acts and then waits,
   and `IconEffect.endsAtRest` for one that does not leave the icon as it found it.
-- A flight keeps inside the icon's box and out of knots. One whose numbers you set
+- A flight keeps inside the icon's box, or inside a frame that stays, turns no more
+  tightly than it has to, and does not cross itself. One whose numbers you set
   yourself is flown as you say, unless you turn `IconMorphPlan.flightContained` on.
 - `IconTrace.glow`, the colour of the light.
 - The widget inspector shows which icon each widget has and what it does with it.
@@ -116,7 +122,8 @@ And below the widgets:
   little as they can and the icon stays balanced on the way. A menu becomes a cross
   out of its outer bars, not out of the middle one and a neighbour.
 - `IconicMorph` tries several lines and several ways across, and flies the one that
-  looks best, unless the plan says which.
+  looks best, unless the plan says which. What arrives does not wait where no line has
+  to travel, so a minus becomes a plus at once.
 - A tick is drawn short leg first, as a hand writes it. Lucide's and Feather's are
   stored the other way round, and used to be drawn backwards.
 - `IconTrace` is one even comet where it was a string of beads, and dims the icon a

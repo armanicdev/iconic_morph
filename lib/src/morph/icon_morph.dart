@@ -24,9 +24,11 @@ import 'morph_plan.dart';
 ///
 /// A real line of the first icon lifts off, flies across and settles as a real
 /// line of the second, while the rest of the one undraws and the rest of the
-/// other draws itself on. Made for icons that have little in common; for two
-/// that share most of their drawing, see [IconicShapeMorph]. For an icon that
-/// changes with your state, see [IconicMorphHero].
+/// other draws itself on. What the two have in common stays where it is.
+///
+/// Made for icons that have little in common; for two that share most of their
+/// drawing, see [IconicShapeMorph]. For an icon that changes with your state, see
+/// [IconicMorphHero].
 ///
 /// ```dart
 /// IconicMorph('assets/icons/user.svg', 'assets/icons/lock.svg', size: 48)
@@ -403,8 +405,14 @@ class IconicMorphPainter extends CustomPainter {
 
   void _paintFlight(Canvas canvas, double t, double scale) =>
       drawTogether(canvas, _pen, () {
+        geom.paintStill(
+          canvas,
+          _pen,
+          t,
+          reverse ? 1 - plan.curve.at(1 - t) : plan.curve.at(t),
+        );
         _paintLeaving(canvas, t);
-        _paintTraveller(canvas, t, scale);
+        if (geom.travels) _paintTraveller(canvas, t, scale);
         _paintArriving(canvas, t);
       });
 
@@ -523,12 +531,14 @@ class IconicMorphPainter extends CustomPainter {
     final pieces = geom.flips;
     final n = pieces.length;
     if (n == 0) return;
-    final spread = math.max(0.0, 1 - plan.flipStart) * 0.5;
+    // There is a line to wait for only if one travels.
+    final first = geom.travels ? plan.flipStart : 0.0;
+    final spread = math.max(0.0, 1 - first) * 0.5;
     final step = n <= 1 ? 0.0 : plan.flipStagger.clamp(0.0, spread / (n - 1));
 
     for (var i = 0; i < n; i++) {
       final piece = pieces[i];
-      final start = plan.flipStart + step * i;
+      final start = first + step * i;
       if (t <= start) continue;
       final local = (t - start) / (1 - start);
       final e = IconicEase.arrive.at(local);

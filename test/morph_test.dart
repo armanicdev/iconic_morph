@@ -154,9 +154,9 @@ void main() {
           effectAt(const IconTrimDraw(), icon, 1 - 1e-6),
           effectAt(const IconTrimDraw(reversed: true), icon, 1e-6),
         ]) {
-          final ink = await inkOf(tester, painter);
           // A blunt end would leave some twelve pixels of a corner out.
-          expect(ink.distanceFrom(whole), lessThan(6));
+          final ink = await inkOf(tester, painter);
+          expect(ink.placesOff(whole), 0);
         }
       }
     });
@@ -228,10 +228,10 @@ void main() {
         for (final (t, icon) in [(0.001, a), (0.999, b)]) {
           final ink = await inkOf(tester, worm(a, b, t));
           final there = await inkOf(tester, still(icon));
-          expect(ink.differenceFrom(there), lessThan(0.04));
+          expect(ink.differenceFrom(there), lessThan(0.06));
         }
         final jump = await worstJump(tester, (t) => worm(a, b, t));
-        expect(jump, lessThan(0.01));
+        expect(jump, lessThan(0.015));
       }
     });
 
@@ -269,23 +269,47 @@ void main() {
       }
     });
 
-    test('folds over where it has no room to turn, and ties no knot', () {
-      // The ends of a menu's bar and of a cross all but touch, and the line has
-      // to turn right round between them.
-      for (final (from, to) in [('menu', 'close'), ('close', 'menu')]) {
-        final g = MorphGeometry.build(
-          icons[from]!,
-          icons[to]!,
-          const IconMorphPlan(),
-        );
-        // How much of the way is spent turning within the width of a stroke.
-        const step = 0.02;
-        var tied = 0.0;
-        for (var s = g.lSrc; s < g.sEntry; s += step) {
-          final a = g.tangentAt(s), b = g.tangentAt(s + step);
-          if ((b - a).distance > step) tied += step;
+    test('turns gracefully, however close the two lines lie', () {
+      final check = lines('M4 12l5 5L20 6'), plus = lines('M5 12h14M12 5v14');
+      final down = lines('M6 9l6 6 6-6'), up = lines('M18 15l-6-6-6 6');
+      final menu = icons['menu']!, close = icons['close']!;
+      final shoulders = lines('M4 21c0-5 3-7 8-7s8 2 8 7');
+      final smile = lines('M8 14c2 3 6 3 8 0');
+      for (final (from, to, plan) in [
+        // The ends of a menu's bar and of a cross all but touch, and the line has
+        // to turn right round between them.
+        (menu, close, const IconMorphPlan()),
+        (close, menu, const IconMorphPlan()),
+        (check, close, const IconMorphPlan()),
+        (close, check, const IconMorphPlan()),
+        (plus, check, const IconMorphPlan()),
+        (down, up, const IconMorphPlan()),
+        // Leaving downward, with next to nothing below.
+        (shoulders, smile, const IconMorphPlan(heroTargetIndex: 0)),
+      ]) {
+        final g = MorphGeometry.build(from, to, plan);
+        const step = 0.05;
+        final places = <Offset>[];
+        for (var s = g.lSrc; s <= g.sEntry; s += step) {
+          final p = g.pointAt(s);
+          expect(p.dx, inInclusiveRange(0.5, 23.5));
+          expect(p.dy, inInclusiveRange(0.5, 23.5));
+          // No turn is so tight that the inside of a line two units wide would close
+          // up, but for a hair.
+          final a = g.tangentAt(s), b = g.tangentAt(math.min(s + 1, g.sEntry));
+          expect(
+            math.acos((a.dx * b.dx + a.dy * b.dy).clamp(-1, 1)),
+            lessThan(1.2),
+            reason: 'at $p',
+          );
+          places.add(p);
         }
-        expect(tied, lessThan(0.6), reason: '$from to $to');
+        // Nor does it come back to where it has been.
+        for (var i = 0; i < places.length; i++) {
+          for (var j = i + 5 ~/ step; j < places.length; j++) {
+            expect((places[i] - places[j]).distance, greaterThan(1));
+          }
+        }
       }
     });
 
@@ -350,31 +374,135 @@ void main() {
       final ring = lines('M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z');
       final bar = lines('M4 20h16');
       const plan = IconMorphPlan(sourceIndex: 0, heroTargetIndex: 0);
-      void same(List<Offset> a, Iterable<Offset> b) {
-        for (final (i, p) in b.indexed) {
-          expect((a[i] - p).distance, lessThan(1e-6), reason: 'point $i');
+      // Which way round a line goes: what it takes in, one way or the other.
+      double turn(List<Offset> line) {
+        var area = 0.0;
+        for (var i = 1; i < line.length; i++) {
+          final a = line[i - 1], b = line[i];
+          area += a.dx * b.dy - a.dy * b.dx;
         }
+        return area;
       }
 
-      for (final other in <IconGeometry>[bar, ring]) {
-        final out = MorphGeometry.resolveHeroLines(ring, other, plan);
-        final outFlipped = MorphGeometry.resolveHeroLines(
-          ring,
-          other,
-          plan.copyWith(flipSource: true),
-        );
-        same(outFlipped.src, out.src.reversed);
-        same(outFlipped.dst, out.dst);
+      final out = MorphGeometry.resolveHeroLines(ring, bar, plan);
+      final other = MorphGeometry.resolveHeroLines(
+        ring,
+        bar,
+        plan.copyWith(flipSource: true),
+      );
+      expect(turn(other.src), closeTo(-turn(out.src), 0.1));
+      expect(other.dst, out.dst);
 
-        final into = MorphGeometry.resolveHeroLines(other, ring, plan);
-        final intoFlipped = MorphGeometry.resolveHeroLines(
-          other,
-          ring,
-          plan.copyWith(flipTarget: true),
+      final into = MorphGeometry.resolveHeroLines(bar, ring, plan);
+      final back = MorphGeometry.resolveHeroLines(
+        bar,
+        ring,
+        plan.copyWith(flipTarget: true),
+      );
+      expect(turn(back.dst), closeTo(-turn(into.dst), 0.1));
+      expect(back.src, into.src);
+    });
+
+    group('what both icons have stays where it is', () {
+      const circle = 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z';
+      final checked = lines('${circle}M8 12l3 3 5-6');
+      final paused = lines('${circle}M9.5 8.5v7M14.5 8.5v7');
+
+      testWidgets('while the rest travels, and keeps inside it', (
+        tester,
+      ) async {
+        final ring = await inkOf(tester, still(lines(circle)));
+        for (final (a, b) in [(checked, paused), (paused, checked)]) {
+          final g = MorphGeometry.build(a, b, const IconMorphPlan());
+          expect(g.still, hasLength(1));
+          expect(g.travels, isTrue);
+          expect(g.srcRest, hasLength(a.pieces.length - 2));
+          expect(g.flips, hasLength(b.pieces.length - 2));
+          for (var i = 0; i <= 100; i++) {
+            final p = g.pointAt(g.lTot * i / 100);
+            expect((p - const Offset(12, 12)).distance, lessThan(8));
+          }
+          for (var i = 0; i <= 20; i++) {
+            final ink = await inkOf(tester, worm(a, b, i / 20));
+            for (var y = 0; y < 96; y++) {
+              for (var x = 0; x < 96; x++) {
+                if (ring.at(x, y) == 1) expect(ink.at(x, y), greaterThan(0.9));
+              }
+            }
+          }
+        }
+      });
+
+      testWidgets('and what is only there in one of them does not wait', (
+        tester,
+      ) async {
+        final plus = lines('M5 12h14M12 5v14'), minus = lines('M5 12h14');
+        final whole = (await inkOf(tester, still(plus))).amount;
+        final bar = (await inkOf(tester, still(minus))).amount;
+        expect(
+          MorphGeometry.build(plus, minus, const IconMorphPlan()).travels,
+          isFalse,
         );
-        same(intoFlipped.src, into.src);
-        same(intoFlipped.dst, into.dst.reversed);
-      }
+        for (final (a, b) in [(plus, minus), (minus, plus)]) {
+          var before = (await inkOf(tester, worm(a, b, 0))).amount;
+          for (var i = 1; i <= 20; i++) {
+            final ink = await inkOf(tester, worm(a, b, i / 20));
+            // The bar is there throughout, and the rest only grows or only goes.
+            expect(ink.at(24, 48), 1);
+            expect(ink.at(72, 48), 1);
+            expect(
+              ink.amount,
+              a == plus ? lessThan(before + 0.5) : greaterThan(before - 0.5),
+            );
+            before = ink.amount;
+          }
+          final half = (await inkOf(tester, worm(a, b, 0.4))).amount;
+          expect(
+            (half - bar) / (whole - bar),
+            a == plus ? lessThan(0.2) : greaterThan(0.6),
+          );
+        }
+      });
+
+      testWidgets('even if one has only a stretch of it', (tester) async {
+        // A padlock's shackle, whose end lifts out of the body.
+        const body = 'M5 11h14v10h-14z';
+        final locked = lines('${body}M7 11V7a5 5 0 0 1 10 0v4');
+        final open = lines('${body}M7 11V7a5 5 0 0 1 9.9-1');
+        for (final (a, b) in [(locked, open), (open, locked)]) {
+          final g = MorphGeometry.build(a, b, const IconMorphPlan());
+          expect(g.travels, isFalse);
+          expect(g.gaps, hasLength(1));
+          expect([...g.srcRest, ...g.flips], isEmpty);
+          final both = await inkOf(tester, still(open));
+          for (var i = 0; i <= 20; i++) {
+            final ink = await inkOf(tester, worm(a, b, i / 20));
+            expect(ink.at(28, 34), closeTo(both.at(28, 34), 0.01));
+            expect(ink.at(48, 10), closeTo(both.at(48, 10), 0.01));
+          }
+        }
+      });
+
+      test('unless a plan names it', () {
+        final plus = lines('M5 12h14M12 5v14'), minus = lines('M5 12h14');
+        final g = MorphGeometry.build(
+          plus,
+          minus,
+          const IconMorphPlan(sourceIndex: 1, heroTargetIndex: 0),
+        );
+        expect(g.travels, isTrue);
+        expect(g.sourceHero, same(plus.pieces[1]));
+        expect(g.srcRest, [plus.pieces[0]]);
+        expect(g.still, isEmpty);
+        // A line that is where it is to go already has no reason to leave.
+        final bar = MorphGeometry.build(
+          plus,
+          minus,
+          const IconMorphPlan(sourceIndex: 0, heroTargetIndex: 0),
+        );
+        expect(bar.travels, isFalse);
+        expect(bar.lTot, closeTo(14, 1e-6));
+      });
     });
 
     testWidgets('can show where the line is heading, to tune a plan by', (

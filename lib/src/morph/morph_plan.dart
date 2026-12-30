@@ -46,8 +46,13 @@ enum MorphExit {
 ///  4. Meanwhile the rest of the old icon leaves ([exit]) and the rest of the
 ///     new one arrives ([assemble]).
 ///
+/// What the two icons have in common stays where it is: the circle round a tick
+/// that becomes a cross, the body of a padlock, the bar of a plus that becomes a
+/// minus. Where nothing else is left on one side, no line has to travel.
+///
 /// The defaults make a good morph of any two icons. Name the lines when the
-/// story matters, as when a pair of shoulders should become a smile:
+/// story matters, as when a pair of shoulders should become a smile. A line that is
+/// named travels, whatever it has in common with the other icon:
 ///
 /// ```dart
 /// const IconMorphPlan(heroAnchor: Offset(12, 16))
@@ -149,10 +154,9 @@ class IconMorphPlan {
   /// viewBox units. Never more than 45% of the distance.
   final double flightRunway;
 
-  /// Whether the engine may fly more gently than the numbers above say, or bow
-  /// to the other side, where they would take the line out of the icon's box or
-  /// tie it in a knot, as a generous launch does between two lines that lie close
-  /// together.
+  /// Whether the engine may fly another way than the numbers above say, where they
+  /// would take the line out of the icon's box or bend it more tightly than looks
+  /// graceful, as a generous launch does between two lines that lie close together.
   ///
   /// Unless you say, it may as long as all of those numbers are the defaults.
   /// Once you have set one, they are taken at their word.
@@ -176,7 +180,7 @@ class IconMorphPlan {
   final double headFade;
 
   /// The point on the timeline at which the rest of the new icon starts to
-  /// arrive.
+  /// arrive. If no line travels there is none to wait for, and it starts at once.
   final double flipStart;
 
   /// Delay from one arriving piece to the next, as a share of the timeline. It

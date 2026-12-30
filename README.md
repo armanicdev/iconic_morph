@@ -64,8 +64,8 @@ your own.
 ![A person, a face and a padlock turn into one another, as do a shield, a tick and a bell, and a heart, a house and a gear: each time one line of the old icon flies over and becomes part of the new one](doc/media/travel.webp)
 
 A real line of the first icon lifts off, flies over and settles as a real line of
-the next, while everything else undraws and draws itself around it. Hand
-`IconicMorphHero` a different icon whenever you like:
+the next, while everything else undraws and draws itself around it. What the two have
+in common stays where it is. Hand `IconicMorphHero` a different icon whenever you like:
 
 ```dart
 IconicMorphHero(

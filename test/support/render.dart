@@ -54,6 +54,16 @@ final class Ink {
     return sum;
   }
 
+  /// How many pixels are inked in one picture and not in the other, whatever the edges
+  /// of the lines make of it.
+  int placesOff(Ink other) {
+    var n = 0;
+    for (var i = 0; i < _cells.length; i++) {
+      if ((_cells[i] - other._cells[i]).abs() > 0.5) n++;
+    }
+    return n;
+  }
+
   /// How different two pictures are, as a share of the ink in the fuller one.
   double differenceFrom(Ink other) =>
       distanceFrom(other) / math.max(1, math.max(amount, other.amount));
