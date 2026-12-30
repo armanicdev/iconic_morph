@@ -195,16 +195,11 @@ class IconInboxRiffle extends IconEffect with IconEffectEquality {
       edge.curve.appendTo(silhouette);
       if (!edge.isClosed) silhouette.close();
     }
+    const box = Rect.fromLTWH(0, 0, IconGeometry.grid, IconGeometry.grid);
+    final all = piece.bounds.isFinite ? box.expandToInclude(piece.bounds) : box;
     return Path()
       ..fillType = PathFillType.evenOdd
-      ..addRect(
-        const Rect.fromLTWH(
-          0,
-          0,
-          IconGeometry.grid,
-          IconGeometry.grid,
-        ).expandToInclude(piece.bounds).inflate(IconGeometry.grid / 2),
-      )
+      ..addRect(all.inflate(IconGeometry.grid / 2))
       ..addPath(silhouette, Offset.zero);
   }
 }

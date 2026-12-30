@@ -122,7 +122,7 @@ class IconTrace extends IconEffect with IconEffectEquality {
 
     final ink = paint.color;
     final total = geom.totalLength;
-    final tail = (total * tailFraction).clamp(0.0001, total);
+    final tail = math.max(0.0001, total * tailFraction.clamp(0.0, 1.0));
     // It runs on past the end by its own length, so it leaves rather than stops.
     final head = curve.at(t) * (total + tail);
     // Each band is brighter than the last by the same amount, brightness rising

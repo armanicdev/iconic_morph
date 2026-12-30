@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iconic_morph/iconic_morph.dart';
 
+import 'effects_test.dart' show effects;
 import 'support/render.dart';
 
 /// Icons that were not read from an SVG, which would have been refused.
@@ -67,6 +68,31 @@ void main() {
           color: black,
         ),
       );
+    }
+  });
+
+  test('may hold anything, whatever is done with it', () {
+    // As small as if it had been drawn on a grid the size of the solar system.
+    final speck = IconGeometry.parse(
+      '<svg viewBox="0 0 1e150 24"><path d="M4 4h16v16z"/></svg>',
+    );
+    for (final MapEntry(key: name, value: effect) in effects.entries) {
+      for (final (i, geom)
+          in [speck, for (var i = 0; i < 200; i++) icon()].indexed) {
+        final t = AlwaysStoppedAnimation<double>(random.nextDouble());
+        expect(
+          () => draw(
+            IconEffectPainter(
+              geom: geom,
+              effect: effect,
+              progress: t,
+              color: black,
+            ),
+          ),
+          returnsNormally,
+          reason: '$name of $i at ${t.value}',
+        );
+      }
     }
   });
 }
