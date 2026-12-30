@@ -641,8 +641,10 @@ final class PieceMatcher {
     final x = <double>[for (final p in pieces) p.centroid.dx - middle.dx];
     final y = <double>[for (final p in pieces) p.centroid.dy - middle.dy];
     var tiltX = 0.0, tiltY = 0.0;
+    var used = 0;
     for (var i = 0; i < n; i++) {
       if (partner[i] < 0) continue;
+      used++;
       tiltX += x[i];
       tiltY += y[i];
     }
@@ -656,8 +658,10 @@ final class PieceMatcher {
           final gain =
               cost[i][j] -
               cost[k][j] +
-              math.sqrt(tiltX * tiltX + tiltY * tiltY) -
-              math.sqrt(tx * tx + ty * ty);
+              1.5 /
+                  used *
+                  (math.sqrt(tiltX * tiltX + tiltY * tiltY) -
+                      math.sqrt(tx * tx + ty * ty));
           if (gain <= 1e-6 || !_isSame(pieces[i], pieces[k])) continue;
           partner[k] = j;
           partner[i] = -1;
@@ -701,10 +705,22 @@ final class PieceMatcher {
     Float64List qs,
   ) => math.sqrt(_squaredTravel(a, ps, b, qs)) + _unlike(a, b);
 
-  static double _unlike(IconPiece a, IconPiece b) =>
-      unlike(a.length, b.length) +
-      (a.outline.isClosed == b.outline.isClosed ? 0 : 1.5) +
-      (a.isFill == b.isFill ? 0 : 1);
+  static double _unlike(IconPiece a, IconPiece b) {
+    final (isRing, length) = _kindOf(a);
+    final (meetsRing, other) = _kindOf(b);
+    return unlike(length, other) +
+        (isRing == meetsRing ? 0 : 1.5) +
+        (a.isFill == b.isFill ? 0 : 1);
+  }
+
+  /// Whether [piece] goes round something, and how long it is. What goes round no more
+  /// than a line is as good as that: a bar, or an arrow in a set of solids.
+  static (bool, double) _kindOf(IconPiece piece) {
+    final curve = piece.outline.curve, half = piece.length / 2;
+    return curve.isClosed && curve.doubleArea.abs() > 0.2 * half * half
+        ? (true, piece.length)
+        : (false, curve.isClosed ? half : piece.length);
+  }
 
   /// Whether [a] is much the same as [b], wherever the two are.
   static bool _isSame(IconPiece a, IconPiece b) {

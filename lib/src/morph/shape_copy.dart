@@ -177,10 +177,15 @@ final class _Fit {
 
   /// Null if they are not even the same kind of thing.
   static _Fit? of(IconPiece a, IconPiece b) {
-    // A ring that gets small enough is a dot.
-    final isDot = a.length < 1 || b.length < 1;
     final isRing = a.outline.isClosed && b.outline.isClosed;
-    if (!isRing && !isDot && a.outline.isClosed != b.outline.isClosed ||
+    // A ring that gets small enough is a dot. A line is a line for as long as it is
+    // longer than that.
+    final (small, large) = a.length < b.length ? (a, b) : (b, a);
+    final isLike =
+        small.length < 1
+            ? large.outline.isClosed || large.length < 2
+            : a.outline.isClosed == b.outline.isClosed;
+    if (!isLike ||
         a.ink.fill != b.ink.fill ||
         a.ink.stroke != b.ink.stroke ||
         a.ink.opacity != b.ink.opacity ||

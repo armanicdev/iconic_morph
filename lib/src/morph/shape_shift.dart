@@ -14,7 +14,8 @@ final class IconShift {
   IconShift._(this._goes, this.by, this.parts);
 
   /// How far [goes] have to move, all of them together, for most of their edges to lie
-  /// on those of [comes]. Null if there is no such way, or it is a long one.
+  /// on those of [comes]. Null if there is no such way, or it is a long one, or if there
+  /// are two and one is as good as the other.
   static IconShift? find(
     List<IconPiece> goes,
     List<IconPiece> comes,
@@ -23,19 +24,27 @@ final class IconShift {
     if (goes.isEmpty || comes.isEmpty) return null;
     final there = InkMap.ofAll(comes, pens.$2);
     IconShift? best;
-    var most = 0.0;
+    var most = 0.0, isTie = false;
     for (final way in _Way.among(goes, comes).take(_looks)) {
       final by = Offset(way.x, way.y);
       final parts = <IconPiece>[for (final part in goes) part.moved(by)];
       final here = InkMap.ofAll(parts, pens.$1);
       final shared = here.edgeSharedWith(there) + there.edgeSharedWith(here);
-      // Much of an arrow lies on itself however far it goes the way it points.
-      final score = shared + way.share;
-      if (shared <= 1 || score <= most) continue;
+      if (shared <= 1) continue;
+      // Much of an arrow lies on itself however far it goes the way it points. And most
+      // of a padlock is its body, however long the edges of the shackle are.
+      final score =
+          shared +
+          way.share +
+          here.sharedWith(there) / math.min(here.area, there.area);
+      if (score > 0.98 * most) {
+        isTie = score < 1.02 * most && (by - best!.by).distance > 3;
+      }
+      if (score <= most) continue;
       most = score;
       best = IconShift._(goes, by, parts);
     }
-    return best;
+    return isTie ? null : best;
   }
 
   /// How many ways are looked at. The right one is mostly the first.

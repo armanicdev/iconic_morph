@@ -75,15 +75,39 @@ void main() {
     }
   });
 
-  test('an arrow is not taken for a second head in front of it', () {
-    // Most of it lies on itself however far it goes the way it points.
+  test('it is the way that lines up the most', () {
+    // Of a block and two pins on it, one goes to the left and the other to the right.
+    // The pins have more of the edges, but there is next to nothing to them.
+    String icon(int block, int pins) =>
+        'M$block 12h12v9h-12zM$pins 2h1v8h-1zM${pins + 9} 2h1v8h-1z';
+    expect(shift(icon(6, 7), icon(4, 10)), isAt(-2, 0));
+    // A chevron has one leg in common with another that points elsewhere, and that
+    // from end to end.
+    expect(
+      shift('M4 7l8 8l8-8l1 1l-9 9l-9-9z', 'M7 4l8 8l-8 8l1 1l9-9l-9-9z'),
+      isAt(-4, 4),
+    );
+  });
+
+  test('of two that are as good as each other it is neither', () {
     expect(
       shift(
-        'M3 10h9v-4l7 6-7 6v-4h-9z',
-        'M3 10h4v-4l7 6-7 6v-4h-4zM12.6 6l7 6-7 6v-4l2-2-2-2z',
+        'M3 7h18v2h-18zM3 15h18v2h-18z',
+        'M3 3h18v2h-18zM3 11h18v2h-18zM3 19h18v2h-18z',
       ),
-      isAt(-5, 0),
+      isNull,
     );
+    // Unless they are all but the same: a frame that is a little larger.
+    String frame(int from, int size) {
+      final side = size - 4;
+      return 'M${from + 2} ${from}h${side}a2 2 0 0 1 2 2v${side}a2 2 0 0 1-2 2'
+          'h-${side}a2 2 0 0 1-2-2v-${side}a2 2 0 0 1 2-2z'
+          'M${from + 2} ${from + 2}v${side}h${side}v-${side}z';
+    }
+
+    final by = shift(frame(4, 16), frame(3, 18))!;
+    expect(by.dx.abs(), closeTo(1, 0.01));
+    expect(by.dy.abs(), closeTo(1, 0.01));
   });
 
   test('there is none if it is far, or nowhere, or where it was', () {

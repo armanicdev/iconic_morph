@@ -373,6 +373,26 @@ void main() {
     });
   });
 
+  group('a chevron in a set of solids', () {
+    final down = solid(
+      'M5 9a1 1 0 0 1 1.4-1.4l5.6 5.6l5.6-5.6a1 1 0 0 1 1.4 1.4l-6.3 6.3'
+      'a1 1 0 0 1-1.4 0z',
+    );
+
+    testWidgets('turns over by way of a line', (tester) async {
+      final up = solid(
+        'M5 15a1 1 0 0 0 1.4 1.4l5.6-5.6l5.6 5.6a1 1 0 0 0 1.4-1.4l-6.3-6.3'
+        'a1 1 0 0 0-1.4 0z',
+      );
+      final whole = await inkOf(tester, still(down));
+      for (final (a, b) in [(down, up), (up, down)]) {
+        final ink = await inkOf(tester, shape(a, b, 0.5));
+        expect(ink.bounds.height, lessThan(whole.bounds.height / 2));
+        expect(ink.amount / whole.amount, inInclusiveRange(0.8, 1.2));
+      }
+    });
+  });
+
   test('a line that is smaller all along has lost nothing', () {
     // A page, and two of them. Only the second is where the first was, or nearly.
     final page = lines('M4 3h16v18h-16zM8 8h8M8 12h8');
@@ -477,6 +497,16 @@ void main() {
     await expectInPlace(tester, block, slotted, (48, 30));
   });
 
+  testWidgets('a shelf in a frame comes up where it is', (tester) async {
+    const frame = 'M3 3h18v18h-18z';
+    await expectInPlace(
+      tester,
+      solid('${frame}M5 5h14v14h-14z'),
+      solid('${frame}M5 5h14v9h-14zM5 16h14v3h-14z'),
+      (48, 60),
+    );
+  });
+
   testWidgets('what is open at a corner fills in where it is', (tester) async {
     // To make room for a badge, say. As a solid that has no more of a hole than what
     // it turns into.
@@ -554,6 +584,25 @@ void main() {
     final ink = await inkOf(tester, shape(window(15), window(8), 0.5), px: 240);
     for (var x = 40; x < 205; x += 10) {
       expect(ink.at(x, 120), x == 120 ? 1 : 0, reason: '$x');
+    }
+  });
+
+  testWidgets('a line that waits is not caught up in what dissolves', (
+    tester,
+  ) async {
+    // Whether it is filled or not, the nose in this face has an outline.
+    IconGeometry face(String nose) => parse(
+      'fill="none" stroke="red" stroke-width="2"',
+      '<path d="$ring"/><path fill="$nose" d="M9 14l3-5 3 5z"/>',
+    );
+    final open = face('none'), full = face('red');
+    for (final (a, b) in [(open, full), (full, open)]) {
+      for (final t in const [0.1, 0.5, 0.9]) {
+        final ink = await inkOf(tester, shape(a, b, t));
+        for (final (x, y) in const [(3, 12), (21, 12), (12, 3), (12, 21)]) {
+          expect(ink.at(4 * x, 4 * y), greaterThan(0.99), reason: '$x $y');
+        }
+      }
     }
   });
 

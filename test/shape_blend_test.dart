@@ -173,6 +173,34 @@ void main() {
       expect(partners(_lines('M4 4h16'), _lines('M10 5h4M4 9h16')), {(0, 1)});
     });
 
+    test('are a bar and a line, however the bar is drawn', () {
+      // As a line, or as what goes round it. Either way it is not the ring.
+      final both = _lines('${circle(12, 12, 9)}M9 9v6M15 9v6');
+      for (final bars in const [
+        'M8 4v16M16 4v16',
+        'M8 4v16h1v-16zM15 4v16h1v-16z',
+      ]) {
+        expect(partners(_lines(bars), both), {(0, 1), (1, 2)}, reason: bars);
+        expect(partners(both, _lines(bars)), {(1, 0), (2, 1)}, reason: bars);
+      }
+      expect(
+        partners(
+          _solids(['M8 4v16h1v-16z', 'M15 4v16h1v-16z']),
+          _solids([circle(12, 12, 9), 'M8 9v6h1v-6z', 'M15 9v6h1v-6z']),
+        ),
+        {(0, 1), (1, 2)},
+      );
+      // It is as long as a line would be, and not as what goes round it.
+      expect(partners(_lines('M4 7v10h1v-10z'), _lines('M10 2v20M11 7v10')), {
+        (0, 1),
+      });
+      // But anything wider than that is a ring, and that no line.
+      expect(
+        partners(_lines('M6 8v8'), _lines('${circle(9, 12, 2.55)}M11.5 8v8')),
+        {(0, 1)},
+      );
+    });
+
     test('are only traded for the like of them', () {
       // Three bars for two: the middle one goes.
       final bars = _lines('M4 6h16M4 12h16M4 18h16');
@@ -180,9 +208,15 @@ void main() {
       expect(partners(bars, cross).map((p) => p.$1).toSet(), {0, 2});
       expect(partners(cross, bars).map((p) => p.$2).toSet(), {0, 2});
       // An upright line stays one, though a level one would keep the balance better.
-      final one = _lines('M2 2v8'), two = _lines('M8 2v2M8 6h6');
-      expect(partners(one, two), {(0, 0)});
-      expect(partners(two, one), {(0, 0)});
+      final upright = _lines('M2 2v8'), either = _lines('M8 2v2M8 6h6');
+      expect(partners(upright, either), {(0, 0)});
+      expect(partners(either, upright), {(0, 0)});
+      // And nothing goes a long way for it: a plus is not put together out of half of
+      // another one and the minus across from that.
+      final both = _lines('M7 9h4M9 7v4M13 16h4M4 4h16v16h-16zM4 20L20 4');
+      final one = _lines('M3 12h6M6 9v6M18 19v-14l-4 4');
+      expect(partners(both, one), containsAll([(0, 0), (1, 1)]));
+      expect(partners(one, both), containsAll([(0, 0), (1, 1)]));
     });
 
     test('are found for what cannot be measured, too', () {

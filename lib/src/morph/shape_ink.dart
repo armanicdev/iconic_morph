@@ -243,18 +243,28 @@ final class Kin {
     final both = _both.area, apart = _before.area + _after.area - 2 * both;
     final lost = (_both - half).area, stray = (half - (_before | _after)).area;
     if (_isOne) {
+      // A chevron may have a leg in common with the same one upside down. That is no
+      // leg that stays. If it is as slim as ever on the way, it turns over neatly.
+      final least = math.min(_before.area, _after.area);
+      final most = math.max(_before.area, _after.area);
+      if (both < 0.6 * least &&
+          half.area > 0.8 * most &&
+          half.area < 1.1 * least) {
+        return false;
+      }
       // A knob that slides takes a bite out of what it slides on, but no more than
       // half of what it changes there.
       if (lost > 0.1 * both && lost > 0.6 * apart) return true;
       if (lost > 0.3 * both && !_hasKnob) return true;
       // Nothing slides where one has all that the other has.
-      final isMore = both > 0.95 * math.min(_before.area, _after.area);
+      final isMore = both > 0.95 * least;
       return stray > math.max((isMore ? 0.2 : 0.35) * both, 0.65 * apart);
     }
     // The more alike the two are, the less of a detour there is reason for.
     return _edges > 1
-        ? lost > 0.06 * both || lost + stray > 0.3 * both
-        : lost > 0.2 * both ||
+        ? lost > 0.06 * both ||
+            lost + stray > (0.5 * apart).clamp(0.1 * both, 0.3 * both)
+        : lost > 0.12 * both ||
             lost + stray > math.max(0.15 * both, 0.5 * apart);
   }
 
@@ -603,16 +613,13 @@ final class _Lines {
       final a = xy[i + across], b = xy[i + 2 + across];
       final end = _after(math.max(a, b));
       for (var k = _after(math.min(a, b)); k < end; k++) {
-        final here = x + dx * ((k + 0.5) * apart - a) / (b - a);
-        // In order as they come, for there are never many.
-        var j = next[k]++;
-        for (; j > first[k] && at[j - 1] > here; j--) {
-          at[j] = at[j - 1];
-          turn[j] = turn[j - 1];
-        }
-        at[j] = here;
+        final j = next[k]++;
+        at[j] = x + dx * ((k + 0.5) * apart - a) / (b - a);
         turn[j] = b > a ? 1 : -1;
       }
+    }
+    for (var k = 0; k < count; k++) {
+      _sort(at, turn, first[k], first[k + 1]);
     }
 
     final ink = _Ink(first[count]);
@@ -626,6 +633,25 @@ final class _Lines {
       ink.finish(k);
     }
     return ink.lines;
+  }
+
+  /// Puts what is in [at] and [turn] between [from] and [to] in order, by the first.
+  static void _sort(Float64List at, Int8List turn, int from, int to) {
+    // There are a handful as a rule, which are best put in one by one. In a scribble
+    // there may be thousands, and those get near their places in longer steps first.
+    final n = to - from;
+    for (var step = n > 40 ? n ~/ 2 : 1; step > 0; step = step * 5 ~/ 11) {
+      for (var i = from + step; i < to; i++) {
+        final here = at[i], way = turn[i];
+        var j = i;
+        for (; j >= from + step && at[j - step] > here; j -= step) {
+          at[j] = at[j - step];
+          turn[j] = turn[j - step];
+        }
+        at[j] = here;
+        turn[j] = way;
+      }
+    }
   }
 
   static const int count = 48;

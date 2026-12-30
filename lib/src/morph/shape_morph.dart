@@ -24,6 +24,7 @@ import 'shape_copy.dart';
 import 'shape_figure.dart';
 import 'shape_ink.dart';
 import 'shape_shift.dart';
+import 'shape_turn.dart';
 
 /// How a shape morph pairs up two icons, and how it is timed.
 ///
@@ -62,15 +63,16 @@ class ShapeMorphSpec {
   /// arrives on its own.
   ///
   /// Like is matched with like, so that parts travel as little as possible. An icon
-  /// that is in the other as a whole, as a heart is in a heart with a circle around it,
-  /// only changes its size.
+  /// that is the other one after a quarter turn, as an arrow is that points another way,
+  /// turns. One that is in the other as a whole, as a heart is in a heart with a circle
+  /// around it, only changes its size.
   ///
   /// What has most of its ink in the same place in both icons does not travel at all.
   /// An outline fills in, or empties, where it is. One that is only interrupted in the
-  /// other icon, to let a slash through, opens a gap. And where one solid is another
-  /// with a piece cut out of it, or a detail more, only that fades, while the rest
-  /// slides over if it is a little to the side. A tile comes up behind the sign that is
-  /// then cut out of it.
+  /// other icon, to let a slash through, opens a gap. And where one solid is mostly
+  /// another, but for a piece cut out of it or a detail more, that fades, while the rest
+  /// slides over if it is a little to the side. Either could still bend into the other,
+  /// and will if that makes less of a mess.
   final bool autoPair;
 
   /// How many points [ShapeMorphPair.from] and [ShapeMorphPair.to] report. The
@@ -134,44 +136,36 @@ class ShapeMorphPair {
   ShapeMorphPair._(
     this.source,
     this.target,
-    this._samples,
-    this._lines, {
+    this._samples, {
+    List<LineBlend> lines = const <LineBlend>[],
     List<LineBlend> closing = const <LineBlend>[],
     List<LineBlend> opening = const <LineBlend>[],
     List<LineBlend> holes = const <LineBlend>[],
     PathFillType rule = PathFillType.nonZero,
     bool swells = false,
-  }) : _closing = closing,
+    _Change change = _Change.bends,
+    bool isEdge = false,
+    Offset shift = Offset.zero,
+    (IconTurn, ShapeMorphPair)? turned,
+  }) : _lines = lines,
+       _closing = closing,
        _opening = opening,
        _holes = holes,
        _rule = rule,
        _swells = swells,
-       _isEdge = false,
-       _shift = Offset.zero,
-       _change = _Change.bends;
-
-  /// Two parts that do not change their shape, but turn into one another as they are.
-  ShapeMorphPair._still(
-    this.source,
-    this.target,
-    this._samples,
-    this._change, {
-    bool isEdge = false,
-    Offset shift = Offset.zero,
-  }) : _isEdge = isEdge,
+       _change = change,
+       _isEdge = isEdge,
        _shift = shift,
-       _lines = const <LineBlend>[],
-       _closing = const <LineBlend>[],
-       _opening = const <LineBlend>[],
-       _holes = const <LineBlend>[],
-       _rule = PathFillType.nonZero,
-       _swells = false;
+       _turned = turned;
 
   factory ShapeMorphPair._between(IconPiece a, IconPiece b, int samples) {
     if (!a.ink.fill && !b.ink.fill) {
-      return ShapeMorphPair._(a, b, samples, <LineBlend>[
-        LineBlend.between(a.outline.curve, b.outline.curve),
-      ]);
+      return ShapeMorphPair._(
+        a,
+        b,
+        samples,
+        lines: <LineBlend>[LineBlend.between(a.outline.curve, b.outline.curve)],
+      );
     }
     var from = Figure.of(a), to = Figure.of(b);
     // A line that becomes its own silhouette swells into it. There is nothing
@@ -223,7 +217,7 @@ class ShapeMorphPair {
       a,
       b,
       samples,
-      lines,
+      lines: lines,
       closing: closing,
       opening: opening,
       holes: cut || join ? const <LineBlend>[] : holes,
@@ -266,6 +260,10 @@ class ShapeMorphPair {
   /// How far the two are apart, if they are the same but for that and a detail.
   final Offset _shift;
 
+  /// The turn that makes one of the other, if there is one, and what little else there
+  /// is to it: from [source] as it is once it has turned to [target].
+  final (IconTurn, ShapeMorphPair)? _turned;
+
   /// Whether a single straight line becomes a solid, or the other way round.
   late final bool _isBar = () {
     if (source.ink.fill == target.ink.fill) return false;
@@ -290,18 +288,14 @@ class ShapeMorphPair {
 
   /// Points along the outline of [source], each the partner of the one at the
   /// same place in [to].
-  late final List<Offset> from = LineBlend.pointsOf(
-    _outline,
-    _samples,
-    end: false,
-  );
+  late final List<Offset> from = switch (_turned) {
+    (final turn, final rest) => rest.from.map(turn.before).toList(),
+    null => LineBlend.pointsOf(_outline, _samples, end: false),
+  };
 
   /// Points along the outline of [target].
-  late final List<Offset> to = LineBlend.pointsOf(
-    _outline,
-    _samples,
-    end: true,
-  );
+  late final List<Offset> to =
+      _turned?.$2.to ?? LineBlend.pointsOf(_outline, _samples, end: true);
 
   /// Paints the part at the moment [t], [move] of the way across. A spring may
   /// take it beyond either end, and back.
@@ -598,18 +592,17 @@ final class _Dissolve {
       _Change.empties => 1 - ShapeMorphPair._flooded(1 - move),
       _ => move,
     };
-    void goes() => drawMoved(
-      canvas,
-      pen,
-      shift * move,
-      () => _goes.paint(canvas, room, pen, 1 - there),
-    );
-    void comes() => drawMoved(
-      canvas,
-      pen,
-      shift * (move - 1),
-      () => _comes.paint(canvas, room, pen, there),
-    );
+    void draw(_Drawings parts, double alpha, Offset by) =>
+        by == Offset.zero
+            ? parts.paint(canvas, room, pen, alpha)
+            : drawElsewhere(
+              canvas,
+              pen,
+              () => canvas.translate(by.dx, by.dy),
+              () => parts.paint(canvas, room, pen, alpha),
+            );
+    void goes() => draw(_goes, 1 - there, shift * move);
+    void comes() => draw(_comes, there, shift * (move - 1));
     if (there <= 0) {
       goes();
     } else if (there >= 1) {
@@ -766,6 +759,7 @@ final class _Planner {
         _pair(sources.first, targets.first);
       }
     } else if (spec.autoPair) {
+      _findTurn();
       // Three parts are no coincidence. With fewer there may be something better.
       _findCopy(3);
       _findRemains();
@@ -785,6 +779,25 @@ final class _Planner {
       }
     }
     return ShapeMorphGeometry._(common, pairs: _pairs, from: from, to: to);
+  }
+
+  /// Finds what is left of one icon in the other after a quarter turn, if that is all
+  /// there is to it. Some sets draw an arrow anew for every way that it may point, a
+  /// little longer or not as sharp.
+  void _findTurn() {
+    final near = math.min(4 * spec.stillTolerance, 1.0);
+    final turn = IconTurn.find(sources, targets, near);
+    if (turn == null) return;
+    for (final (part, turned, target) in turn.parts) {
+      _take(
+        ShapeMorphPair._(
+          part,
+          target,
+          spec.samples,
+          turned: (turn, _bend(turned, target)),
+        ),
+      );
+    }
   }
 
   /// Finds what is left of one icon in the other as a whole, if it is there at another
@@ -999,11 +1012,11 @@ final class _Planner {
             : _Change.dissolves;
     for (final (a, b) in kin.couples) {
       _take(
-        ShapeMorphPair._still(
+        ShapeMorphPair._(
           shift?.originOf(a) ?? a,
           b,
           spec.samples,
-          change,
+          change: change,
           isEdge: a.ink.fill != b.ink.fill && kin.isEdge(a.ink.fill ? b : a),
           shift: shift?.by ?? Offset.zero,
         ),
@@ -1058,14 +1071,20 @@ class ShapeMorphGeometry {
   /// The second icon.
   final IconGeometry to;
 
-  /// Those of [pairs] that dissolve into each other, and those that bend.
+  /// Those of [pairs] that turn, those that dissolve into each other, and those that
+  /// bend.
+  late final List<(IconTurn, ShapeMorphPair)> _turning =
+      <(IconTurn, ShapeMorphPair)>[
+        for (final pair in pairs)
+          if (pair._turned case final turned?) turned,
+      ];
   late final List<_Dissolve> _dissolves = _Dissolve.among(pairs, (
     from.strokeWidth,
     to.strokeWidth,
   ));
   late final List<ShapeMorphPair> _moving = <ShapeMorphPair>[
     for (final pair in pairs)
-      if (pair._change == _Change.bends) pair,
+      if (pair._change == _Change.bends && pair._turned == null) pair,
   ];
 
   /// Edge of the square box the morph is laid out on.
@@ -1224,6 +1243,14 @@ class ShapeMorphPainter extends CustomPainter {
     if (!moving) return;
 
     tint(color, colorEnd, colors);
+    final turning = geometry._turning;
+    if (turning.isNotEmpty) {
+      drawElsewhere(canvas, _pen, () => turning.first.$1.lay(canvas, move), () {
+        for (final (_, rest) in turning) {
+          rest._paint(canvas, _pen, t, move);
+        }
+      });
+    }
     for (final parts in geometry._dissolves) {
       parts.paint(canvas, _pen, move.clamp(0.0, 1.0));
     }

@@ -134,6 +134,12 @@ void main() {
       'M15 9l-6 6',
     ]);
     expectBothWays(percent, framed, {(0, 3), (1, 1), (2, 2)});
+    // But no line is a dot, only because there is one where it would be.
+    expectBothWays(
+      lines(['M12 19h.01', 'M9 16a4 4 0 0 1 6 0', 'M6 12.5a8 8 0 0 1 12 0']),
+      lines([frame, 'M12 13.6h.01', 'M9 12.25a4 4 0 0 1 6 0']),
+      {},
+    );
   });
 
   test('only if it is as strong', () {

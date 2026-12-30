@@ -219,6 +219,66 @@ void main() {
       expectKin(faint, faint, [(1, 1)]);
     });
 
+    test('make no mess of it if they only turn over', () {
+      String f(double x) => x.toStringAsFixed(3);
+      const r = 0.75, q = r * math.sqrt1_2;
+      // A chevron that goes [a] units down and then [b] up, and one that begins with the
+      // second leg of that and goes down again as far as the first did.
+      (String, String) chevrons(double a, double b) {
+        final x = 3 + a, y = 14.0, u = x + b, v = y - b;
+        String arc(int way, double x, double y) =>
+            'A$r $r 0 0 $way ${f(x)} ${f(y)}';
+        return (
+          'M${f(3 - q)} ${f(y - a + q)}${arc(1, 3 + q, y - a - q)}'
+              'L${f(x)} ${f(y - 2 * q)}L${f(u - q)} ${f(v - q)}'
+              '${arc(1, u + q, v + q)}L${f(x + q)} ${f(y + q)}'
+              '${arc(1, x - q, y + q)}z',
+          'M${f(x - q)} ${f(y - q)}${arc(0, x + q, y + q)}'
+              'L${f(u)} ${f(v + 2 * q)}L${f(u + a - q)} ${f(v + a + q)}'
+              '${arc(0, u + a + q, v + a - q)}L${f(u + q)} ${f(v - q)}'
+              '${arc(0, u - q, v - q)}z',
+        );
+      }
+
+      for (final (a, b, bar, isMessy) in const [
+        // The leg they have in common is little more than half of either.
+        (6.0, 7.0, 'M3 10h17v1.7h-17z', false),
+        // On the way there should be no more of it than that, and no less.
+        (6.0, 7.0, 'M3 9h17v3h-17z', true),
+        (6.0, 7.0, 'M8 10h8v1.7h-8z', true),
+        // Of these it is most.
+        (4.0, 8.0, 'M3 10h17v1.5h-17z', true),
+      ]) {
+        final (down, up) = chevrons(a, b);
+        final kin = among(solids([down]), solids([up])).single;
+        expect(
+          kin.isMessy(InkMap.of(solids([bar]).single, 2)),
+          isMessy,
+          reason: '$a, $b by way of $bar',
+        );
+      }
+    });
+
+    test('may stray or lose a little on the way, but no more', () {
+      const block = 'M4 4h16v16h-16z', pierced = '${block}M10 10v4h4v-4z';
+      const other = 'M4 4h12v12h-12z', apart = 'M5 5h12v12h-12zM11 11v2h2v-2z';
+      for (final (one, two, half, isMessy) in const [
+        // By a tenth of what they have in common if they are all but the same,
+        (block, pierced, 'M4 4h17.2v16h-17.2z', false),
+        (block, pierced, 'M4 4h17.8v16h-17.8z', true),
+        // and by an eighth if their edges are not where those of the other are.
+        (other, apart, 'M5 5h12v12h-12zM8 8v3h3v-3z', false),
+        (other, apart, 'M5 5h12v12h-12zM8 8v6h3v-6z', true),
+      ]) {
+        final kin = among(solids([one]), solids([two])).single;
+        expect(
+          kin.isMessy(InkMap.of(solids([half]).single, 2)),
+          isMessy,
+          reason: '$one, $two by way of $half',
+        );
+      }
+    });
+
     test('are somewhere', () {
       IconPiece nowhere(double x) => pieceOf([
         contourAlong(

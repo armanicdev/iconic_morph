@@ -67,6 +67,21 @@ final class Polybezier {
     isClosed,
   );
 
+  /// This contour after a quarter turn [about] a point.
+  Polybezier turned(Offset about, {required bool isClockwise}) {
+    final way = isClockwise ? 1 : -1;
+    return Polybezier._(
+      Float64List.fromList(<double>[
+        for (var i = 0; i < xy.length; i += 2) ...<double>[
+          about.dx - way * (xy[i + 1] - about.dy),
+          about.dy + way * (xy[i] - about.dx),
+        ],
+      ]),
+      straight,
+      isClosed,
+    );
+  }
+
   /// Whether this is [other], point for point and handle for handle, give or take
   /// [tolerance].
   bool isNear(Polybezier other, double tolerance) {
@@ -776,7 +791,7 @@ final class Polybezier {
 
   /// Twice the area enclosed, positive when the contour runs clockwise on
   /// screen (y down). An open contour counts as closed by a straight edge.
-  double get doubleArea {
+  late final double doubleArea = () {
     var sum = 0.0;
     for (var k = 0; k < segments; k++) {
       final i = 6 * k;
@@ -797,7 +812,7 @@ final class Polybezier {
     }
     final n = xy.length;
     return sum + xy[n - 2] * xy[1] - xy[0] * xy[n - 1];
-  }
+  }();
 
   /// Whether ([px], [py]) lies inside the contour, closed if need be.
   bool encloses(double px, double py) => windingAt(px, py).isOdd;

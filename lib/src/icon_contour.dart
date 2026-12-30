@@ -282,9 +282,15 @@ extension PieceInternals on IconPiece {
   Object get shape => _shape ?? this;
 
   /// This piece in another place, moved [by] so much.
-  IconPiece moved(Offset by) => IconPiece._(
+  IconPiece moved(Offset by) => _along((curve) => curve.moved(by));
+
+  /// This piece after a quarter turn [about] a point.
+  IconPiece turned(Offset about, {required bool isClockwise}) =>
+      _along((curve) => curve.turned(about, isClockwise: isClockwise));
+
+  IconPiece _along(Polybezier Function(Polybezier curve) move) => IconPiece._(
     <IconContour>[
-      for (final c in contours) IconContour._(c.curve.moved(by), c._sampleStep),
+      for (final c in contours) IconContour._(move(c.curve), c._sampleStep),
     ],
     _ink,
     _shape,

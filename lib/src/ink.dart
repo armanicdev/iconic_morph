@@ -186,14 +186,17 @@ void drawPartAsOne(
   canvas.restore();
 }
 
-/// The same for whatever [draw] draws with [pen] that is to come out [by] so much from
-/// where it draws it.
-void drawMoved(Canvas canvas, Paint pen, Offset by, void Function() draw) {
-  if (by == Offset.zero) return draw();
+/// Draws whatever [draw] does with [pen], in another place: wherever that is on the
+/// canvas once [lay] has moved it.
+void drawElsewhere(
+  Canvas canvas,
+  Paint pen,
+  void Function() lay,
+  void Function() draw,
+) {
   _putDown(canvas, pen);
-  canvas
-    ..save()
-    ..translate(by.dx, by.dy);
+  canvas.save();
+  lay();
   draw();
   _putDown(canvas, pen);
   canvas.restore();
@@ -212,6 +215,7 @@ void dissolve(
   required void Function() comes,
   required void Function() goes,
 }) {
+  _putDown(canvas, pen);
   canvas.saveLayer(room, Paint());
   pen.blendMode = BlendMode.plus;
   comes();
@@ -496,7 +500,7 @@ bool _waits(
   StrokeCap? cap,
   StrokeJoin? join,
 ) {
-  // What dissolves goes down in a layer of its own.
+  // What dissolves has to add up.
   if (!_together ||
       pen.maskFilter != null ||
       pen.blendMode != BlendMode.srcOver) {
