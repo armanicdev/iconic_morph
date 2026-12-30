@@ -281,6 +281,15 @@ extension PieceInternals on IconPiece {
   /// What it is a piece of: the same object for all of a shape's.
   Object get shape => _shape ?? this;
 
+  /// This piece in another place, moved [by] so much.
+  IconPiece moved(Offset by) => IconPiece._(
+    <IconContour>[
+      for (final c in contours) IconContour._(c.curve.moved(by), c._sampleStep),
+    ],
+    _ink,
+    _shape,
+  );
+
   /// Paints the piece at [scale] times its size about [center], its line with
   /// it.
   void paintScaled(

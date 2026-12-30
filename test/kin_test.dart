@@ -258,6 +258,67 @@ void main() {
     });
   });
 
+  group('what has only moved a little', () {
+    // A padlock that makes room for its shackle as that opens.
+    final locked = solid(
+      'M5 10h2v-3a5 5 0 0 1 10 0v3h2v11h-14zM9 10v-3a3 3 0 0 1 6 0v3z'
+      'M7 12h10v7h-10z',
+    );
+    final open = solid(
+      'M2 10h10v-3a5 5 0 0 1 10 0v3h-2v-3a3 3 0 0 0-6 0v3h2v11h-14z'
+      'M4 12h10v7h-10z',
+    );
+
+    testWidgets('slides over, and only the rest of it fades', (tester) async {
+      for (final t in const [0.3, 0.5, 0.8]) {
+        final ink = await inkOf(tester, shape(locked, open, t), px: 240);
+        double at(double x, double y) =>
+            ink.at((10 * x).round(), (10 * y).round());
+        // The body is all there, and nothing is in it.
+        final left = 5 - 3 * t;
+        expect(at(left + 1, 15), closeTo(1, 0.01), reason: 'left at $t');
+        expect(at(left + 13, 15), closeTo(1, 0.01), reason: 'right at $t');
+        expect(at(left + 7, 20), closeTo(1, 0.01), reason: 'below at $t');
+        expect(at(left + 7, 15), 0, reason: 'inside at $t');
+        // One of the legs is there before, and another one after.
+        expect(at(left + 3, 8), closeTo(1 - t, 0.01), reason: 'shut at $t');
+        expect(at(left + 19, 8), closeTo(t, 0.01), reason: 'open at $t');
+        final back = await inkOf(tester, shape(open, locked, 1 - t), px: 240);
+        expect(back.differenceFrom(ink), lessThan(0.01));
+      }
+    });
+
+    testWidgets('is itself again at either end', (tester) async {
+      for (final (a, b) in [(locked, open), (open, locked)]) {
+        for (final (t, icon) in [(0.0, a), (1.0, b)]) {
+          final ink = await inkOf(tester, shape(a, b, t), px: 240);
+          final whole = await inkOf(tester, still(icon), px: 240);
+          expect(ink.differenceFrom(whole), 0);
+        }
+      }
+    });
+
+    test('bends if it can', () {
+      const head = 'a4 4 0 1 0 0 8a4 4 0 1 0 0-8z';
+      const chest = 'a7 7 0 0 1 14 0z';
+      final one = solid('M12 3${head}M5 21$chest');
+      final two = solid(
+        'M9 3${head}M2 21${chest}M14 3a4 4 0 0 1 0 8a6 6 0 0 0 0-8z'
+        'M17 14.5a7 7 0 0 1 5 6.5h-3a9 9 0 0 0-2-6.5z',
+      );
+      for (final (a, b, by) in [(one, two, -3), (two, one, 3)]) {
+        final g = plan(a, b);
+        expect(g.pairs, hasLength(2));
+        for (final pair in g.pairs) {
+          final way = pair.target.centroid - pair.source.centroid;
+          expect(way.dx, closeTo(by, 0.01));
+          expect(way.dy, closeTo(0, 0.01));
+        }
+        expect(g.exits.length + g.enters.length, 2);
+      }
+    });
+  });
+
   test('a line that is smaller all along has lost nothing', () {
     // A page, and two of them. Only the second is where the first was, or nearly.
     final page = lines('M4 3h16v18h-16zM8 8h8M8 12h8');

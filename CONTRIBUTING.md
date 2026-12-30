@@ -28,9 +28,10 @@ What moves it:
   still, where a gap opens, what fills in or fades, what becomes what. The matching
   and the blending are in `morph/shape_blend.dart`. `morph/likeness.dart` tells
   whether two parts are the same, `morph/shape_ink.dart` how much they have in common,
-  and `morph/shape_copy.dart` whether one icon is in the other as a whole, at another
-  size. `morph/shape_figure.dart` takes a solid apart into its edge and its holes. What
-  two icons share, its `CommonGround`, stays where it is in the other morph as well.
+  `morph/shape_shift.dart` how far to one side of the other they are, and
+  `morph/shape_copy.dart` whether one icon is in the other as a whole, at another size.
+  `morph/shape_figure.dart` takes a solid apart into its edge and its holes. What two
+  icons share, its `CommonGround`, stays where it is in the other morph as well.
 - **`playback.dart`** decides when anything starts, rests, turns round or stops,
   once, for every widget. The widgets only say what that looks like.
 

@@ -58,6 +58,15 @@ final class Polybezier {
     isClosed,
   );
 
+  /// This contour, moved [by] so much.
+  Polybezier moved(Offset by) => Polybezier._(
+    Float64List.fromList(<double>[
+      for (var i = 0; i < xy.length; i++) xy[i] + (i.isEven ? by.dx : by.dy),
+    ]),
+    straight,
+    isClosed,
+  );
+
   /// Whether this is [other], point for point and handle for handle, give or take
   /// [tolerance].
   bool isNear(Polybezier other, double tolerance) {

@@ -28,8 +28,8 @@ final class IconCopy {
   /// How each of the one lies to each of the other, by turns.
   final List<_Fit?> _fits;
 
-  /// How far a part of a copy may be from where it belongs. The smaller one is mostly
-  /// drawn anew, with its corners as round as ever.
+  /// How far a part of a copy may be from where it belongs, by the measure of the
+  /// smaller one. That is mostly drawn anew, with its corners as round as ever.
   static const double _near = 1.5;
 
   /// How much of an icon there has to be, by the length of its lines, if it is more
@@ -244,9 +244,11 @@ final class _Fit {
       _other - _both * scale < _other / 64;
 
   /// The square of how far off the second is from where the first would be at [scale]
-  /// and moved by [dx] and [dy].
+  /// and moved by [dx] and [dy], by the measure of the smaller one.
   double offBy(double scale, double dx, double dy) {
     final x = scale * fromX + dx - toX, y = scale * fromY + dy - toY;
-    return scale * scale * _size - 2 * scale * _both + _other + x * x + y * y;
+    final off =
+        scale * scale * _size - 2 * scale * _both + _other + x * x + y * y;
+    return scale > 1 ? off / (scale * scale) : off;
   }
 }
