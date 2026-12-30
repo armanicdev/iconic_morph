@@ -39,9 +39,9 @@ IconButton(
 )
 ```
 
-What the two have in common holds still, and the rest bends across. Tap again half
-way and it turns round in mid-air. Colour and size come from the button, as they
-would for an `Icon`.
+What the two have in common holds still, an outline fills in where it is, and the
+rest bends across. Tap again half way and it turns round in mid-air. Colour and size
+come from the button, as they would for an `Icon`.
 
 Everywhere an icon is asked for you can give the path of an SVG asset, listed under
 `flutter: assets:` in your `pubspec.yaml` like any other, or SVG markup itself. Three

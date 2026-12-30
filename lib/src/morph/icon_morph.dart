@@ -353,17 +353,23 @@ class IconicMorphPainter extends CustomPainter {
 
   /// Where along the route the line's tail and head are at time [t].
   ///
-  /// The head sets off first, by [IconMorphPlan.headLead], and the tail catches
-  /// up, so the line stretches out over the flight. Backwards, the end that
-  /// landed leads the way home.
+  /// The end in front sets off first, by [IconMorphPlan.headLead], and the other
+  /// catches up, so the line stretches out over the flight. On the way back it is
+  /// the tail that is in front.
   (double, double) _reach(double t) {
     final gone = reverse ? 1 - t : t;
     final ahead = plan.curve.at((gone * plan.headLead).clamp(0.0, 1.0));
     final behind = plan.curve.at(gone);
     final flight = geom.lTot - geom.lSrc;
-    return reverse
-        ? (geom.sEntry * (1 - behind), geom.lTot - flight * ahead)
-        : (geom.sEntry * behind, geom.lSrc + flight * ahead);
+    final (tail, head) =
+        reverse
+            ? (geom.sEntry * (1 - ahead), geom.lTot - flight * behind)
+            : (geom.sEntry * behind, geom.lSrc + flight * ahead);
+    // On a curve that goes too far and comes back, the end behind would overtake
+    // the one in front, and a short line be gone for a while.
+    final least = math.min(geom.lSrc, geom.lTot - geom.sEntry);
+    final start = tail.clamp(0.0, geom.lTot - least);
+    return (start, math.max(head, start + least));
   }
 
   @override
@@ -429,15 +435,16 @@ class IconicMorphPainter extends CustomPainter {
       _pen.maskFilter = blurOf(_blurMax * 4 * t * (1 - t), scale);
     }
     final (tail, head) = _reach(t);
-    final (cap, join) = endsBetween(source.ink, target.ink, t);
-    drawLine(
+    drawLineBetween(
       canvas,
+      geom.viewBox,
       _pen,
+      source.ink,
+      target.ink,
+      t,
       (path) => geom.route.appendRange(path, tail, head),
       alpha: source.opacity + (target.opacity - source.opacity) * t,
       width: width,
-      cap: cap,
-      join: join,
     );
     _pen.maskFilter = null;
   }

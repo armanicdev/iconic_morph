@@ -61,6 +61,20 @@ final class Ink {
         );
   }
 
+  /// This ink for a line that has no corners, until it becomes something that does.
+  ///
+  /// Those begin as the turn at its end, and have to look like that, or they would
+  /// show at once.
+  Ink get forBar => Ink(
+    fill: fill,
+    stroke: stroke,
+    evenOdd: evenOdd,
+    weight: weight,
+    opacity: opacity,
+    cap: cap,
+    join: cap == StrokeCap.round ? StrokeJoin.round : StrokeJoin.bevel,
+  );
+
   /// Paints [path] as this ink says, faded to [alpha], in the colour and at the
   /// width of [pen].
   void paint(Canvas canvas, Path path, Paint pen, {double alpha = 1}) {
@@ -133,17 +147,6 @@ final class Ink {
       Object.hash(fill, stroke, evenOdd, weight, opacity, cap, join);
 }
 
-/// The caps and joins of a line that is [t] of the way from one in the ink of [a]
-/// to one in that of [b].
-///
-/// There is nothing between two kinds of cap. So one gives way to the other half
-/// way, where everything moves the most and it shows the least. A solid has no
-/// line, and so no say in it.
-(StrokeCap, StrokeJoin) endsBetween(Ink a, Ink b, double t) {
-  final ink = a.stroke && (t < 0.5 || !b.stroke) ? a : b;
-  return ink.stroke ? (ink.cap, ink.join) : (StrokeCap.round, StrokeJoin.round);
-}
-
 /// Draws on a square of [box] units whatever [draw] does with an opaque version
 /// of [color], and fades that to [color] as a whole.
 ///
@@ -156,15 +159,36 @@ void drawAsOne(
   void Function(Color solid) draw,
 ) {
   assert(!_together, 'lines that wait would miss the layer they belong in');
-  canvas.saveLayer(
-    // Room for whatever moves beyond the box, and no more: a layer costs by its
-    // area.
-    Rect.fromLTWH(0, 0, box, box).inflate(box / 2),
-    _fading(color.a),
-  );
+  canvas.saveLayer(_roomFor(box), _fading(color.a));
   draw(color.withValues(alpha: 1));
   canvas.restore();
 }
+
+/// Draws one thing as it turns into another where it is, on a square of [box]
+/// units: what [comes] and what [goes], each faint enough for the two to add up.
+///
+/// Laid over each other, they would be darker along the edges they share, and the
+/// lines of a small icon a good deal bolder on the way than at either end.
+void dissolve(
+  Canvas canvas,
+  double box,
+  Paint pen, {
+  required void Function() comes,
+  required void Function() goes,
+}) {
+  if (_any) _putDown(canvas, pen);
+  canvas.saveLayer(_roomFor(box), Paint());
+  pen.blendMode = BlendMode.plus;
+  comes();
+  goes();
+  if (_any) _putDown(canvas, pen);
+  pen.blendMode = BlendMode.srcOver;
+  canvas.restore();
+}
+
+/// Room for whatever moves beyond a square of [box] units, and no more: a layer
+/// costs by its area.
+Rect _roomFor(double box) => Rect.fromLTWH(0, 0, box, box).inflate(box / 2);
 
 /// What to put a layer down with for it to come out at [alpha].
 Paint _fading(double alpha) =>
@@ -229,6 +253,31 @@ void drawInk(
   _lay(canvas, path, pen, style, alpha, width, cap, join);
 }
 
+/// Fills what [shape] adds to a path, but for what [holes] does. However those
+/// lie, beyond the edge or over each other, they take ink away and never add any.
+void drawCut(
+  Canvas canvas,
+  Paint pen,
+  void Function(Path path) shape,
+  void Function(Path path) holes, {
+  double alpha = 1,
+}) {
+  final color = pen.color;
+  final whole = scratchPath();
+  shape(whole);
+  canvas.saveLayer(whole.getBounds(), _fading(color.a * alpha));
+  pen.color = color.withValues(alpha: 1);
+  _lay(canvas, whole, pen, PaintingStyle.fill, 1, null, null, null);
+  final gone = scratchPath();
+  holes(gone);
+  pen.blendMode = BlendMode.dstOut;
+  _lay(canvas, gone, pen, PaintingStyle.fill, 1, null, null, null);
+  pen
+    ..blendMode = BlendMode.srcOver
+    ..color = color;
+  canvas.restore();
+}
+
 void _lay(
   Canvas canvas,
   Path path,
@@ -285,6 +334,51 @@ void drawLine(
     width: width,
     cap: cap,
     join: join,
+  );
+}
+
+/// The same for a line that is [t] of the way from one in the ink of [a] to one in
+/// that of [b], on a square of [box] units.
+///
+/// There is nothing between two kinds of cap. So as it passes the middle, the line
+/// with the one dissolves into the line with the other. A solid has no line, and so
+/// no say in it.
+void drawLineBetween(
+  Canvas canvas,
+  double box,
+  Paint pen,
+  Ink a,
+  Ink b,
+  double t,
+  void Function(Path path) trace, {
+  required double width,
+  double alpha = 1,
+}) {
+  if (width < _noWidth) return;
+  final before = a.stroke ? (a.cap, a.join) : null;
+  final after = b.stroke ? (b.cap, b.join) : null;
+  final from = before ?? after ?? (StrokeCap.round, StrokeJoin.round);
+  final to = after ?? from;
+  void line((StrokeCap, StrokeJoin) ends, double alpha) => drawLine(
+    canvas,
+    pen,
+    trace,
+    alpha: alpha,
+    width: width,
+    cap: ends.$1,
+    join: ends.$2,
+  );
+
+  const start = 0.4, end = 0.6;
+  final there = ((t - start) / (end - start)).clamp(0.0, 1.0);
+  if (from == to || there <= 0) return line(from, alpha);
+  if (there >= 1) return line(to, alpha);
+  dissolve(
+    canvas,
+    box,
+    pen,
+    comes: () => line(to, alpha * there),
+    goes: () => line(from, alpha * (1 - there)),
   );
 }
 

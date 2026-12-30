@@ -98,6 +98,15 @@ void main() {
         ),
         ['M4 12h16'],
       );
+      // As Figma writes it: what is cut out of the icon is in that colour as well.
+      expect(
+        paths(
+          '<rect width="24" height="24" fill="white"/>'
+          '<path fill="#22C55E" d="M3 3h18v18H3z"/>'
+          '<path stroke="white" d="M8 12L11 15L16 9"/>',
+        ),
+        ['M3 3h18v18H3z', 'M8 12L11 15L16 9'],
+      );
     });
 
     test('but anything else of that kind is part of it', () {
@@ -111,6 +120,7 @@ void main() {
         '<circle cx="12" cy="12" r="20" fill="white"/>',
         '<rect width="24" height="24" fill="white" stroke="red"/>',
         '<rect width="24" height="24" fill="currentColor"/>',
+        '<rect width="24" height="24" fill="white" opacity=".3"/>', // a tint
         '$icon<rect width="24" height="24" fill="white"/>',
       ]) {
         expect(paths('$shape$icon').length, greaterThan(1), reason: shape);
@@ -612,8 +622,46 @@ void main() {
 
     test('nested as deep as anyone would, but no deeper', () {
       String nested(int deep) => '${'<g>' * deep}<path d="M1 1h1z"/>';
-      expect(paths(nested(300)), ['M1 1h1z']);
+      expect(paths(nested(150)), ['M1 1h1z']);
       expect(() => paths(nested(100000)), throwsFormatException);
+    });
+
+    test('no file takes long to read, however it is made', () {
+      String icon(String inside) => '<svg viewBox="0 0 24 24">$inside</svg>';
+      const shape = '<path fill="red" d="M1 1h1z"/>';
+      const n = 40000;
+      final chain = <String>[
+        for (var i = 0; i < 20000; i++)
+          '<g id="a$i"><use href="#a${i + 1}"/></g>',
+      ];
+      final files = <String, String>{
+        'a colour': icon('<path d="M1 1h1z" fill="rgb(${' ' * 4000}x"/>'),
+        'a colour for many': icon(
+          '<g fill="rgb(${' ' * n}x">${'<path d="M1 1h1z"/>' * 5000}</g>',
+        ),
+        'a transform': icon('<g transform="${'a' * n}">$shape</g>'),
+        'half a transform': icon('<g transform="${'a(' * n}">$shape</g>'),
+        'a style': icon('<g style="fill:${' ' * n}x">$shape</g>'),
+        'comments': icon('<style>${'/* ' * n}</style>$shape'),
+        'at-rules': icon('<style>${'@' * n}{}</style>$shape'),
+        'styles': icon('${'<style></style>' * n}$shape'),
+        'rules': icon('<style>${'g{}' * n}</style>${'<g/>' * n}'),
+        'declarations': '${'<!a>' * n}${icon(shape)}',
+        'uses of uses': icon('<defs>${chain.join()}</defs><use href="#a0"/>'),
+        'uses of a lot': icon(
+          '<defs><g id="a" class="${'a ' * n}"/></defs>'
+          '${'<use href="#a"/>' * n}',
+        ),
+      };
+      files.forEach((name, markup) {
+        final clock = Stopwatch()..start();
+        try {
+          SvgIcon.parse(markup);
+        } on FormatException {
+          // As good an answer as any.
+        }
+        expect(clock.elapsedMilliseconds, lessThan(2000), reason: name);
+      });
     });
 
     test('never hangs or throws on mangled input', () {

@@ -243,16 +243,24 @@ void main() {
     'stroke-linecap="round" stroke-linejoin="round"><path d="$d"/></svg>',
   );
 
+  IconGeometry solid(String d, {String rule = 'evenodd'}) => IconGeometry.parse(
+    '<svg viewBox="0 0 24 24"><path fill="red" fill-rule="$rule" d="$d"/></svg>',
+  );
+
+  const linear = ShapeMorphSpec(curve: Curves.linear);
   CustomPainter shape(
     IconGeometry from,
     IconGeometry to,
     double t, {
-    ShapeMorphSpec spec = const ShapeMorphSpec(curve: Curves.linear),
+    ShapeMorphSpec spec = linear,
+    Color color = black,
+    Color? chrome,
   }) => ShapeMorphPainter(
     geometry: ShapeMorphGeometry.build(from, to, spec),
     spec: spec,
     animation: AlwaysStoppedAnimation<double>(t),
-    color: black,
+    color: color,
+    chromeColor: chrome,
   );
 
   group('the picture', () {
@@ -340,10 +348,6 @@ void main() {
   });
 
   group('solids', () {
-    IconGeometry solid(String d) => IconGeometry.parse(
-      '<svg viewBox="0 0 24 24"><path fill="red" fill-rule="evenodd" '
-      'd="$d"/></svg>',
-    );
     // Two round windows, side by side and one above the other.
     final beside = solid(
       'M2 2h20v20H2ZM5 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0ZM13 12a3 3 0 1 0 6 0 3 3 '
@@ -383,6 +387,73 @@ void main() {
       final before = (await inkOf(tester, still(bar))).amount;
       final first = (await inkOf(tester, shape(bar, slotted, 0.001))).amount;
       expect(first / before, closeTo(1, 0.03));
+    });
+
+    testWidgets('a window goes along with the wall around it', (tester) async {
+      // A frame shrinks into its corner, or grows out of it. Half way the wall is
+      // as thick as ever, all the way round.
+      final frame = solid('M2 2h20v20H2ZM4 4h16v16H4Z');
+      final block = solid('M2 18h4v4H2Z');
+      for (final (a, b) in [(frame, block), (block, frame)]) {
+        final half = await inkOf(tester, shape(a, b, 0.5));
+        expect(half.at(8 * 4, 16 * 4), 0);
+        for (final (x, y) in const [(3, 16), (13, 16), (8, 11), (8, 21)]) {
+          expect(half.at(x * 4, y * 4), 1, reason: '$x, $y');
+        }
+      }
+    });
+
+    testWidgets('a window never turns into ink', (tester) async {
+      // Not where it lies over another.
+      final two = solid('M1 1h22v22H1ZM6 10h4v4H6ZM14 10h4v4h-4Z');
+      final other = solid('M1 1h22v22H1ZM7 7h10v10H7ZM11 19h2v2h-2Z');
+      final half = await inkOf(tester, shape(two, other, 0.5));
+      expect(half.at(13 * 4, 15 * 4), 0);
+      // And not where the shape has withdrawn from around it.
+      final square = solid('M2 2h20v20H2ZM10 10h4v4h-4Z');
+      final corner = solid('M2 2h4v16h16v4H2Z');
+      for (final painter in [
+        shape(square, corner, 0.7),
+        shape(corner, square, 0.3),
+      ]) {
+        final ink = await inkOf(tester, painter);
+        expect(ink.at(12 * 4, 12 * 4), 0);
+        expect(ink.at(3 * 4, 12 * 4), 1);
+      }
+      // It fades as one with the rest.
+      const grey = Color(0x80000000);
+      final whole = await inkOf(tester, shape(square, corner, 0.7));
+      final faded = await inkOf(
+        tester,
+        shape(square, corner, 0.7, color: grey),
+      );
+      expect(faded.amount / whole.amount, closeTo(grey.a, 0.01));
+      expect(faded.darkest, closeTo(grey.a, 0.01));
+    });
+
+    testWidgets('a window that has closed stays closed', (tester) async {
+      final ring = icons['ring']!;
+      final disc = solid('M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z');
+      for (final curve in const <Curve>[
+        Curves.easeOutBack,
+        Curves.easeInBack,
+        IconicSpringCurve(velocity: 12), // which goes too far, and comes back
+      ]) {
+        final spec = ShapeMorphSpec(curve: curve);
+        var beyond = 0;
+        for (var i = 1; i < 40; i++) {
+          final t = i / 40, at = curve.transform(t);
+          if (at > 0 && at < 1) continue;
+          beyond++;
+          final there = at <= 0 ? shape(disc, ring, t, spec: spec) : null;
+          final ink = await inkOf(
+            tester,
+            there ?? shape(ring, disc, t, spec: spec),
+          );
+          expect(ink.at(48, 48), 1, reason: '$curve at $t');
+        }
+        expect(beyond, greaterThan(3));
+      }
     });
 
     testWidgets('of several outlines stay solid where they overlap', (
@@ -437,6 +508,9 @@ void main() {
       final ink = await inkOf(tester, shape(soft, sharp, t));
       expect(ink.differenceFrom(await inkOf(tester, still(icon))), 0);
     }
+    // There is nothing between the two, and yet it is not one and then the other.
+    final jump = await worstJump(tester, (t) => shape(soft, sharp, t));
+    expect(jump, lessThan(0.005));
   });
 
   testWidgets('two colours meet the still icon at both ends as well', (
@@ -549,10 +623,248 @@ void main() {
       }
     });
 
+    test('is not weighed up for ever', () {
+      // A field of dashes, and a solid with as many windows.
+      Iterable<String> field(int n, String one) sync* {
+        for (var i = 0; i < n; i++) {
+          yield 'M${2 + i % 40 / 2} ${2 + i ~/ 40 / 2}$one';
+        }
+      }
+
+      final clock = Stopwatch()..start();
+      final dashes = ShapeMorphGeometry.build(
+        lines(field(1600, 'h.2').join()),
+        lines(field(1200, 'v.2').join()),
+        const ShapeMorphSpec(),
+      );
+      expect((dashes.pairs.length, dashes.exits.length), (1200, 400));
+      final windows = ShapeMorphGeometry.build(
+        solid('M1 1h22v22H1z${field(900, 'h.2v.2h-.2z').join()}'),
+        solid('M1 1h22v22H1z${field(800, 'v.3h.3v-.3z').join()}'),
+        const ShapeMorphSpec(),
+      );
+      expect(windows.pairs, hasLength(1));
+      expect(clock.elapsedMilliseconds, lessThan(3000));
+    });
+
     test('a ring without its z is still a ring', () {
       final a = lines('M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0');
       expect(a.contours.single.isClosed, isTrue);
     });
+  });
+
+  group('a line that becomes a solid', () {
+    // A tick, and the silhouette of that very tick.
+    final tick = IconGeometry.parse(
+      '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="1.5" '
+      'stroke-linecap="round" stroke-linejoin="round">'
+      '<path d="m4.5 12.75 6 6 9-13.5"/></svg>',
+    );
+    IconGeometry tickSolid({double up = 0}) => IconGeometry.parse(
+      '<svg viewBox="0 0 24 24"><path fill="red" fill-rule="evenodd" '
+      'transform="translate(0 ${-up})" d="M19.916 4.626a.75.75 0 0 1 .208 '
+      '1.04l-9 13.5a.75.75 0 0 1-1.154.114l-6-6a.75.75 0 0 1 1.06-1.06l5.353 '
+      '5.353 8.493-12.74a.75.75 0 0 1 1.04-.207Z"/></svg>',
+    );
+
+    /// The two of them from one to the other and back, at every moment.
+    Future<void> watch(
+      WidgetTester tester,
+      IconGeometry a,
+      IconGeometry b,
+      void Function(double t, Ink ink) look,
+    ) async {
+      for (var i = 0; i <= 10; i++) {
+        look(i / 10, await inkOf(tester, shape(a, b, i / 10)));
+        look(i / 10, await inkOf(tester, shape(b, a, 1 - i / 10)));
+      }
+    }
+
+    testWidgets('does not move where that is the same drawing', (tester) async {
+      // A cross of two lines, and as a single shape.
+      final lines = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2">'
+        '<path d="M12 4v16M4 12h16"/></svg>',
+      );
+      final cross = solid('M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7Z');
+      final g = ShapeMorphGeometry.build(lines, cross, linear);
+      expect(g.pairs.map((p) => p.source), lines.pieces);
+      expect(g.pairs.map((p) => p.target), [
+        cross.pieces.single,
+        cross.pieces.single,
+      ]);
+      expect((g.exits.length, g.enters.length), (0, 0));
+      expect(g.pairs.first.from.first, const Offset(12, 4));
+      // Nor where a file has some of it twice.
+      final twice = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2">'
+        '<path d="M12 4v16M4 12h16"/><path d="M12 4v16"/></svg>',
+      );
+      for (final (a, b) in [
+        (lines, cross),
+        (twice, cross),
+        (tick, tickSolid()),
+      ]) {
+        final there = await inkOf(tester, still(a));
+        final apart = there.differenceFrom(await inkOf(tester, still(b)));
+        expect(apart, lessThan(0.05));
+        await watch(tester, a, b, (t, ink) {
+          expect(ink.differenceFrom(there), lessThan(apart + 0.02));
+        });
+      }
+    });
+
+    testWidgets('holds still while the rest of that comes up around it', (
+      tester,
+    ) async {
+      // A calendar, and the same with its head filled in.
+      final calendar = lines('M4 5h16v15H4zM4 10h16');
+      for (final rule in ['evenodd', 'nonzero']) {
+        final full = solid('M3 4h18v17H3ZM5 11v8h14v-8Z', rule: rule);
+        final before = await inkOf(tester, still(calendar));
+        var head = 0.0;
+        await watch(tester, calendar, full, (t, ink) {
+          for (var y = 0; y < 96; y++) {
+            for (var x = 0; x < 96; x++) {
+              if (before.at(x, y) == 1) expect(ink.at(x, y), 1, reason: '$t');
+            }
+          }
+          expect(ink.at(48, 60), 0, reason: 'its page, at $t');
+          expect(ink.at(48, 30), greaterThanOrEqualTo(head - 1e-6));
+          head = ink.at(48, 30);
+        });
+        expect(head, 1);
+      }
+    });
+
+    testWidgets('turns into it where it only happens to lie in it', (
+      tester,
+    ) async {
+      final sheet = solid('M2 2h20v20H2Z');
+      final menu = icons['menu']!;
+      final g = ShapeMorphGeometry.build(menu, sheet, linear);
+      expect((g.pairs.length, g.exits.length), (1, 2));
+      // One ring follows some of the edge, but is another shape.
+      final ring = lines('M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z');
+      for (final (icon, t) in [(menu, 0.5), (ring, 0.3)]) {
+        final ink = await inkOf(tester, shape(icon, sheet, t));
+        expect(ink.at(10, 10), 0, reason: 'its corner is not there yet');
+      }
+      // And a shade of the whole is not the whole.
+      final tinted = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24"><path fill="red" opacity=".3" '
+        'd="M2 2h20v20H2Z"/></svg>',
+      );
+      final frame = lines('M3 3h18v18H3z');
+      final half = await inkOf(tester, shape(frame, tinted, 0.5));
+      expect(half.at(12, 48), lessThan(1));
+    });
+
+    testWidgets('swells, if that is as thin, and floods nothing', (
+      tester,
+    ) async {
+      const up = 4.0;
+      await watch(tester, tick, tickSolid(up: up), (t, ink) {
+        // Between its legs, well clear of both.
+        expect(ink.at(44, ((13 - up * t) * 4).round()), 0, reason: '$t');
+      });
+      final ring = lines('M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z');
+      final small = solid(
+        'M8 3a5 5 0 1 0 0 10a5 5 0 1 0 0-10ZM8 5a3 3 0 1 0 0 6a3 3 0 1 0 0-6Z',
+      );
+      for (final loop in [
+        ring,
+        lines('M12 4a8 8 0 1 1 0 16a8 8 0 1 1 0-16z'),
+      ]) {
+        await watch(tester, loop, small, (t, ink) {
+          final middle = ((12 - 4 * t) * 4).round();
+          expect(ink.at(middle, middle), 0, reason: '$t');
+        });
+      }
+    });
+
+    testWidgets('sprouts no corners', (tester) async {
+      IconGeometry bar(String cap) => IconGeometry.parse(
+        '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="3">'
+        '<path stroke-linecap="$cap" d="M6 5v14"/></svg>',
+      );
+      final slab = solid('M14 5h5v14h-5Z');
+      for (final cap in ['butt', 'round']) {
+        expect(
+          await worstJump(tester, (t) => shape(bar(cap), slab, t)),
+          lessThan(0.05),
+          reason: cap,
+        );
+      }
+    });
+
+    testWidgets('keeps its width until it is gone', (tester) async {
+      // An icon without a line has no say in how wide one is.
+      final frame = lines('M3 3h18v18H3z');
+      final sheet = solid('M2 2h20v20H2Z');
+      final thin = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width=".5">'
+        '<path d="M2.25 2.25h19.5v19.5H2.25z"/></svg>',
+      );
+      for (final icon in [frame, thin]) {
+        for (final (a, b, t) in [(icon, sheet, 0.4), (sheet, icon, 0.6)]) {
+          final painter = shape(a, b, t);
+          final ink = await inkOf(tester, painter);
+          final middle = ink.at(48, 48);
+          expect(middle, closeTo(0.4 / 0.7, 0.01));
+          final own = await inkOf(tester, still(icon));
+          expect(
+            (ink.amount - middle * 80 * 80) / own.amount,
+            closeTo(1 - middle, 0.02),
+          );
+        }
+      }
+    });
+  });
+
+  testWidgets('parts of different strength each fade as one', (tester) async {
+    // A frame that holds still, and a sheet that comes up behind it.
+    const outline =
+        '<path fill="none" stroke="red" stroke-width="2" '
+        'stroke-linejoin="round" d="M5 5h14v14H5z"/>';
+    final empty = IconGeometry.parse('<svg viewBox="0 0 24 24">$outline</svg>');
+    final full = IconGeometry.parse(
+      '<svg viewBox="0 0 24 24"><path fill="red" d="M5 5h14v14H5z"/>'
+      '$outline</svg>',
+    );
+    const half = Color(0x80000000);
+    for (final (color, chrome) in const [(half, black), (black, half)]) {
+      CustomPainter at(double t) => ShapeMorphPainter(
+        geometry: ShapeMorphGeometry.build(empty, full, linear),
+        spec: linear,
+        animation: AlwaysStoppedAnimation<double>(t),
+        color: color,
+        chromeColor: chrome,
+        chromeColorEnd: color,
+      );
+      final last = await inkOf(tester, at(0.99999));
+      final end = await inkOf(tester, at(1));
+      expect(last.differenceFrom(end), lessThan(0.01));
+      final first = await inkOf(tester, at(0.00001));
+      expect(first.darkest, closeTo(chrome.a, 0.01));
+    }
+  });
+
+  testWidgets('a line widens in step with its shape, not its colour', (
+    tester,
+  ) async {
+    IconGeometry line(String d, double width) => IconGeometry.parse(
+      '<svg viewBox="0 0 24 24" fill="none" stroke="red" '
+      'stroke-width="$width"><path d="$d"/></svg>',
+    );
+    final thin = line('M4 12h16', 1), thick = line('M12 4v16', 4);
+    const early = ShapeMorphSpec(
+      curve: Curves.linear,
+      colorCurve: Interval(0, 0.1),
+    );
+    final ink = await inkOf(tester, shape(thin, thick, 0.2, spec: early));
+    final usual = await inkOf(tester, shape(thin, thick, 0.2));
+    expect(ink.differenceFrom(usual), lessThan(0.01));
   });
 
   group('a crossed-out icon', () {
@@ -733,6 +1045,17 @@ void main() {
         }
       }
     });
+
+    test(
+      'a dash that happens to lie on an outline is not what is left of it',
+      () {
+        final frame = lines('M3 3h18v18H3z');
+        final chip = lines('M7 7h10v10H7zM12 3h1.5');
+        final g = ShapeMorphGeometry.build(frame, chip, const ShapeMorphSpec());
+        expect(g.gaps, isEmpty);
+        expect(g.pairs.map((p) => p.source), contains(frame.pieces.single));
+      },
+    );
 
     test('a line that merely crosses another is not a part of it', () {
       final g = ShapeMorphGeometry.build(

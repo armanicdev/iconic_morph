@@ -120,6 +120,14 @@ void main() {
         () => svg('<g transform="scale(1e308)"><path d="M9 9h99"/></g>'),
         throwsFormatException,
       );
+      for (final d in const [
+        'M0 0L1e200 1e200L0 1e200',
+        'M1e155 0h9',
+        'M0 0A1 1 1e308 0 1 10 10', // an arc turned round out of all reason
+        'M1 1A1e155 1e308 9 1 1 5 1e39',
+      ]) {
+        expect(() => svg('<path d="$d"/>'), throwsFormatException, reason: d);
+      }
     });
 
     testWidgets('a shape that draws nothing has no say in the rest', (
@@ -214,6 +222,17 @@ void main() {
         'd="M2 2h14v14h-14zM8 8h14v14h-14z"/></svg>',
       );
       expect(g.pieces, hasLength(1));
+    });
+
+    test('are told apart quickly, or not at all', () {
+      IconGeometry solids(int n) => IconGeometry.parse(
+        '<svg viewBox="0 0 24 24"><path fill="red" d="'
+        '${'M0 0h24v24H0zM4 4v2h2v-2z' * (n ~/ 2)}"/></svg>',
+      );
+      expect(solids(20).pieces, hasLength(1));
+      final clock = Stopwatch()..start();
+      expect(solids(10000).pieces, hasLength(1));
+      expect(clock.elapsedMilliseconds, lessThan(2000));
     });
 
     test('the outline is what goes round the rest, not what is longest', () {

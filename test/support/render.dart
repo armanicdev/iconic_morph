@@ -85,6 +85,40 @@ Future<Ink> inkOf(
   }))!;
 }
 
+/// How much of what [at] paints changes at once, at the most: over each of the
+/// stretches in which it changes a lot, halved until that is no time at all.
+Future<double> worstJump(
+  WidgetTester tester,
+  CustomPainter Function(double t) at,
+) async {
+  const steps = 40, stretches = 8;
+  final frames = <Ink>[
+    for (var i = 0; i <= steps; i++) await inkOf(tester, at(i / steps)),
+  ];
+  final changes = <(double, int)>[
+    for (var i = 0; i < steps; i++)
+      (frames[i + 1].differenceFrom(frames[i]), i),
+  ]..sort((a, b) => b.$1.compareTo(a.$1));
+  var worst = 0.0;
+  for (final (change, i) in changes.take(stretches)) {
+    var from = i / steps, to = (i + 1) / steps, most = change;
+    var a = frames[i], c = frames[i + 1];
+    for (var k = 0; k < 14 && most > worst; k++) {
+      final half = (from + to) / 2;
+      final b = await inkOf(tester, at(half));
+      final early = b.differenceFrom(a), late = c.differenceFrom(b);
+      most = math.max(early, late);
+      if (early > late) {
+        (to, c) = (half, b);
+      } else {
+        (from, a) = (half, b);
+      }
+    }
+    worst = math.max(worst, most);
+  }
+  return worst;
+}
+
 const Color black = Color(0xFF000000);
 
 /// [effect] on [geometry] at progress [t].

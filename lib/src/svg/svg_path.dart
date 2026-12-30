@@ -271,6 +271,8 @@ final class _PathReader {
       delta -= 2 * math.pi;
     }
 
+    if (!delta.isFinite) throw _error('Number out of range');
+
     // The nudge keeps a mathematically exact quarter turn from rounding up into
     // two segments.
     final pieces = (delta / (math.pi / 2 + 0.001)).abs().ceil();

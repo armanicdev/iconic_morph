@@ -19,7 +19,13 @@ const double rounding = 0.02;
 /// sampled likeness of it. A morph therefore starts and lands on exactly the
 /// picture the still icon shows, and every frame between is as smooth.
 final class LineBlend {
-  LineBlend._(this._a, this._b, this._straight, {required this.isClosed});
+  LineBlend._(
+    this._a,
+    this._b,
+    this._straight, {
+    required this.isClosed,
+    this.vanishes = false,
+  });
 
   /// Blends [a] into [b], lined up so that points travel as little as they can.
   /// [keepDirection] stops either from being turned round, for outlines whose
@@ -44,15 +50,20 @@ final class LineBlend {
     );
   }
 
-  /// Blends [c] into the point it balances on: how a hole with no counterpart
-  /// closes.
-  factory LineBlend.toPoint(Polybezier c) {
+  /// Blends [c] into the point [at]: how a hole with no counterpart closes.
+  factory LineBlend.toPoint(Polybezier c, Offset at) {
     final point = Float64List(c.xy.length);
     for (var i = 0; i < point.length; i += 2) {
-      point[i] = c.centroid.dx;
-      point[i + 1] = c.centroid.dy;
+      point[i] = at.dx;
+      point[i + 1] = at.dy;
     }
-    return LineBlend._(c.xy, point, c.straight, isClosed: c.isClosed);
+    return LineBlend._(
+      c.xy,
+      point,
+      c.straight,
+      isClosed: c.isClosed,
+      vanishes: true,
+    );
   }
 
   final Float64List _a;
@@ -62,13 +73,19 @@ final class LineBlend {
   /// Whether both ends are rings.
   final bool isClosed;
 
+  /// Whether one end is no more than a point. A spring may well go beyond that,
+  /// but what has closed stays closed.
+  final bool vanishes;
+
   /// The same blend run the other way.
-  LineBlend get reversed => LineBlend._(_b, _a, _straight, isClosed: isClosed);
+  LineBlend get reversed =>
+      LineBlend._(_b, _a, _straight, isClosed: isClosed, vanishes: vanishes);
 
   /// Adds the contour [t] of the way through the blend to [out].
   void appendAt(Path out, double t) {
     final a = _a, b = _b;
-    double at(int i) => a[i] + (b[i] - a[i]) * t;
+    final u = vanishes ? t.clamp(0.0, 1.0) : t;
+    double at(int i) => a[i] + (b[i] - a[i]) * u;
     out.moveTo(at(0), at(1));
     for (var k = 0; k < _straight.length; k++) {
       final i = 6 * k;
@@ -86,6 +103,65 @@ final class LineBlend {
       }
     }
     if (isClosed) out.close();
+  }
+
+  /// Whether one of [holes], on its way, comes to lie beyond the [edge] of the
+  /// shape it is a hole in, or over another.
+  static bool stray(List<LineBlend> holes, LineBlend edge) {
+    // Whether every joint of [inner], or else any of them, is inside [outer].
+    bool isIn(
+      Float64List inner,
+      Float64List outer,
+      LineBlend blend, {
+      required bool every,
+    }) {
+      for (var i = 0; i < inner.length; i += 6) {
+        final times = Polybezier.windingOf(
+          outer,
+          blend._straight,
+          inner[i],
+          inner[i + 1],
+        );
+        if ((times != 0) != every) return !every;
+      }
+      return every;
+    }
+
+    for (var step = 1; step < 10; step++) {
+      final rim = edge._at(step / 10);
+      final now = <Float64List>[for (final hole in holes) hole._at(step / 10)];
+      final boxes = <Rect>[for (final xy in now) _boxOf(xy)];
+      for (var i = 0; i < now.length; i++) {
+        if (!isIn(now[i], rim, edge, every: true)) return true;
+        for (var j = 0; j < i; j++) {
+          if (boxes[i].overlaps(boxes[j]) &&
+              (isIn(now[i], now[j], holes[j], every: false) ||
+                  isIn(now[j], now[i], holes[i], every: false))) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  Float64List _at(double t) {
+    final out = Float64List(_a.length);
+    for (var i = 0; i < out.length; i++) {
+      out[i] = _a[i] + (_b[i] - _a[i]) * t;
+    }
+    return out;
+  }
+
+  static Rect _boxOf(Float64List xy) {
+    var left = xy[0], top = xy[1], right = left, bottom = top;
+    for (var i = 2; i < xy.length; i += 2) {
+      left = math.min(left, xy[i]);
+      right = math.max(right, xy[i]);
+      top = math.min(top, xy[i + 1]);
+      bottom = math.max(bottom, xy[i + 1]);
+    }
+    return Rect.fromLTRB(left, top, right, bottom);
   }
 
   /// [count] points spread along one end of the blend, for inspection.
@@ -447,6 +523,115 @@ final class LineGaps {
   static final Expando<Float64List> _tracks = Expando<Float64List>('LineGaps');
 }
 
+/// Tells which lines a solid is drawn over.
+///
+/// The solid form of an icon keeps to the edges of the one in outline, and what is
+/// a line in both is a thin shape in it. None of that has to move for the one to
+/// become the other.
+abstract final class LinesUnder {
+  /// How much of its edge a solid shares with the lines under it, at the least.
+  /// Any less, and it is another shape that they happen to lie in.
+  static const double _some = 0.25;
+
+  /// The same for a single ring, which could just as well turn into another shape.
+  static const double _most = 0.6;
+
+  /// Those of [lines], [pen] units wide, that lie under [solid] give or take
+  /// [tolerance]. There are none unless its edge follows them.
+  static List<IconPiece> of(
+    IconPiece solid,
+    List<IconPiece> lines, {
+    required double pen,
+    required double tolerance,
+  }) {
+    if (!solid.isFill || solid.opacity < 1) return const <IconPiece>[];
+    final box = solid.bounds.inflate(tolerance);
+    late final edges = <Float64List>[
+      for (final c in solid.contours) _trackOf(c.curve),
+    ];
+    final under = <IconPiece>[
+      for (final line in lines)
+        if (!line.ink.fill &&
+            line.opacity >= 1 &&
+            box.contains(line.bounds.topLeft) &&
+            box.contains(line.bounds.bottomRight) &&
+            _isUnder(solid, edges, line, pen * line.ink.weight / 2, tolerance))
+          line,
+    ];
+    if (under.isEmpty) return under;
+
+    final edge = _trackOf(solid.outline.curve);
+    final n = edge.length ~/ 2;
+    var shared = 0;
+    for (var i = 1; i < n; i++) {
+      final x = edge[2 * i], y = edge[2 * i + 1];
+      final isShared = under.any(
+        (line) =>
+            _distance(_trackOf(line.outline.curve), x, y) <=
+            pen * line.ink.weight / 2 + tolerance,
+      );
+      if (isShared) shared++;
+    }
+    final isRing = under.length == 1 && under.single.outline.isClosed;
+    final least = isRing ? _most : _some;
+    return shared < least * (n - 1) ? const <IconPiece>[] : under;
+  }
+
+  /// Whether [line], [half] of its width to either side, is covered by [solid].
+  static bool _isUnder(
+    IconPiece solid,
+    List<Float64List> edges,
+    IconPiece line,
+    double half,
+    double tolerance,
+  ) {
+    final curve = line.outline.curve;
+    final track = _trackOf(curve);
+    final n = track.length ~/ 2;
+    // A line that is cut off square ends at the edge, and not half a width inside.
+    final isCut = !curve.isClosed && line.ink.cap != StrokeCap.round;
+    final skip = isCut ? (half * (n - 1) / curve.length).ceil() : 0;
+    if (n <= 2 * skip) return false;
+    for (var i = skip; i < n - skip; i++) {
+      final x = track[2 * i], y = track[2 * i + 1];
+      var winding = 0;
+      for (final c in solid.contours) {
+        winding += c.curve.windingAt(x, y);
+      }
+      if (solid.ink.evenOdd ? winding.isEven : winding == 0) return false;
+      for (final edge in edges) {
+        if (_distance(edge, x, y) < half - tolerance) return false;
+      }
+    }
+    return true;
+  }
+
+  static double _distance(Float64List track, double x, double y) {
+    var best = double.infinity;
+    for (var i = 2; i < track.length; i += 2) {
+      final ax = track[i - 2], ay = track[i - 1];
+      final dx = track[i] - ax, dy = track[i + 1] - ay;
+      final l2 = dx * dx + dy * dy;
+      final t =
+          l2 > 0 ? (((x - ax) * dx + (y - ay) * dy) / l2).clamp(0.0, 1.0) : 0.0;
+      final ex = x - ax - dx * t, ey = y - ay - dy * t;
+      best = math.min(best, ex * ex + ey * ey);
+    }
+    return math.sqrt(best);
+  }
+
+  /// A point for about every unit of [curve], which at that is as good as the
+  /// curve itself.
+  static Float64List _trackOf(Polybezier curve) =>
+      _tracks[curve] ??= curve.roughSample(
+        curve.length.clamp(4, 100).ceil() + 1,
+      );
+
+  static final Expando<Float64List> _tracks = Expando<Float64List>(
+    'LinesUnder',
+  );
+}
+
 /// Decides which parts of one icon become which parts of another.
 final class PieceMatcher {
   /// Matches [from] against [to].
@@ -468,8 +653,7 @@ final class PieceMatcher {
     final cost = <List<double>>[
       for (final a in from) <double>[for (final b in to) _travel(a, b)],
     ];
-    final partner =
-        n <= m ? _assign(cost) : _invert(_assign(_transpose(cost)), n);
+    final partner = assign(cost);
 
     // Optimal for travel. If one side has parts to spare, trading a used one
     // for a spare while that lowers travel and tilt together settles which.
@@ -560,18 +744,21 @@ final class PieceMatcher {
         if (sum < best) best = sum;
       }
     }
-    // Like should become like: a frame a frame and a dot a dot, even when a
-    // smaller part happens to lie closer.
-    final size = (math.log(p.length + 1) - math.log(q.length + 1)).abs();
     final cost =
         math.sqrt(best / (n + 1)) +
-        2.5 * size +
+        unlike(p.length, q.length) +
         (p.isClosed == q.isClosed ? 0 : 1.5) +
         (a.isFill == b.isFill ? 0 : 1);
     // Geometry made by hand may hold anything, and there is no choosing the
     // least of what cannot be compared.
     return cost.isFinite ? cost : 1e6;
   }
+
+  /// What it costs two lines to be of the lengths [a] and [b]. Like should become
+  /// like: a frame a frame and a dot a dot, even when a smaller part happens to
+  /// lie closer.
+  static double unlike(double a, double b) =>
+      2.5 * (math.log(a + 1) - math.log(b + 1)).abs();
 
   static final Expando<Float64List> _samples = Expando<Float64List>(
     'PieceMatcher',
@@ -590,8 +777,24 @@ final class PieceMatcher {
     return out;
   }
 
-  /// The Hungarian method: for each row of [cost], which has no more rows than
-  /// columns, the column that makes the total least.
+  /// How many ways there may be to match two lists before one is as good as
+  /// another. The work of finding the best goes with the cube of what is in them.
+  static const int crowd = 100000;
+
+  /// For each row of [cost] the column that makes the total least, or -1 where
+  /// there are not enough to go round.
+  static List<int> assign(List<List<double>> cost) {
+    final n = cost.length;
+    if (n == 0 || cost.first.isEmpty) return List<int>.filled(n, -1);
+    if (n * cost.first.length > crowd) {
+      return List<int>.generate(n, (i) => i < cost.first.length ? i : -1);
+    }
+    return n <= cost.first.length
+        ? _assign(cost)
+        : _invert(_assign(_transpose(cost)), n);
+  }
+
+  /// The Hungarian method, for no more rows than columns.
   static List<int> _assign(List<List<double>> cost) {
     final n = cost.length, m = cost.first.length;
     final u = List<double>.filled(n + 1, 0), v = List<double>.filled(m + 1, 0);

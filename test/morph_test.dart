@@ -187,6 +187,54 @@ void main() {
       }
     });
 
+    testWidgets('its line stretches out on the way there and on the way back', (
+      tester,
+    ) async {
+      // There is nothing to see but the line, and it is never any shorter than at
+      // the end where it is the shortest. Nor is it on a curve that goes too far.
+      final bar = lines('M4 6h7'), other = lines('M12 18h8');
+      final dot = lines('M5 5h.01'), far = lines('M19 19h.01');
+      for (final (a, b) in [(bar, other), (dot, far)]) {
+        final least = (await inkOf(tester, still(a))).amount;
+        for (final curve in const <Curve>[
+          IconicEase.flight,
+          Curves.easeOutBack,
+          Curves.easeInBack,
+        ]) {
+          final plan = IconMorphPlan(curve: curve);
+          for (final reverse in [false, true]) {
+            var most = 0.0;
+            for (var i = 0; i <= 40; i++) {
+              final ink = await inkOf(
+                tester,
+                worm(a, b, i / 40, plan: plan, reverse: reverse),
+              );
+              expect(ink.amount, greaterThan(0.95 * least), reason: '$curve');
+              most = math.max(most, ink.amount);
+            }
+            expect(most, greaterThan(1.4 * least), reason: '$curve, $reverse');
+          }
+        }
+      }
+    });
+
+    testWidgets('one kind of cap dissolves into another', (tester) async {
+      final round = lines('M4 6h7');
+      final cut = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2">'
+        '<path d="M12 18h8"/></svg>',
+      );
+      for (final (a, b) in [(round, cut), (cut, round)]) {
+        for (final (t, icon) in [(0.001, a), (0.999, b)]) {
+          final ink = await inkOf(tester, worm(a, b, t));
+          final there = await inkOf(tester, still(icon));
+          expect(ink.differenceFrom(there), lessThan(0.04));
+        }
+        final jump = await worstJump(tester, (t) => worm(a, b, t));
+        expect(jump, lessThan(0.01));
+      }
+    });
+
     testWidgets('its line never stands still while it is on its way', (
       tester,
     ) async {

@@ -17,8 +17,9 @@ Most code compiles and runs as it is. What to look at:
   and joins. All of them used to be 2 units wide with round ends. `strokeWidth: 2`
   brings that width back.
 - **Silhouettes are filled**, at rest and in motion. An SVG that names neither a
-  `fill` nor a `stroke` is a solid one, unless none of its lines encloses anything.
-  It used to be drawn as an outline, and a solid icon turned into one as it moved.
+  `fill` nor a `stroke` is a solid one, as browsers have it, unless something else
+  about it says that it is a line drawing. It used to be drawn as an outline, and a
+  solid icon turned into one as it moved.
 - **Size and colour come from the `IconTheme` too**, so an icon in an
   `IconButton`, a tab or a navigation bar looks as an `Icon` there would. The
   colour of the text still counts wherever that is set closer by. `size` and
@@ -60,7 +61,8 @@ And below the widgets:
 - `ShapeMorphGeometry.still`, `exits` and `enters` hold pieces too, and
   `ShapeMorphPair` has no public constructor. `gaps` is new, and a painter of your
   own has to draw it: an outline that is only interrupted in the other icon is there
-  now, and not among the pairs.
+  now, and not among the pairs. A solid that is drawn over several lines is in a pair
+  with each of them.
 - `Projector3D.matrixFor` and `projectInto` are gone, and with them the bundled
   `Matrix4` and `Vector3`. `project` and `projectPolyline` are still there.
 - `samples` and `sampleStep` only decide which points your own code sees. Nothing
@@ -86,6 +88,9 @@ And below the widgets:
   an artboard left behind the icon does not cover it.
 - **Solid icons take part in everything.** They are drawn on as an outline that
   floods, turn in 3D without vanishing edge-on, and morph into outlines and back.
+- **Outlines that fill in.** When one icon is the solid form of the other, a shape
+  morph leaves every line where it is, and the solid comes up around it. What is a
+  line in both does not move at all, however the two files put it.
 - **Gaps that open.** When one icon is the other with an interruption in it, as a
   crossed-out bell is, a shape morph leaves the outline where it is and opens the
   gap (`ShapeMorphGap`).

@@ -32,7 +32,7 @@ const double kIconStrokeWidth = 2;
 ///    stretch of the clock.
 ///  * **Draw in viewBox space.** The canvas is already scaled, and the pen
 ///    already has the icon's colour, weight, caps and joins, and fills where the
-///    icon is solid. Draw with it, and leave it as you found it.
+///    icon is solid. It is made anew for every frame, so change it as you like.
 ///  * **Draw pieces, not contours**, with [IconPiece.paint] or
 ///    [IconGeometry.paint]. A hole in a solid icon is a contour too, and filled
 ///    by itself it is no hole.

@@ -626,6 +626,13 @@ final class Polybezier {
     return Polybezier._(out, flags, isClosed);
   }
 
+  /// An open contour as the ring that goes along it and comes back the same way,
+  /// round nothing.
+  Polybezier get thereAndBack {
+    final there = chain(<Polybezier>[this, reversed()]);
+    return Polybezier._(there.xy, there.straight, true);
+  }
+
   /// A closed contour made to start [s] along instead of where it did.
   Polybezier startingAt(double s) {
     assert(isClosed, 'only a closed contour can start anywhere');
@@ -718,7 +725,16 @@ final class Polybezier {
   /// How many times the contour, closed if need be, goes round ([px], [py]):
   /// clockwise on screen less the other way. Counts crossings against each segment
   /// split into four chords, which is ample for telling a hole from an island.
-  int windingAt(double px, double py) {
+  int windingAt(double px, double py) => windingOf(xy, straight, px, py);
+
+  /// The same of a contour of which there is no more than its [xy], and which of
+  /// its segments are [straight].
+  static int windingOf(
+    Float64List xy,
+    Uint8List straight,
+    double px,
+    double py,
+  ) {
     var winding = 0;
     var x0 = xy[0], y0 = xy[1];
     void edge(double x, double y) {
@@ -729,7 +745,7 @@ final class Polybezier {
       y0 = y;
     }
 
-    for (var k = 0; k < segments; k++) {
+    for (var k = 0; k < straight.length; k++) {
       final i = 6 * k;
       if (straight[k] == 0) {
         for (var j = 1; j < 4; j++) {

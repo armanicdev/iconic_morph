@@ -477,7 +477,7 @@ class IconGeometry {
             sampleStep: sampleStep,
           ),
       ];
-      if (contours.any((c) => !c.length.isFinite)) {
+      if (!contours.every((c) => _isSane(c.curve))) {
         throw FormatException('An icon cannot be infinitely large', shape.data);
       }
       if (contours.isNotEmpty) drawn.add((shape, contours));
@@ -569,6 +569,14 @@ class IconGeometry {
     return best;
   }
 
+  /// Whether [curve] is of a size to do sums with.
+  static bool _isSane(Polybezier curve) {
+    const most = 1e9;
+    return curve.length < most &&
+        curve.xy[0].abs() < most &&
+        curve.xy[1].abs() < most;
+  }
+
   /// Splits one filled shape into the figures that can move on their own: each
   /// outer edge with the holes directly inside it, and whatever overlaps it. An
   /// island inside a hole is a figure again.
@@ -579,6 +587,8 @@ class IconGeometry {
         for (final c in contours) _pieceOf([c], ink),
       ];
     }
+    // No icon has as many, and telling them apart takes the square of it.
+    if (n > 1000) return <IconPiece>[_pieceOf(contours, ink)];
     final figure = List<int>.generate(n, (i) => i);
     int root(int i) => figure[i] == i ? i : figure[i] = root(figure[i]);
 

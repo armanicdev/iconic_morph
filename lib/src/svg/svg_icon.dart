@@ -82,7 +82,7 @@ final class SvgTransform {
     return out;
   }
 
-  static final RegExp _function = RegExp(r'([a-zA-Z]+)\s*\(([^)]*)\)');
+  static final RegExp _function = RegExp(r'\b([a-zA-Z]+)\s*\(([^()]*)\)');
 }
 
 /// One shape of an icon: its outline as path data, and how it is inked.
@@ -256,28 +256,33 @@ final RegExp _number = RegExp(r'[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?');
 /// An element of the document: just enough of a DOM to resolve inheritance,
 /// styles and references.
 final class _Node {
-  _Node(this.name, this.attributes);
+  _Node(this.name, this.attributes, this.size);
 
   /// Lower-cased, without a namespace prefix.
   final String name;
   final Map<String, String> attributes;
+
+  /// How long the tag is.
+  final int size;
   final List<_Node> children = <_Node>[];
 
   /// Raw content, kept for `<style>` only.
   String text = '';
 }
 
-/// How deep elements may nest, and how many of them may be drawn, with every use
-/// of one counting as another. No icon comes near either; a file made to bring an
-/// app down does.
-const int _deepest = 500;
-const int _most = 50000;
+/// How deep elements may nest, by way of a `<use>` or not, and how much there may
+/// be to read in all, in characters or thereabouts, with every use of an element
+/// counting as another. No icon comes near either. A file made to bring an app down
+/// does.
+const int _deepest = 200;
+const int _most = 10000000;
 
 /// Scans markup into a tree. Lenient by design: an unclosed tag, a stray close
 /// or a missing root still yields whatever could be read.
 _Node _parseMarkup(String s) {
-  final root = _Node('', const <String, String>{});
+  final root = _Node('', const <String, String>{}, 0);
   final open = <_Node>[root];
+  late final lower = s.toLowerCase();
   final n = s.length;
   var i = 0;
 
@@ -301,8 +306,8 @@ _Node _parseMarkup(String s) {
       } else {
         // A doctype may carry an internal subset in brackets, with its own '>'.
         i = after('>', tag);
-        final subset = find('[', tag);
-        if (subset >= 0 && subset < i) i = after('>', after(']', subset));
+        final subset = s.substring(tag, i).indexOf('[');
+        if (subset >= 0) i = after('>', after(']', tag + subset));
       }
       continue;
     }
@@ -396,12 +401,12 @@ _Node _parseMarkup(String s) {
     }
     i = j;
 
-    final node = _Node(name, attributes);
+    final node = _Node(name, attributes, j - tag);
     open.last.children.add(node);
     if (selfClosing) continue;
     if (name == 'style' || name == 'script') {
       i = math.min(i, n);
-      final end = s.toLowerCase().indexOf('</$name', i);
+      final end = lower.indexOf('</$name', i);
       node.text = s.substring(i, end < 0 ? n : end);
       i = end < 0 ? n : after('>', end);
     } else if (open.length > _deepest) {
@@ -458,27 +463,38 @@ Map<String, String> _declarations(String source) {
   for (final part in source.split(';')) {
     final colon = part.indexOf(':');
     if (colon <= 0) continue;
-    out[part.substring(0, colon).trim().toLowerCase()] =
-        part
-            .substring(colon + 1)
-            .replaceFirst(RegExp(r'\s*!important\s*$'), '')
-            .trim();
+    var value = part.substring(colon + 1).trim();
+    if (value.endsWith('!important')) {
+      value = value.substring(0, value.length - 10).trimRight();
+    }
+    out[part.substring(0, colon).trim().toLowerCase()] = value;
   }
   return out;
 }
 
+String _withoutComments(String css) {
+  final out = StringBuffer();
+  var i = 0;
+  while (true) {
+    final start = css.indexOf('/*', i);
+    final end = start < 0 ? -1 : css.indexOf('*/', start + 2);
+    if (end < 0) return (out..write(css.substring(i))).toString();
+    out.write(css.substring(i, start));
+    i = end + 2;
+  }
+}
+
 List<_Rule> _parseRules(String css) {
-  final source = css
-      .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
-      .replaceAll(RegExp(r'<!\[CDATA\[|\]\]>'), '');
+  final source = _withoutComments(
+    css,
+  ).replaceAll(RegExp(r'<!\[CDATA\[|\]\]>'), '');
   final rules = <_Rule>[];
   var i = 0;
   while (true) {
     final brace = source.indexOf('{', i);
     if (brace < 0) break;
     // An @import or @charset has no block, and ends at its semicolon.
-    final prelude =
-        source.substring(i, brace).replaceAll(RegExp('@[^;]*;'), '').trim();
+    final prelude = source.substring(i, brace).split(';').last.trim();
     if (prelude.startsWith('@')) {
       // An at-rule may nest blocks; step over the whole of it.
       var depth = 1, j = brace + 1;
@@ -750,9 +766,9 @@ final class _DocumentReader {
   final Set<String> _colours = <String>{};
 
   /// The elements around the one being drawn, by way of a `<use>` or not, and how
-  /// many have been.
+  /// much has been read for those so far.
   final List<_Node> _open = <_Node>[];
-  int _visited = 0;
+  int _spent = 0;
 
   List<_Rule> _rules = const <_Rule>[];
   Map<String, _Node>? _byId;
@@ -805,13 +821,14 @@ final class _DocumentReader {
   }
 
   /// Whether the first shape is what the icon lies on, rather than part of it: a
-  /// rectangle over the whole of a box with an edge of [edge], in a colour that
-  /// nothing on it has. Drawing tools write one for the white of the artboard,
+  /// rectangle over the whole of a box with an edge of [edge], with something of
+  /// another colour on it. Drawing tools write one for the white of the artboard,
   /// and in a single colour it would hide everything there is.
   bool _hasBackdrop(double edge) {
     if (_groundColour == null ||
         _shapes.length < 2 ||
-        _colours.contains(_groundColour)) {
+        _shapes.first.opacity < 1 ||
+        _colours.every((colour) => colour == _groundColour)) {
       return false;
     }
     final ground = _shapes.first;
@@ -882,8 +899,12 @@ final class _DocumentReader {
     if (_hidden.contains(node.name) && (use == null || node.name != 'symbol')) {
       return;
     }
-    if (++_visited > _most) {
-      throw const FormatException('More than $_most elements to an icon');
+    _spent += 100 + node.size + 10 * _rules.length;
+    if (_spent > _most) {
+      throw const FormatException('There is too much in it for an icon');
+    }
+    if (_open.length > _deepest) {
+      throw const FormatException('More than $_deepest elements deep');
     }
     final attributes = node.attributes;
 
@@ -903,6 +924,14 @@ final class _DocumentReader {
       return value == null || value == 'inherit' ? null : value.trim();
     }
 
+    // It goes for everything inside as well, and is looked at anew for each.
+    String? colour(String property) {
+      final value = look(property);
+      return value == null || value.length < 200
+          ? value
+          : value.substring(0, 200);
+    }
+
     if (look('display') == 'none') return;
     final alpha = opacity * _fraction(look('opacity'), 1);
     if (alpha < _invisible) return;
@@ -911,8 +940,8 @@ final class _DocumentReader {
     final visibility = look('visibility');
     final rule = look('fill-rule');
     final paint = _Paint(
-      fill: look('fill') ?? inherited.fill,
-      stroke: look('stroke') ?? inherited.stroke,
+      fill: colour('fill') ?? inherited.fill,
+      stroke: colour('stroke') ?? inherited.stroke,
       width:
           width == null
               ? inherited.width
@@ -1162,13 +1191,13 @@ final class _DocumentReader {
       return (int.tryParse(digits, radix: 16) ?? 255) / 255;
     }
     // rgba(r, g, b, a) or rgb(r g b / a), and the same for hsl.
-    final parts = _colorFunction.firstMatch(paint)?.group(1);
+    final parts = _colorFunction.firstMatch(paint)?.group(1)!.trim();
     final alpha = parts?.split(RegExp(r'[\s,/]+')).elementAtOrNull(3);
     return _fraction(alpha, 1);
   }
 
   static final RegExp _colorFunction = RegExp(
-    r'^(?:rgb|hsl)a?\(\s*([^)]*?)\s*\)$',
+    r'^(?:rgb|hsl)a?\(([^)]*)\)$',
     caseSensitive: false,
   );
 
