@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/widgets.dart';
 
 import '../icon_animation_profile.dart';
@@ -100,20 +101,35 @@ class IconicMorphSequence extends StatefulWidget {
 }
 
 class _IconicMorphSequenceState extends State<IconicMorphSequence>
-    with IconRequests<IconicMorphSequence> {
+    with
+        SingleTickerProviderStateMixin<IconicMorphSequence>,
+        IconRequests<IconicMorphSequence> {
   /// A copy, so that a list changed in place is noticed too.
   late List<String> _icons = List<String>.of(widget.icons);
 
-  /// Icons that would not load, to be passed over from then on.
+  /// Icons that would not load, to be passed over until they do.
   final Set<String> _broken = <String>{};
 
   int _index = 0;
   Timer? _dwell;
 
+  /// Moves on with the next frame. On a page that is covered by another there is
+  /// none for it, and the sequence waits there until it can be seen again.
+  late final Ticker _turn;
+
   /// The icon the hero is at rest on, or null until it says that it is.
   String? _reached;
 
   bool get _isResting => _icons.isNotEmpty && _icons[_index] == _reached;
+
+  @override
+  void initState() {
+    super.initState();
+    _turn = createTicker((_) {
+      _turn.stop();
+      _advance(_index);
+    });
+  }
 
   @override
   void didUpdateWidget(IconicMorphSequence old) {
@@ -157,13 +173,14 @@ class _IconicMorphSequenceState extends State<IconicMorphSequence>
 
   void _hold() {
     _dwell?.cancel();
+    _turn.stop();
     dropRequest();
   }
 
   void _schedule() {
     _hold();
     if (widget.autoplay && _icons.length > 1) {
-      _dwell = Timer(widget.dwell, () => _advance(_index));
+      _dwell = Timer(widget.dwell, _turn.start);
     }
   }
 
@@ -176,8 +193,9 @@ class _IconicMorphSequenceState extends State<IconicMorphSequence>
         if (!widget.loop) return;
         next = 0;
       }
-      if (next == _index) return; // all the way round, and nothing to show
-    } while (_broken.contains(_icons[next]));
+      // All the way round, and nothing to show: perhaps the next time.
+      if (next == _index) return _schedule();
+    } while (_isBroken(_icons[next]));
 
     final ready = requestIcons(
       <String>[_icons[next]],
@@ -190,6 +208,18 @@ class _IconicMorphSequenceState extends State<IconicMorphSequence>
     if (ready != null) _moveTo(next);
   }
 
+  /// Whether [icon] is known not to load. It is asked for again then, without a
+  /// word, for when its turn comes next: the network may be back by that time.
+  bool _isBroken(String icon) {
+    if (!_broken.contains(icon)) return false;
+    unawaited(
+      IconGeometry.load(
+        icon,
+      ).then<void>((_) => _broken.remove(icon), onError: (Object _) {}),
+    );
+    return true;
+  }
+
   void _moveTo(int next) {
     setState(() => _index = next);
     // Given the same icon again, the hero has nowhere to go and nothing to say.
@@ -199,6 +229,7 @@ class _IconicMorphSequenceState extends State<IconicMorphSequence>
   @override
   void dispose() {
     _dwell?.cancel();
+    _turn.dispose();
     super.dispose();
   }
 

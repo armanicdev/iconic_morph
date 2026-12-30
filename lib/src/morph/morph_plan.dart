@@ -1,6 +1,7 @@
 /// @docImport 'icon_morph.dart';
 library;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 
 import '../easing.dart';
@@ -310,43 +311,9 @@ class IconMorphPlan {
     flipTarget: flipTarget ?? this.flipTarget,
   );
 
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is IconMorphPlan &&
-          other.duration == duration &&
-          other.curve == curve &&
-          other.samples == samples &&
-          other.heroAnchor == heroAnchor &&
-          other.heroTargetIndex == heroTargetIndex &&
-          other.sourceAnchor == sourceAnchor &&
-          other.sourceIndex == sourceIndex &&
-          other.flightLaunch == flightLaunch &&
-          other.flightLand == flightLand &&
-          other.flightBow == flightBow &&
-          other.flightBias == flightBias &&
-          other.flightRunway == flightRunway &&
-          other._contained == _contained &&
-          other.headLead == headLead &&
-          other.headFade == headFade &&
-          other.flipStart == flipStart &&
-          other.flipStagger == flipStagger &&
-          other.exitTaper == exitTaper &&
-          other.exitFade == exitFade &&
-          other.assembleFade == assembleFade &&
-          other.taperFloor == taperFloor &&
-          other.assembleTaper == assembleTaper &&
-          other.perspective == perspective &&
-          other.assemble == assemble &&
-          other.exit == exit &&
-          other.flipSource == flipSource &&
-          other.flipTarget == flipTarget;
-
-  // Past the twenty values Object.hash takes.
-  @override
-  int get hashCode => Object.hashAll([
+  List<Object?> get _settings => <Object?>[
     duration,
-    curve,
+    ...keysOf(curve),
     samples,
     heroAnchor,
     heroTargetIndex,
@@ -372,7 +339,15 @@ class IconMorphPlan {
     exit,
     flipSource,
     flipTarget,
-  ]);
+  ];
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IconMorphPlan && listEquals(other._settings, _settings);
+
+  @override
+  int get hashCode => Object.hashAll(_settings);
 
   /// By [index] if there is one, else nearest to [anchor], else the longest,
   /// with rings marked down so that a frame does not win by default.

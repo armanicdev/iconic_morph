@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import 'easing.dart';
 import 'icon_canvas.dart';
 import 'icon_contour.dart';
 import 'icon_geometry.dart';
@@ -105,15 +106,19 @@ mixin IconEffectEquality on IconEffect {
   @protected
   List<Object?> get props;
 
+  List<Object?> get _keys => <Object?>[
+    for (final prop in props) ...keysOf(prop),
+  ];
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is IconEffectEquality &&
           other.runtimeType == runtimeType &&
-          listEquals(other.props, props);
+          listEquals(other._keys, _keys);
 
   @override
-  int get hashCode => Object.hash(runtimeType, Object.hashAll(props));
+  int get hashCode => Object.hash(runtimeType, Object.hashAll(_keys));
 
   @override
   String toString() =>

@@ -162,9 +162,11 @@ final class _Trip {
 
 /// What a hero is doing.
 enum _Phase {
-  /// Without an icon: the first is still on its way, or the last could not be
-  /// had.
+  /// Without an icon, for that is still on its way.
   waiting,
+
+  /// Without one because it cannot be had.
+  blank,
 
   /// Making its entrance.
   intro,
@@ -208,6 +210,9 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
   IconEffect? _idle;
   bool _asksIdle = true;
 
+  /// Whether a widget of the user's own stands in for the icon at rest.
+  bool _isCovered = false;
+
   /// The morph under way, while [_Phase.flying].
   _Trip? _trip;
 
@@ -216,6 +221,10 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
 
   /// Whether an action has been asked for that has not begun.
   bool _called = false;
+
+  /// Whether one was since the last frame, and so in one breath with a new icon to
+  /// play it on, or a new action to play, if there is one by the next.
+  bool _calledJustNow = false;
 
   /// Whether there may be a newer version of the icon a morph is bound for.
   bool _outdated = false;
@@ -247,11 +256,19 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
       widget.actionController?.addListener(_onRemote);
     }
     _asksIdle = true;
-    if (old.icon == widget.icon) return;
+    final isOther = old.icon != widget.icon;
+    if (_calledJustNow &&
+        (isOther || old.actionEffect != widget.actionEffect)) {
+      _called = true; // for it was meant for that
+    }
+    if (!isOther) {
+      if (_called && _isFree) _act();
+      return;
+    }
     _plan = widget.plan;
     _back = widget.reverse;
     switch (_phase) {
-      case _Phase.waiting:
+      case _Phase.waiting || _Phase.blank:
         reloadIcons();
       case _Phase.flying:
         _reroute(_trip!);
@@ -269,6 +286,7 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
     // Where there is an icon already, this is after a newer version of it.
     final isFirst = _geometry == null;
     final icon = isFirst ? widget.icon : _shown;
+    if (isFirst) _phase = _Phase.waiting;
     void show(IconGeometry geometry) {
       _geometry = geometry;
       _shown = icon;
@@ -293,19 +311,21 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
   void _lose(String icon) {
     _player.cancel();
     setState(() {
-      _phase = _Phase.waiting;
+      _phase = _Phase.blank;
       _geometry = null;
       _effect = null;
       _shown = icon;
       _untold = true;
     });
-    widget.icon == icon ? _report() : reloadIcons();
+    if (widget.icon != icon) return reloadIcons();
+    _called = false; // there is nothing to play it on
+    _report();
   }
 
   @override
   void motionPreferenceChanged() {
     switch (_phase) {
-      case _Phase.waiting:
+      case _Phase.waiting || _Phase.blank:
         break;
       case _Phase.resting:
         _rest();
@@ -372,7 +392,10 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
   /// is around them.
   void _followIdle() {
     if (!mounted || _phase != _Phase.resting || _idle == _effect) return;
-    if (_effect != null) return _leave(then: _rest);
+    if (_effect != null) {
+      // Out of sight, there is nothing to bring to a close.
+      return _isCovered ? _rest() : _leave(then: _rest);
+    }
     setState(() => _effect = _idle);
     _player.play(_effect!);
   }
@@ -396,27 +419,34 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
 
   // ── reacting ──────────────────────────────────────────────────────────────
 
+  /// Whether it can react on the spot. Otherwise that waits until it has come to
+  /// rest on the icon asked for.
+  bool get _isFree =>
+      widget.icon == _shown &&
+      (_phase == _Phase.resting || _phase == _Phase.action);
+
   void _onRemote() {
     if (!mounted) return;
-    _called = !widget.actionController!.stopRequested;
-    switch (_phase) {
-      case _Phase.resting || _Phase.action when _called:
-        _act();
-      case _Phase.action:
-        _leave(then: _rest);
-      case _:
-        break; // It will be seen to when the hero comes to rest.
+    _calledJustNow = !widget.actionController!.stopRequested;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => _calledJustNow = false)
+      ..ensureVisualUpdate(); // or it would be remembered until there is one
+    _called = _calledJustNow && _phase != _Phase.blank;
+    if (_called) {
+      if (_isFree) _act();
+    } else if (_phase == _Phase.action) {
+      _leave(then: _rest);
     }
   }
 
   void _act() {
-    final action = widget.actionEffect;
-    if (action == null || reducedMotion) {
+    if (widget.actionEffect == null || reducedMotion) {
       _called = false;
       return;
     }
     void perform() {
-      if (!_called) return _rest(); // called off meanwhile
+      final action = widget.actionEffect;
+      if (!_called || action == null) return _rest(); // called off meanwhile
       _called = false;
       _perform(action, _Phase.action);
     }
@@ -534,6 +564,7 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
     final effect = _effect;
     if (_phase == _Phase.resting) {
       final own = widget.restBuilder?.call(_shown);
+      _isCovered = own != null;
       if (own != null || reducedMotion) {
         _idle = null; // nobody would see it
       } else if (_asksIdle) {

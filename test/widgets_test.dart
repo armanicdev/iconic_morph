@@ -79,6 +79,38 @@ void main() {
       );
       expect(tester.takeException(), isFormatException);
     });
+
+    testWidgets(
+      'an icon that is not there is named, once, by whoever wants it',
+      (tester) async {
+        Gate().open('slow broken');
+        const bad = '<svg><path fill="red" d="M1 1L"/></svg>';
+        final said = <String>[];
+        final before = FlutterError.onError;
+        FlutterError.onError = (details) => said.add('${details.context}');
+        try {
+          for (final (widget, icons) in const [
+            (IconImage.asset('slow broken'), ['slow broken']),
+            (IconicMorph(Icons.menu, 'slow broken'), ['slow broken']),
+            (IconicMorph('slow broken', Icons.menu), ['slow broken']),
+            (IconicShapeMorph('slow broken', bad), ['slow broken', bad]),
+            (IconicShapeMorph(bad, bad), [bad]),
+            (IconicMorphHero(bad), [bad]),
+          ]) {
+            await tester.pumpWidget(host(widget));
+            await tester.pump(ms100);
+            await tester.pump(ms100);
+            expect(said, [
+              for (final icon in icons) 'while loading "$icon"',
+            ], reason: '$widget');
+            said.clear();
+            await tester.pumpWidget(const SizedBox());
+          }
+        } finally {
+          FlutterError.onError = before;
+        }
+      },
+    );
   });
 
   group('IconicAnimatedIcon', () {
@@ -664,7 +696,6 @@ void main() {
     testWidgets('an icon with nothing in it is reported, and arrived at', (
       tester,
     ) async {
-      String shown() => tester.widget<IconImage>(find.byType(IconImage)).asset!;
       final remote = IconicAnimatedIconController();
       addTearDown(remote.dispose);
       for (final (from, to) in [(Icons.menu, nothing), (nothing, Icons.menu)]) {
@@ -682,10 +713,10 @@ void main() {
           ),
         );
         expect(tester.takeException(), isArgumentError);
-        expect(shown(), from);
+        expect(standIn(tester).asset, from);
         remote.play();
         await tester.pump();
-        expect(shown(), to);
+        expect(standIn(tester).asset, to);
         expect(ends, 0);
         await tester.pump(plan.duration);
         expect(ends, 1);
@@ -1054,12 +1085,11 @@ void main() {
           colorEnd: const Color(0xFFEE0000),
         ),
       );
-      IconImage image() => tester.widget<IconImage>(find.byType(IconImage));
       await tester.pumpWidget(build(isOn: false));
-      expect(image().color, const Color(0xFF111111));
+      expect(standIn(tester).color, const Color(0xFF111111));
       await tester.pumpWidget(build(isOn: true));
-      expect(image().asset, Icons.heartSolid);
-      expect(image().color, const Color(0xFFEE0000));
+      expect(standIn(tester).asset, Icons.heartSolid);
+      expect(standIn(tester).color, const Color(0xFFEE0000));
 
       gate.open('slow');
       await tester.pump();
@@ -1076,7 +1106,7 @@ void main() {
         await tester.pumpWidget(
           host(IconicMorph.toggle(off: Icons.menu, on: 'slow', isOn: isOn)),
         );
-        expect(tester.widget<IconImage>(find.byType(IconImage)).asset, icon);
+        expect(standIn(tester).asset, icon);
       }
     });
   });

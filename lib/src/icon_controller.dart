@@ -12,7 +12,9 @@ import 'package:flutter/foundation.dart';
 /// One controller works with [IconicAnimatedIcon], [IconicMorph],
 /// [IconicShapeMorph] and [IconicMorphHero.actionController], and may be handed
 /// to several of them to play them together. A command that arrives while an
-/// icon is still loading is carried out once it has.
+/// icon is still loading is carried out once it has. One given in the same
+/// handler as a `setState` goes for whatever that brings, be it a new icon or a
+/// new effect.
 ///
 /// ```dart
 /// final icon = IconicAnimatedIconController();

@@ -121,7 +121,6 @@ void main() {
         expect(tester.takeException(), isStateError);
         remote.play();
         await tester.pump(ms100);
-        tester.takeException(); // the stand-in for a morph says so once more
         await tester.pump();
         expect((ends, isBlank(tester)), (0, true));
         await tester.pump(ms100);
@@ -134,6 +133,7 @@ void main() {
         expect(ends, 1);
         // And none of that is kept for an icon that can be seen.
         remote.play();
+        await tester.pump();
         await tester.pumpWidget(
           host(build(Icons.close, Icons.menu, autoplay: false)),
         );
@@ -369,6 +369,140 @@ void main() {
     });
   });
 
+  testWidgets('a loop keeps its direction however often its speed changes', (
+    tester,
+  ) async {
+    const breathe = IconBreathe();
+    Widget build(double timeScale) => host(
+      IconicAnimatedIcon(Icons.menu, effect: breathe, timeScale: timeScale),
+    );
+    await tester.pumpWidget(build(1));
+    await tester.pump();
+    await tester.pump(breathe.duration * 1.3); // letting its breath out
+    final seen = <double>[progress(tester)];
+    for (var i = 1; i <= 8; i++) {
+      await tester.pumpWidget(
+        build(1 + i / 100), // as a slider would have it
+        duration: const Duration(milliseconds: 16),
+      );
+      seen.add(progress(tester));
+    }
+    expect(seen, [...seen]..sort((a, b) => b.compareTo(a)));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an effect taken back before it began leaves no trace', (
+    tester,
+  ) async {
+    Widget build(IconEffect effect, {VoidCallback? onEnd}) =>
+        host(IconicAnimatedIcon(Icons.menu, effect: effect, onEnd: onEnd));
+    for (final effect in const <IconEffect>[
+      spinning,
+      IconBreathe(),
+      IconSpin3D(),
+    ]) {
+      ends = 0;
+      await tester.pumpWidget(build(effect, onEnd: () => ends++));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpWidget(build(const Still())); // the mouse is over it
+      await tester.pump(const Duration(milliseconds: 16));
+      final before = await inkOf(tester, painter(tester));
+      await tester.pumpWidget(build(effect, onEnd: () => ends++)); // and gone
+      final after = await inkOf(tester, painter(tester));
+      expect(after.differenceFrom(before), 0, reason: '$effect');
+      expect(painter<IconEffectPainter>(tester).effect, effect);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.binding.hasScheduledFrame, isTrue);
+      await tester.pump(const Duration(seconds: 2));
+      expect(ends, effect.loops ? 0 : 1);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('a loop that takes no time at all is no loop', (tester) async {
+    for (final effect in const [
+      IconBreathe(duration: Duration.zero),
+      IconSpin3D(duration: Duration.zero, loops: true),
+      IconBlink(duration: Duration.zero),
+    ]) {
+      await tester.pumpWidget(
+        host(IconicAnimatedIcon(Icons.menu, effect: effect)),
+      );
+      await tester.pump(ms100);
+      expect(tester.binding.hasScheduledFrame, isFalse, reason: '$effect');
+      expect(await offFrom(tester, Icons.menu), 0, reason: '$effect');
+    }
+  });
+
+  testWidgets('an effect made in build with a curve of its own is the same one '
+      'the next time', (tester) async {
+    Widget build() => host(
+      IconicAnimatedIcon(
+        Icons.menu,
+        effect: IconSpin3D(
+          duration: ms200 * 5,
+          // As one would write it.
+          // ignore: prefer_const_constructors
+          curve: Cubic(0.2, 0, 0, 1),
+        ),
+        onEnd: () => ends++,
+      ),
+    );
+    await tester.pumpWidget(build());
+    await tester.pump();
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 260));
+      await tester.pumpWidget(build()); // there is a clock next to it, say
+    }
+    expect((progress(tester), ends), (1, 1));
+  });
+
+  group('cut short by reduced motion, it ends when it would have:', () {
+    const second = Duration(seconds: 1);
+    final players = <String, Widget Function({required bool isOn})>{
+      'IconicAnimatedIcon':
+          ({required isOn}) => IconicAnimatedIcon(
+            Icons.menu,
+            effect: const Still(duration: second),
+            onEnd: () => ends++,
+          ),
+      'IconicMorph.toggle':
+          ({required isOn}) => IconicMorph.toggle(
+            off: Icons.menu,
+            on: Icons.close,
+            isOn: isOn,
+            plan: const IconMorphPlan(duration: second),
+            onEnd: () => ends++,
+          ),
+      'IconicBlurSwap':
+          ({required isOn}) => IconicBlurSwap(
+            isOn ? Icons.close : Icons.menu,
+            duration: second,
+            onEnd: () => ends++,
+          ),
+    };
+    players.forEach((name, build) {
+      testWidgets(name, (tester) async {
+        for (final isOn in const [true, false]) {
+          ends = 0;
+          await tester.pumpWidget(host(build(isOn: !isOn)));
+          await tester.pumpWidget(host(build(isOn: isOn)));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 900));
+          await tester.pumpWidget(host(build(isOn: isOn), reduced: true));
+          await tester.pump(const Duration(milliseconds: 90));
+          expect(ends, 0);
+          await tester.pump(const Duration(milliseconds: 20));
+          expect(ends, 1);
+          await tester.pump(second);
+          expect(ends, 1);
+          await tester.pumpWidget(const SizedBox());
+        }
+      });
+    });
+  });
+
   testWidgets('a morph takes up a new plan for the icons it has', (
     tester,
   ) async {
@@ -406,27 +540,39 @@ void main() {
   });
 
   group('a morph that goes both ways', () {
-    final morphs = <String, Widget Function({required bool open, double? at})>{
+    final morphs = <
+      String,
+      Widget Function({
+        required bool open,
+        double? at,
+        String to,
+        bool autoplay,
+      })
+    >{
       'IconicMorph':
-          ({required open, at}) => IconicMorph(
-            Icons.menu,
-            Icons.close,
-            plan: plan,
-            reverse: !open,
-            scrub: at,
-            controller: remote,
-            onEnd: () => ends++,
-          ),
+          ({required open, at, to = Icons.close, autoplay = true}) =>
+              IconicMorph(
+                Icons.menu,
+                to,
+                plan: plan,
+                reverse: !open,
+                scrub: at,
+                autoplay: autoplay,
+                controller: remote,
+                onEnd: () => ends++,
+              ),
       'IconicShapeMorph':
-          ({required open, at}) => IconicShapeMorph(
-            Icons.menu,
-            Icons.close,
-            duration: ms200,
-            reverse: !open,
-            scrub: at,
-            controller: remote,
-            onEnd: () => ends++,
-          ),
+          ({required open, at, to = Icons.close, autoplay = true}) =>
+              IconicShapeMorph(
+                Icons.menu,
+                to,
+                duration: ms200,
+                reverse: !open,
+                scrub: at,
+                autoplay: autoplay,
+                controller: remote,
+                onEnd: () => ends++,
+              ),
     };
     morphs.forEach((name, build) {
       testWidgets('dragged all the way and let go, $name ends once', (
@@ -469,6 +615,25 @@ void main() {
         expect(ends, 3);
       });
 
+      testWidgets('held at an end, $name shows that icon where there is no '
+          'morph to be seen', (tester) async {
+        final gate = Gate();
+        for (final at in const [0.0, 1.0]) {
+          final open = at == 0; // which says nothing while it is held
+          await tester.pumpWidget(
+            host(build(open: open, at: at, to: 'slow broken')),
+          );
+          final there = at == 1 ? 'slow broken' : Icons.menu;
+          expect(standIn(tester).asset, there, reason: 'at $at, loading');
+          gate.open('slow broken');
+          await tester.pump();
+          await tester.pump();
+          expect(tester.takeException(), isStateError);
+          expect(standIn(tester).asset, there, reason: 'at $at, for good');
+          await tester.pumpWidget(const SizedBox());
+        }
+      });
+
       testWidgets('turned round as motion comes back, $name ends once', (
         tester,
       ) async {
@@ -480,6 +645,64 @@ void main() {
         await tester.pumpAndSettle();
         expect((progress(tester), ends), (0, 1));
       });
+
+      testWidgets('turned round on its way back, $name makes for where it now '
+          'waits', (tester) async {
+        Widget waiting({required bool open}) =>
+            host(build(open: open, autoplay: false));
+        await tester.pumpWidget(waiting(open: true));
+        remote.play();
+        await tester.pump();
+        await tester.pump(ms100);
+        remote.stop();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 16));
+        final there = progress(tester);
+        expect(there, inExclusiveRange(0, 1));
+        await tester.pumpWidget(waiting(open: false));
+        expect(progress(tester), there);
+        await tester.pumpAndSettle();
+        expect((progress(tester), ends), (1, 0));
+      });
+    });
+
+    testWidgets('with a plan of its own for each way, a toggle does not jump '
+        'as it turns round', (tester) async {
+      final toggles = <Widget Function({required bool isOn})>[
+        ({required isOn}) => IconicMorph.toggle(
+          off: Icons.menu,
+          on: Icons.close,
+          isOn: isOn,
+          plan: IconMorphPlan(duration: ms200, headLead: isOn ? 1.2 : 3),
+        ),
+        ({required isOn}) => IconicShapeMorph.toggle(
+          off: Icons.menu,
+          on: Icons.close,
+          isOn: isOn,
+          duration: ms200,
+          spec: ShapeMorphSpec(
+            curve: isOn ? IconicEase.snap : IconicEase.glide,
+          ),
+        ),
+      ];
+      for (final build in toggles) {
+        await tester.pumpWidget(host(build(isOn: false)));
+        await tester.pumpWidget(host(build(isOn: true)));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 60));
+        final before = await inkOf(tester, painter(tester));
+        await tester.pumpWidget(host(build(isOn: false)));
+        final after = await inkOf(tester, painter(tester));
+        expect(after.differenceFrom(before), 0);
+        await tester.pumpAndSettle();
+        // The next time it sets off, it does so as it was told to last.
+        await tester.pumpWidget(host(build(isOn: true)));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 60));
+        final anew = await inkOf(tester, painter(tester));
+        expect(anew.differenceFrom(before), 0);
+        await tester.pumpWidget(const SizedBox());
+      }
     });
   });
 
@@ -655,6 +878,37 @@ void main() {
       semantics.dispose();
     });
 
+    testWidgets('gives way to a widget of yours without a flicker', (
+      tester,
+    ) async {
+      Widget upload(double? done) => hero(
+        Icons.menu,
+        idle: const IconBreathe(),
+        restBuilder:
+            (_) =>
+                done == null
+                    ? null
+                    : SizedBox(key: const ValueKey('mine'), width: done),
+      );
+      await tester.pumpWidget(upload(null));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 800));
+      for (var i = 0; i < 12; i++) {
+        await tester.pumpWidget(
+          upload(i / 100),
+          duration: const Duration(milliseconds: 16),
+        );
+        final own = find.byKey(const ValueKey('mine'));
+        expect(own, findsOneWidget, reason: 'frame $i');
+      }
+      await tester.pump();
+      expect(tester.binding.hasScheduledFrame, isFalse); // nobody would see it
+      await tester.pumpWidget(upload(null));
+      await tester.pump();
+      expect(painter<IconEffectPainter>(tester).effect, const IconBreathe());
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('lands on the version of an icon that hot reload brings', (
       tester,
     ) async {
@@ -735,6 +989,48 @@ void main() {
       await tester.pumpWidget(sequence(const [Icons.menu, Icons.close]));
       expect(await watch(tester), contains(Icons.close));
       await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('shows an icon after all that would not load at first', (
+      tester,
+    ) async {
+      var online = false;
+      IconGeometry.resolver = (icon) async {
+        if (icon != 'remote') return null;
+        if (!online) throw StateError('no such icon');
+        return (viewBox: 24.0, isFill: false, pathData: ['M4 12h16']);
+      };
+      await tester.pumpWidget(sequence(const [Icons.menu, 'remote']));
+      expect(await watch(tester), [Icons.menu]);
+      // It has said so once, and goes on trying without another word.
+      expect(tester.takeException(), isStateError);
+      online = true;
+      expect(await watch(tester), contains('remote'));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('waits on a page that is covered by another', (tester) async {
+      for (final reduced in const [false, true]) {
+        Widget build({required bool isCovered}) => TickerMode(
+          enabled: !isCovered,
+          child: host(
+            IconicMorphSequence(
+              const [Icons.menu, Icons.close, Icons.heart],
+              dwell: dwell,
+              planFor: (_) => plan,
+            ),
+            reduced: reduced,
+          ),
+        );
+        await tester.pumpWidget(build(isCovered: false));
+        await tester.pump(ms100);
+        await tester.pumpWidget(build(isCovered: true));
+        expect(await watch(tester), [Icons.menu], reason: 'reduced: $reduced');
+        await tester.pumpWidget(build(isCovered: false));
+        final seen = await watch(tester);
+        expect(seen.take(3), [Icons.menu, Icons.close, Icons.heart]);
+        await tester.pumpWidget(const SizedBox());
+      }
     });
 
     testWidgets('goes on after a hot reload, whatever it was doing', (

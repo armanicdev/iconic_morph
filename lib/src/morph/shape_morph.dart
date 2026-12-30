@@ -91,32 +91,7 @@ class ShapeMorphSpec {
   /// earlier one announces a verdict while the shape is still turning into it.
   final Curve? colorCurve;
 
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is ShapeMorphSpec &&
-          _pairsEqual(other.pairs, pairs) &&
-          other.autoPair == autoPair &&
-          other.samples == samples &&
-          other.stillTolerance == stillTolerance &&
-          other.outShare == outShare &&
-          other.inStart == inStart &&
-          other.stagger == stagger &&
-          other.exitFadeStart == exitFadeStart &&
-          other.curve == curve &&
-          other.colorCurve == colorCurve;
-
-  static bool _pairsEqual(List<(Offset, Offset)> a, List<(Offset, Offset)> b) {
-    if (identical(a, b)) return true;
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
-  }
-
-  @override
-  int get hashCode => Object.hashAll(<Object?>[
+  List<Object?> get _settings => <Object?>[
     ...pairs,
     autoPair,
     samples,
@@ -125,9 +100,17 @@ class ShapeMorphSpec {
     inStart,
     stagger,
     exitFadeStart,
-    curve,
-    colorCurve,
-  ]);
+    ...keysOf(curve),
+    ...keysOf(colorCurve),
+  ];
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ShapeMorphSpec && listEquals(other._settings, _settings);
+
+  @override
+  int get hashCode => Object.hashAll(_settings);
 }
 
 /// A part of the first icon and the part of the second it becomes.
@@ -975,7 +958,7 @@ class _IconicShapeMorphState extends State<IconicShapeMorph>
       return ListenableBuilder(
         listenable: clock,
         builder:
-            (context, _) => IconImage.asset(
+            (context, _) => IconStandIn(
               isFar ? widget.to : widget.from,
               size: widget.size,
               color: isFar ? widget.colorEnd ?? color : color,

@@ -79,6 +79,20 @@ class IconImage extends StatefulWidget {
   }
 }
 
+/// An [IconImage] in place of a motion that cannot be shown, not yet or not at
+/// all. If there is something wrong with the icon, that is for the motion to say.
+class IconStandIn extends IconImage {
+  /// Stands in with an icon from the asset bundle, a manifest or a resolver.
+  const IconStandIn(
+    super.asset, {
+    super.key,
+    super.size,
+    super.color,
+    super.strokeWidth,
+    super.semanticLabel,
+  }) : super.asset();
+}
+
 class _IconImageState extends State<IconImage> with IconRequests<IconImage> {
   IconGeometry? _geometry;
 
@@ -104,6 +118,7 @@ class _IconImageState extends State<IconImage> with IconRequests<IconImage> {
       <String>[_icon],
       (loaded) => setState(() => _geometry = loaded.single),
       whenBroken: () => setState(() => _geometry = null),
+      quietly: widget is IconStandIn,
     );
     if (ready != null) _geometry = ready.single;
   }

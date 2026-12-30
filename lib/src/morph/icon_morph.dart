@@ -254,7 +254,7 @@ class _IconicMorphState extends State<IconicMorph>
       return ListenableBuilder(
         listenable: clock,
         builder:
-            (context, _) => IconImage.asset(
+            (context, _) => IconStandIn(
               isFar ? widget.to : widget.from,
               size: widget.size,
               color: color,

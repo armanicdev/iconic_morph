@@ -112,6 +112,46 @@ void main() {
     });
   });
 
+  test('a curve that is not const is equal to the next one like it', () {
+    IconEffect spin(Curve curve) => IconSpin3D(curve: curve);
+    IconMorphPlan plan(Curve curve) => IconMorphPlan(curve: curve);
+    ShapeMorphSpec spec(Curve curve) =>
+        ShapeMorphSpec(curve: curve, colorCurve: curve);
+    // Two of each kind Flutter has, for there is more than one way to be other.
+    Offset at(double at) => Offset(at, at);
+    final curves = <Curve Function()>[
+      for (final x in [0.1, 0.2]) ...[
+        () => Cubic(x, 0, 0, 1),
+        () => ThreePointCubic(at(x), at(0.3), at(0.5), at(0.6), at(0.7)),
+        () => CatmullRomCurve([at(x), at(0.8)]),
+        () => CatmullRomCurve([at(0.3), at(0.8)], tension: x),
+        () => Interval(x, 1),
+        () => Interval(0, 1, curve: Cubic(x, 0, 0, 1)),
+        () => Split(x),
+        () => Split(0.5, beginCurve: Cubic(x, 0, 0, 1)),
+        () => Split(0.5, endCurve: Cubic(x, 0, 0, 1)),
+        () => FlippedCurve(Cubic(x, 0, 0, 1)),
+        () => ElasticInCurve(x),
+        () => ElasticOutCurve(x),
+        () => ElasticInOutCurve(x),
+        () => Threshold(x),
+        () => SawTooth((10 * x).round()),
+      ],
+      () => Curves.linear,
+      () => IconicSpringCurve(omega: 7),
+    ];
+    for (final make in [spin, plan, spec]) {
+      for (final (i, curve) in curves.indexed) {
+        for (final (j, other) in curves.indexed) {
+          expect(make(curve()) == make(other()), i == j, reason: '$i, $j');
+        }
+        expect(make(curve()).hashCode, make(curve()).hashCode, reason: '$i');
+      }
+    }
+    // One of somebody else's, whatever it has inherited, speaks for itself.
+    expect(spin(_Halves(0, 0, 1, 1)), isNot(spin(_Halves(0, 0, 1, 1))));
+  });
+
   group('easing options on the specs', () {
     test('ShapeMorphSpec defaults to snap; curves participate in equality', () {
       expect(const ShapeMorphSpec().curve, IconicEase.snap);

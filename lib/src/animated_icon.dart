@@ -130,6 +130,9 @@ class _IconicAnimatedIconState extends State<IconicAnimatedIcon>
   /// Whether another effect has been asked for than the one on screen.
   bool get _isOutdated => isSettled && _effect != widget.effect;
 
+  @override
+  double get toGo => _isOutdated ? 1 : super.toGo; // it has yet to begin
+
   void _adopt() {
     if (_isOutdated) setState(() => _effect = widget.effect);
   }
@@ -141,7 +144,9 @@ class _IconicAnimatedIconState extends State<IconicAnimatedIcon>
       _player.play(_effect, timeScale: widget.timeScale, onEnd: ended);
     }
 
-    _isOutdated
+    // Told to play in one breath with it, the one before has not been seen to set
+    // off, and there is nothing to bring to a close.
+    _isOutdated && !isFresh
         ? _player.windDown(_effect, () => isSettled ? go() : null)
         : go();
   }
@@ -164,7 +169,11 @@ class _IconicAnimatedIconState extends State<IconicAnimatedIcon>
   @override
   void changed(IconicAnimatedIcon old) {
     if (old.effect != widget.effect) {
-      playInstead();
+      // Taken back before the one on screen was brought to a close, it goes on
+      // with that.
+      _player.isWindingDown && !_isOutdated && isPlaying && !isFresh
+          ? _player.resume(_effect, timeScale: widget.timeScale, onEnd: ended)
+          : playInstead();
     } else if (old.timeScale != widget.timeScale &&
         playsOn &&
         isMoving &&

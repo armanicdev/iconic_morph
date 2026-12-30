@@ -46,6 +46,10 @@ T painter<T extends CustomPainter>(WidgetTester tester) =>
 bool isBlank(WidgetTester tester) =>
     tester.widget<CustomPaint>(find.byType(CustomPaint)).painter == null;
 
+/// The picture in place of a morph that cannot be shown, not yet or not at all.
+IconImage standIn(WidgetTester tester) =>
+    tester.widget<IconImage>(find.bySubtype<IconImage>());
+
 /// Where the clock of the one icon on screen stands.
 double progress(WidgetTester tester) => switch (painter<CustomPainter>(
   tester,
@@ -67,13 +71,20 @@ Future<double> offFrom(WidgetTester tester, String icon) async {
 
 /// What the last frame left on screen, whatever has been set in motion since.
 /// The icon has to be inside a [RepaintBoundary] with [key].
-Future<Ink> screenOf(WidgetTester tester, GlobalKey key) async {
+Future<Ink> screenOf(
+  WidgetTester tester,
+  GlobalKey key, {
+  double pixelRatio = 4,
+}) async {
   final box = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   return (await tester.runAsync(() async {
     // What it holds is the point here, rather than what it would paint now.
     // ignore: invalid_use_of_protected_member
     final layer = box.layer! as OffsetLayer;
-    final image = await layer.toImage(Offset.zero & box.size, pixelRatio: 4);
+    final image = await layer.toImage(
+      Offset.zero & box.size,
+      pixelRatio: pixelRatio,
+    );
     final data = (await image.toByteData())!;
     final cells = Float64List(image.width * image.height);
     for (var i = 0; i < cells.length; i++) {

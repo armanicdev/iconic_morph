@@ -1,6 +1,7 @@
 // Internal: not exported, so documented where it helps rather than throughout.
 // ignore_for_file: public_member_api_docs
 
+import 'dart:math' as math;
 import 'dart:ui';
 
 /// How one part of an icon is inked, as its SVG authored it. Colour is not in
@@ -169,14 +170,27 @@ void drawAsOne(
 Paint _fading(double alpha) =>
     Paint()..color = Color.from(alpha: alpha, red: 0, green: 0, blue: 0);
 
-/// A blur of [sigma] on a canvas drawn at [scale] pixels to the unit, or null
-/// when it comes to less than half a pixel.
+/// A blur of [sigma] on a canvas drawn at [scale] logical pixels to the unit, or
+/// null when it comes to less than half a pixel of the screen.
 ///
 /// The null matters. On the web a mask blur under a third of a pixel does not
 /// come out sharp, it does not come out at all, so an animation that eased its
-/// blur in and out would blink at both ends.
+/// blur in and out would blink at both ends. And any sooner than it has to, the
+/// null would show for what it is.
 MaskFilter? blurOf(double sigma, double scale) =>
-    sigma * scale < 0.5 ? null : MaskFilter.blur(BlurStyle.normal, sigma);
+    sigma * scale * _screenRatio < 0.5
+        ? null
+        : MaskFilter.blur(BlurStyle.normal, sigma);
+
+/// How many pixels a screen has to a logical one. A painter is not told which
+/// screen it is for, so it is the coarsest there is that counts.
+double get _screenRatio {
+  var least = double.infinity;
+  for (final view in PlatformDispatcher.instance.views) {
+    least = math.min(least, view.devicePixelRatio);
+  }
+  return least.isFinite ? least : 1;
+}
 
 final Path _scratch = Path();
 

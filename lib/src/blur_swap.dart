@@ -155,7 +155,7 @@ class _IconicBlurSwapState extends State<IconicBlurSwap>
 
   @override
   void motionPreferenceChanged() {
-    if (reducedMotion && _clock.isAnimating) _skip();
+    if (reducedMotion && _clock.isAnimating) _skip(left: 1 - _clock.value);
   }
 
   @override
@@ -207,11 +207,12 @@ class _IconicBlurSwapState extends State<IconicBlurSwap>
     );
   }
 
-  /// Shows where a swap ends, and says that it has ended when it would have.
-  void _skip() {
+  /// Shows where a swap ends, and says that it has ended when it would have:
+  /// [left] is how much of it was still to come.
+  void _skip({double left = 1}) {
     setState(() => _leaving = const <_Leaving>[]);
     _clock.value = 1;
-    _skipped = Timer(widget.duration, () => widget.onEnd?.call());
+    _skipped = Timer(widget.duration * left, () => widget.onEnd?.call());
   }
 
   BlurSwapPose _fading(BlurSwapPose from, double t) =>

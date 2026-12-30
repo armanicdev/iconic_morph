@@ -83,6 +83,52 @@ class IconicSpringCurve extends Curve {
 }
 
 // ── for the rest of the package ─────────────────────────────────────────────
+//
+// The library exports the two classes above and nothing else of this file.
+
+/// What [setting] is to be compared by: itself, unless it is a curve of Flutter's
+/// own, and then what that is made of.
+///
+/// Those are equal to nothing but themselves, so one that is not const would be
+/// another curve in every build. A class derived from one speaks for itself.
+List<Object?> keysOf(Object? setting) {
+  if (setting is! Curve) return <Object?>[setting];
+  final type = setting.runtimeType;
+  final parts = switch (setting) {
+    final Cubic c when type == Cubic => <Object?>[c.a, c.b, c.c, c.d],
+    final ThreePointCubic c when type == ThreePointCubic => <Object?>[
+      c.a1,
+      c.b1,
+      c.midpoint,
+      c.a2,
+      c.b2,
+    ],
+    final CatmullRomCurve c when type == CatmullRomCurve => <Object?>[
+      c.tension,
+      ...c.controlPoints,
+    ],
+    final Interval c when type == Interval => <Object?>[
+      c.begin,
+      c.end,
+      ...keysOf(c.curve),
+    ],
+    final Split c when type == Split => <Object?>[
+      c.split,
+      ...keysOf(c.beginCurve),
+      ...keysOf(c.endCurve),
+    ],
+    final FlippedCurve c when type == FlippedCurve => keysOf(c.curve),
+    final ElasticInCurve c when type == ElasticInCurve => <Object?>[c.period],
+    final ElasticOutCurve c when type == ElasticOutCurve => <Object?>[c.period],
+    final ElasticInOutCurve c when type == ElasticInOutCurve => <Object?>[
+      c.period,
+    ],
+    final Threshold c when type == Threshold => <Object?>[c.threshold],
+    final SawTooth c when type == SawTooth => <Object?>[c.count],
+    _ => null,
+  };
+  return parts == null ? <Object?>[setting] : <Object?>[type, ...parts];
+}
 
 /// Curves, evaluated to the last digit.
 ///
@@ -90,8 +136,6 @@ class IconicSpringCurve extends Curve {
 /// it answers goes up in steps. A fade is none the worse for that. But the line of
 /// a morph travels many times the width of its icon, and in a large one that is
 /// scrubbed, or played slowly, it would stop and go.
-///
-/// The library exports the two classes above and nothing else of this file.
 extension FineCurve on Curve {
   /// What [transform] says of [t], without the steps.
   double at(double t) {

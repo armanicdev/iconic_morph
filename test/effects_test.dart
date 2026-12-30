@@ -447,9 +447,7 @@ void main() {
       expect(short.bounds.height, closeTo((10 + 2) * 4, 2));
       expect(short.bounds.width, closeTo(2 * 4, 1));
     });
-  });
 
-  group('IconLineShrink', () {
     testWidgets('shortens a slanting line along its slant', (tester) async {
       final slash = IconGeometry.parse(
         '<svg viewBox="0 0 24 24"><path fill="none" stroke="red" '

@@ -93,13 +93,17 @@ class Run {
         ),
       ),
     );
-    subject.look(this);
+    subject
+      ..justTold = null
+      ..look(this);
   }
 
   Future<void> _wait(int ms) async {
     _now += ms;
     await tester.pump(Duration(milliseconds: ms));
-    subject.look(this);
+    subject
+      ..justTold = null
+      ..look(this);
   }
 
   /// Lets whatever has just been loaded arrive.
@@ -135,7 +139,9 @@ class Run {
       case < 88 when subject.isRemote:
         final play = chance(0.6);
         note(play ? 'play()' : 'stop()');
-        subject.told(this, play: play);
+        subject
+          ..justTold = play
+          ..told(this, play: play);
         play ? remote.play() : remote.stop();
         if (chance(0.5)) await _wait(0);
       case < 94:
@@ -196,6 +202,10 @@ class Run {
 abstract class Subject {
   /// Whether it has yet to say that a play has ended.
   bool owed = false;
+
+  /// What it has been told since the last frame. That goes for whatever it is
+  /// given by the next.
+  bool? justTold;
 
   bool get isRemote => false;
 
@@ -381,14 +391,20 @@ abstract class PlayingSubject extends Subject {
     }
   }
 
+  /// Goes over to other icons, at once if they are there.
+  void leave(Run run) {
+    if (here) _pending = justTold;
+    owed = here = false;
+    look(run);
+  }
+
   void changeIcons(Run run, {bool broken = true}) {
     final before = (run.icon, run.other);
     run
       ..icon = run.anIcon(broken: broken)
       ..other = run.anIcon(broken: broken);
     if (before == (run.icon, run.other)) return;
-    owed = here = false;
-    look(run);
+    leave(run);
   }
 }
 
@@ -450,7 +466,7 @@ class MorphSubject extends PlayingSubject {
         changeIcons(run);
       case < 6:
         run.reverse = !run.reverse;
-        if (run.autoplay && here) set(run, to: true);
+        if (run.autoplay && here) set(run, to: justTold ?? true);
       case < 8:
         run.scrub = run.random.nextInt(11) / 10;
         owed = false;
@@ -459,7 +475,7 @@ class MorphSubject extends PlayingSubject {
         final held = isHeld(run);
         run.scrub = null;
         if (held && run.chance(0.5)) run.reverse = !run.reverse;
-        if (held && here) set(run, to: run.autoplay);
+        if (held && here) set(run, to: justTold ?? run.autoplay);
     }
     _describe(run);
   }
@@ -527,8 +543,7 @@ class IconSubject extends PlayingSubject {
     final before = run.icon;
     run.icon = run.anIcon(broken: broken);
     if (before == run.icon) return;
-    owed = here = false;
-    look(run);
+    leave(run);
   }
 
   @override
@@ -540,7 +555,7 @@ class IconSubject extends PlayingSubject {
     } else {
       final before = run.effect;
       run.effect = run.pick(_effects);
-      if (here && before != run.effect) set(run, to: true);
+      if (here && before != run.effect) set(run, to: justTold ?? true);
     }
     _describe(run);
   }

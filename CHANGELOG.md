@@ -125,6 +125,7 @@ And below the widgets:
   slowly.
 - Changing an `IconicMorphHero` again during a morph turns it round, or carries on
   from the nearer end. It used to finish the one before it set off on the next.
+  `onSettled` comes once for each icon it is given, when it rests on it.
 - A loop sets off from the pose the icon rests in, and is brought back to it before
   the icon does anything else. Stopping an effect or a morph does the same. They
   all used to snap.
@@ -136,7 +137,9 @@ And below the widgets:
   is switched while the app is open.
 - Two morphs in a row, or a slow asset, could leave an `IconicMorphHero` on the
   wrong icon, cut a morph short, or throw.
-- `play()` before an icon had loaded was lost.
+- `play()` before an icon had loaded was lost, and so was one in the same handler
+  as the `setState` that brought the icon. A `stop()` there did not keep it from
+  playing.
 - Rebuilding a parent restarted an animation whose effect was not `const`.
 - Some plays from a controller ignored reduced motion.
 - `strokeWidth` was dropped while an icon loaded, and when a hero came to rest.
