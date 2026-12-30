@@ -21,12 +21,17 @@ final class Kin {
   final (double, double) _pens;
 
   /// What there is of the kind among [sources] and [targets], whose lines are [pens]
-  /// units wide. Two lines that [belong] together do so however little it is.
+  /// units wide.
+  ///
+  /// A solid counts in with what it has [least] of the edges in common with, one's
+  /// part and the other's taken together. Two lines that [belong] together do so
+  /// however little they have.
   static List<Kin> among(
     List<IconPiece> sources,
     List<IconPiece> targets,
     (double, double) pens, {
-    Set<(IconPiece, IconPiece)> belong = const <(IconPiece, IconPiece)>{},
+    required double least,
+    required Set<(IconPiece, IconPiece)> belong,
   }) {
     final n = sources.length, m = targets.length;
     final group = List<int>.generate(n + m, (i) => i);
@@ -47,7 +52,7 @@ final class Kin {
         if (areLines) {
           there[i][j] = e;
           back[j][i] = f;
-        } else if (e + f > 0.7 ||
+        } else if (e + f > least ||
             p.sharedWith(q) > 0.5 * math.min(p.area, q.area)) {
           join(i, j);
         }

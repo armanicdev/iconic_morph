@@ -677,6 +677,30 @@ void main() {
       await watch(tester, pause, stop);
     });
 
+    testWidgets('the compartments of a frame are filled in', (tester) async {
+      final window = lines('M4 4h16v16h-16zM12 4v16M4 12h16');
+      final panes = solid(
+        'M3 3h8v8h-8zM13 3h8v8h-8zM3 13h8v8h-8zM13 13h8v8h-8z',
+      );
+      for (final (a, b) in [(window, panes), (panes, window)]) {
+        final g = ShapeMorphGeometry.build(a, b, linear);
+        expect(g.exits.length + g.enters.length, lessThan(3));
+        for (final t in const [0.2, 0.5, 0.8]) {
+          final ink = await inkOf(tester, shape(a, b, t));
+          // The frame around them stays, wherever a pane has a corner.
+          for (final (x, y) in const [(4, 4), (20, 4), (4, 20), (20, 20)]) {
+            expect(ink.at(4 * x, 4 * y), closeTo(1, 0.01), reason: '$t');
+          }
+          // Each of them is as far as the others.
+          final pane = ink.at(4 * 7, 4 * 7);
+          expect(pane, inExclusiveRange(0.05, 0.99));
+          for (final (x, y) in const [(17, 7), (7, 17), (17, 17)]) {
+            expect(ink.at(4 * x, 4 * y), closeTo(pane, 0.01));
+          }
+        }
+      }
+    });
+
     testWidgets('a mark takes the place of another beside it', (tester) async {
       final plus = solid('M2 2h12v12h-12zM18 14h2v3h3v2h-3v3h-2v-3h-3v-2h3z');
       final minus = solid('M2 2h12v12h-12zM15 17h8v2h-8z');

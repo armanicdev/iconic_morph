@@ -541,7 +541,12 @@ final class _Planner {
       // the whole. Then it takes more of it to tell.
       _findGaps(spec.stillTolerance, 1 / 8);
       _findGaps(6 * spec.stillTolerance, 1 / 2);
-      _findKin();
+      _findKin(0.7);
+      // Of an outline that is divided up, each compartment may be a solid in the other
+      // icon. That has less in common with it than all of them together.
+      if (sources.followedBy(targets).any((part) => part.ink.fill)) {
+        _findKin(0.4);
+      }
       // Better a line that is not all accounted for than none.
       _findGaps(spec.stillTolerance, 1 / 8, inFull: false);
       final a = List<IconPiece>.of(sources), b = List<IconPiece>.of(targets);
@@ -651,10 +656,23 @@ final class _Planner {
   /// What lies on a line that there is no telling the gaps of, and that line.
   final Set<(IconPiece, IconPiece)> _belong = <(IconPiece, IconPiece)>{};
 
-  /// Finds what has most of its ink in the same place in both.
-  void _findKin() {
-    for (final kin in Kin.among(sources, targets, _pens, belong: _belong)) {
+  /// Finds what has most of its ink in the same place in both. A solid is taken for a
+  /// part of it that has [least] of the edges in common with another.
+  void _findKin(double least) {
+    for (final kin in Kin.among(
+      sources,
+      targets,
+      _pens,
+      least: least,
+      belong: _belong,
+    )) {
       final goes = kin.goes, comes = kin.comes;
+      if (_mayBend.any(
+        (other) =>
+            listEquals(other.goes, goes) && listEquals(other.comes, comes),
+      )) {
+        continue;
+      }
       InkMap half() => PieceMatcher(goes, comes)
           .match()
           .map((pair) => _bend(goes[pair.$1], comes[pair.$2])._halfWay(_pens))
@@ -671,9 +689,14 @@ final class _Planner {
         }
       } else if (kin.isOne) {
         _pair(goes.single, comes.single);
+      } else {
+        _mayBend.add(kin);
       }
     }
   }
+
+  /// Kin that nothing is wrong with, and that may yet be matched otherwise.
+  final List<Kin> _mayBend = <Kin>[];
 
   /// Whether two pieces are the same drawing, or nearly: give or take
   /// [tolerance].
