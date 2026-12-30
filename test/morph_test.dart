@@ -97,6 +97,26 @@ void main() {
       expect(start.differenceFrom(whole), lessThan(0.05));
     });
 
+    testWidgets('no part jumps as its turn to leave comes', (tester) async {
+      // The rays of a sun go one after another, each too short to fade for as
+      // long as the plan would like.
+      final sun = lines(
+        'M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0M12 2v2M12 20v2M4.93 4.93l1.41 1.41'
+        'M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41'
+        'M19.07 4.93l-1.41 1.41',
+      );
+      var before = await inkOf(tester, still(sun));
+      for (var i = 1; i <= 450; i++) {
+        final now = await inkOf(tester, worm(sun, icons['menu']!, i / 1000));
+        expect(
+          now.differenceFrom(before),
+          lessThan(0.015),
+          reason: 'at ${i / 1000}',
+        );
+        before = now;
+      }
+    });
+
     test('the route is one unbroken line', () {
       final g = MorphGeometry.build(
         icons['menu']!,

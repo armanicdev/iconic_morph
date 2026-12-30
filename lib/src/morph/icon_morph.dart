@@ -364,6 +364,9 @@ class IconicMorphPainter extends CustomPainter {
                 ? geom.to.strokeJoin
                 : StrokeJoin.round;
 
+  /// What pieces that change their size do it about.
+  Offset get _middle => Offset(geom.viewBox / 2, geom.viewBox / 2);
+
   /// Where along the route the line's tail and head are at time [t].
   ///
   /// The head sets off first, by [IconMorphPlan.headLead], and the tail catches
@@ -408,11 +411,12 @@ class IconicMorphPainter extends CustomPainter {
     canvas.restore();
   }
 
-  void _paintFlight(Canvas canvas, double t, double scale) {
-    _paintLeaving(canvas, t);
-    _paintTraveller(canvas, t, scale);
-    _paintArriving(canvas, t);
-  }
+  void _paintFlight(Canvas canvas, double t, double scale) =>
+      drawTogether(canvas, _pen, () {
+        _paintLeaving(canvas, t);
+        _paintTraveller(canvas, t, scale);
+        _paintArriving(canvas, t);
+      });
 
   // ── the line that travels ─────────────────────────────────────────────────
 
@@ -436,19 +440,15 @@ class IconicMorphPainter extends CustomPainter {
         (weightOf(source) + (weightOf(target) - weightOf(source)) * t);
     if (source.isFill) width *= drained;
     if (target.isFill) width *= 1 - flooded;
-    if (width < 0.05) return;
 
     if (motionBlur) {
       _pen.maskFilter = blurOf(_blurMax * 4 * t * (1 - t), scale);
     }
     final (tail, head) = _reach(t);
-    final line = scratchPath();
-    geom.route.appendRange(line, tail, head);
-    drawInk(
+    drawLine(
       canvas,
-      line,
       _pen,
-      style: PaintingStyle.stroke,
+      (path) => geom.route.appendRange(path, tail, head),
       alpha: source.opacity + (target.opacity - source.opacity) * t,
       width: width,
     );
@@ -480,9 +480,13 @@ class IconicMorphPainter extends CustomPainter {
         case MorphExit.fade:
           pieces[i].paint(canvas, _pen, alpha: 1 - gone);
         case MorphExit.scale:
-          _scaled(canvas, 1 - (1 - _smallest) * gone, () {
-            pieces[i].paint(canvas, _pen, alpha: 1 - gone);
-          });
+          pieces[i].paintScaled(
+            canvas,
+            _pen,
+            _middle,
+            1 - (1 - _smallest) * gone,
+            alpha: 1 - gone,
+          );
       }
     }
   }
@@ -504,10 +508,9 @@ class IconicMorphPainter extends CustomPainter {
     // it is a point in time, which is what makes the fade below last as long as
     // it says it does.
     final horizon =
-        start +
         (window - start) *
-            StrokeTaper.unSmooth(StrokeTaper.dotHorizon(length, width));
-    final alpha = StrokeTaper.dissolve(t, horizon, 1 - plan.exitFade);
+        StrokeTaper.unSmooth(StrokeTaper.dotHorizon(length, width));
+    final alpha = StrokeTaper.dissolve(t - start, horizon, 1 - plan.exitFade);
     final weight = StrokeTaper.exitWeight(
       prog: gone,
       start: plan.exitTaper,
@@ -563,21 +566,15 @@ class IconicMorphPainter extends CustomPainter {
             alpha: Curves.easeOut.transform(local),
           );
         case MorphAssemble.scale:
-          _scaled(canvas, _smallest + (1 - _smallest) * e, () {
-            piece.paint(canvas, _pen, alpha: Curves.easeOut.transform(local));
-          });
+          piece.paintScaled(
+            canvas,
+            _pen,
+            _middle,
+            _smallest + (1 - _smallest) * e,
+            alpha: Curves.easeOut.transform(local),
+          );
       }
     }
-  }
-
-  void _scaled(Canvas canvas, double scale, VoidCallback draw) {
-    final c = geom.viewBox / 2;
-    canvas.save();
-    canvas.translate(c, c);
-    canvas.scale(scale);
-    canvas.translate(-c, -c);
-    draw();
-    canvas.restore();
   }
 
   static double _smoothstep(double a, double b, double x) =>

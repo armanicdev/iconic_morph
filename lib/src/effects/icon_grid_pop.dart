@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../icon_contour.dart';
 import '../icon_effect.dart';
 import '../icon_geometry.dart';
+import '../ink.dart';
 import '../motion.dart';
 import '../projection_3d.dart';
 
@@ -61,46 +62,48 @@ class IconGridPop extends IconEffect with IconEffectEquality {
   ) {
     if (t <= 0 || t >= 1) return geom.paint(canvas, paint);
     final grid = _grids[geom] ??= _Grid(geom);
-    if (grid.circle != null) {
-      _swell(canvas, grid.circle!, _hump(t, 0, 0.42), paint);
-    }
-    for (final square in grid.squares) {
-      _swell(canvas, square, _hump(t, 0.20, 0.66), paint);
-    }
-    if (grid.plus.isEmpty) return;
+    drawTogether(canvas, paint, () {
+      if (grid.circle != null) {
+        _swell(canvas, grid.circle!, _hump(t, 0, 0.42), paint);
+      }
+      for (final square in grid.squares) {
+        _swell(canvas, square, _hump(t, 0.20, 0.66), paint);
+      }
+      if (grid.plus.isNotEmpty) _turn(canvas, grid, t, paint);
+    });
+  }
 
+  void _swell(Canvas canvas, IconPiece piece, double hump, Paint paint) =>
+      hump <= 0
+          ? piece.paint(canvas, paint)
+          : piece.paintScaled(
+            canvas,
+            paint,
+            piece.centroid,
+            1 + scaleAmp * hump,
+          );
+
+  void _turn(Canvas canvas, _Grid grid, double t, Paint paint) {
     final hump = _hump(t, 0.38, 1);
     final local = ((t - 0.38) / 0.62).clamp(0.0, 1.0);
-    final center = grid.plusCenter;
+    final swollen = 1 + scaleAmp * hump;
     final view = PlaneView.turned(
-      center,
+      grid.plusCenter,
       angleX: tiltAmp * hump,
       angleY:
           spinTurns *
           2 *
           math.pi *
           Curves.easeInOutCubicEmphasized.transform(local),
+      scale: swollen,
       perspective: perspective,
     );
-    canvas.save();
-    canvas.translate(center.dx, center.dy);
-    canvas.scale(1 + scaleAmp * hump);
-    canvas.translate(-center.dx, -center.dy);
+    final width = paint.strokeWidth;
+    paint.strokeWidth = width * swollen;
     for (final line in grid.plus) {
       line.paintThrough(canvas, view, paint);
     }
-    canvas.restore();
-  }
-
-  void _swell(Canvas canvas, IconPiece piece, double hump, Paint paint) {
-    if (hump <= 0) return piece.paint(canvas, paint);
-    final c = piece.centroid;
-    canvas.save();
-    canvas.translate(c.dx, c.dy);
-    canvas.scale(1 + scaleAmp * hump);
-    canvas.translate(-c.dx, -c.dy);
-    piece.paint(canvas, paint);
-    canvas.restore();
+    paint.strokeWidth = width;
   }
 
   /// 0 → 1 → 0 as [t] crosses [from]..[to].

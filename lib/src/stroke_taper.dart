@@ -63,8 +63,9 @@ abstract final class StrokeTaper {
     return Curves.easeInOut.transform((local / span).clamp(0.0, 1.0));
   }
 
-  /// Alpha of a line drawing itself **off**, at time [t], falling to nothing
-  /// over the [span] that finishes at [end].
+  /// Alpha of a line drawing itself **off**, at time [t] since it set out,
+  /// falling to nothing over the [span] that finishes at [end], or over all the
+  /// time there is until then if that is less.
   ///
   /// All three are times. For [end], use the line's [dotHorizon]; if its
   /// progress is smoothstepped, map that through [unSmooth] first. A fade given
@@ -73,9 +74,9 @@ abstract final class StrokeTaper {
   static double dissolve(double t, double end, double span) {
     if (t >= end) return 0;
     if (span <= 0) return 1;
-    final start = end - span;
+    final start = math.max(0.0, end - span);
     if (t <= start) return 1;
-    return 1 - Curves.easeInOut.transform((t - start) / span);
+    return 1 - Curves.easeInOut.transform((t - start) / (end - start));
   }
 
   /// The progress at which a line of [fullLength], shrinking evenly to nothing,

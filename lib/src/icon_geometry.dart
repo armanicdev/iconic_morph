@@ -575,12 +575,12 @@ extension GeometryInternals on IconGeometry {
       return;
     }
     // Lines of a single ink go down in one draw.
-    final shape = scratchPath();
-    for (var i = 0; i < contours.length; i++) {
-      if (skip != null && skip(i)) continue;
-      contours[i].curve.appendProjected(shape, view);
-    }
-    drawInk(canvas, shape, pen, style: PaintingStyle.stroke, alpha: alpha);
+    drawLine(canvas, pen, (path) {
+      for (var i = 0; i < contours.length; i++) {
+        if (skip != null && skip(i)) continue;
+        contours[i].curve.appendProjected(path, view);
+      }
+    }, alpha: alpha);
   }
 
   /// Paints the settled icon without the pieces [skip] names, for the caller to
@@ -589,21 +589,11 @@ extension GeometryInternals on IconGeometry {
     Canvas canvas,
     Paint pen,
     bool Function(IconPiece piece) skip,
-  ) {
-    // Lines of a single ink go down in one draw.
-    final together = isPlainLines ? scratchPath() : null;
+  ) => drawTogether(canvas, pen, () {
     for (final piece in pieces) {
-      if (skip(piece)) continue;
-      if (together == null) {
-        piece.paint(canvas, pen);
-      } else {
-        piece.outline.curve.appendTo(together);
-      }
+      if (!skip(piece)) piece.paint(canvas, pen);
     }
-    if (together != null) {
-      drawInk(canvas, together, pen, style: PaintingStyle.stroke);
-    }
-  }
+  });
 
   /// Paints the settled icon with its line heavier by [swell], a share of the
   /// pen's width. A silhouette swells by as much around its edge.
@@ -612,8 +602,6 @@ extension GeometryInternals on IconGeometry {
     pen.strokeWidth = width * (1 + swell);
     paint(canvas, pen);
     pen.strokeWidth = width;
-    // Some rasterizers draw a line of no width to speak of as a hairline.
-    if (width * swell < 1e-3) return;
     for (final piece in pieces) {
       if (!piece.isFill) continue;
       drawInk(

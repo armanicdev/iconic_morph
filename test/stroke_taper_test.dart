@@ -163,6 +163,16 @@ void main() {
     });
 
     test(
+      'a line with less time than the fade asks for fades over all of it',
+      () {
+        expect(StrokeTaper.dissolve(0, 0.1, 0.25), 1);
+        expect(StrokeTaper.dissolve(1e-4, 0.1, 0.25), closeTo(1, 1e-3));
+        expect(StrokeTaper.dissolve(0.05, 0.1, 0.25), closeTo(0.5, 0.02));
+        expect(StrokeTaper.dissolve(0.1, 0.1, 0.25), 0);
+      },
+    );
+
+    test(
       'span <= 0 degrades to a hard cut at the end, not to always-visible',
       () {
         expect(StrokeTaper.dissolve(0.3, 0.35, 0), 1);

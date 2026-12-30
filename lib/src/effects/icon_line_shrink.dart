@@ -45,21 +45,14 @@ class IconLineShrink extends IconEffect with IconEffectEquality {
     if (t <= 0 || t >= 1) return geom.paint(canvas, paint);
     final pieces = geom.piecesTopDown;
     final n = pieces.length;
-    // Lines of a single ink go down in one draw.
-    final together = geom.isPlainLines ? scratchPath() : null;
-    for (var i = 0; i < n; i++) {
-      final start = n > 1 ? i / (n - 1) * (1 - span) : 0.0;
-      final local = ((t - start) / span).clamp(0.0, 1.0);
-      final view = _pulledIn(pieces[i], math.sin(math.pi * local));
-      if (together == null) {
+    drawTogether(canvas, paint, () {
+      for (var i = 0; i < n; i++) {
+        final start = n > 1 ? i / (n - 1) * (1 - span) : 0.0;
+        final local = ((t - start) / span).clamp(0.0, 1.0);
+        final view = _pulledIn(pieces[i], math.sin(math.pi * local));
         pieces[i].paintThrough(canvas, view, paint);
-      } else {
-        pieces[i].outline.curve.appendProjected(together, view);
       }
-    }
-    if (together != null) {
-      drawInk(canvas, together, paint, style: PaintingStyle.stroke);
-    }
+    });
   }
 
   /// [piece] seen shorter along its own length: the way a straight line runs, or

@@ -112,7 +112,8 @@ Manifests baked by an earlier release still load, though a new bake carries more
 - `IconicBlurSwap` popped when it was changed half way, and flickered on the web.
 - Closed outlines wrung through themselves in a shape morph, and icons from sets of
   different sizes came out at the wrong one.
-- The travelling line of a morph could swing out of the icon's box.
+- The travelling line of a morph could swing out of the icon's box, and short lines
+  such as the rays of a sun blinked to half strength as their turn to leave came.
 - Lines showed darker where they cross in a translucent colour, such as that of a
   disabled button. It now fades the icon as a whole.
 - `IconDetailSpin` made an icon of a single part disappear, `IconInboxRiffle` hid

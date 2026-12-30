@@ -78,24 +78,25 @@ class IconTrimDraw extends IconEffect with IconEffectEquality {
 
     var left = geom.totalLength * drawn;
     if (geom.isPlainLines) {
-      final shape = scratchPath();
-      for (final c in geom.contours) {
-        if (!continuous) {
-          c.appendRange(shape, 0, c.length * drawn);
-          continue;
+      return drawLine(canvas, paint, (path) {
+        for (final c in geom.contours) {
+          if (!continuous) {
+            c.appendRange(path, 0, c.length * drawn);
+            continue;
+          }
+          if (left <= 0) break;
+          c.appendRange(path, 0, left);
+          left -= c.length;
         }
-        if (left <= 0) break;
-        c.appendRange(shape, 0, left);
-        left -= c.length;
+      }, alpha: alpha);
+    }
+    drawTogether(canvas, paint, () {
+      for (final piece in geom.pieces) {
+        if (continuous && left <= 0) break;
+        final share = continuous ? left / piece.length : drawn;
+        piece.paintRange(canvas, paint, 0, share.clamp(0.0, 1.0), alpha: alpha);
+        left -= piece.length;
       }
-      drawInk(canvas, shape, paint, style: PaintingStyle.stroke, alpha: alpha);
-      return;
-    }
-    for (final piece in geom.pieces) {
-      if (continuous && left <= 0) break;
-      final share = continuous ? left / piece.length : drawn;
-      piece.paintRange(canvas, paint, 0, share.clamp(0.0, 1.0), alpha: alpha);
-      left -= piece.length;
-    }
+    });
   }
 }

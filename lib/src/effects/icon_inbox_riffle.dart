@@ -84,7 +84,7 @@ class IconInboxRiffle extends IconEffect with IconEffectEquality {
     final n = sheets.length;
     final tray = (n - holdTray).clamp(0, n);
     final reach = paint.strokeWidth;
-    final cover = _covers[geom] ??= _coversOf(sheets);
+    final cover = _covers[geom] ??= _coversOf(sheets, geom.strokeWidth);
 
     for (var i = 0; i < n; i++) {
       final (dy, alpha) = _pose(i, tray, t);
@@ -140,19 +140,25 @@ class IconInboxRiffle extends IconEffect with IconEffectEquality {
     'IconInboxRiffle',
   );
 
-  static List<List<int>> _coversOf(List<IconPiece> sheets) {
+  static List<List<int>> _coversOf(List<IconPiece> sheets, double lineWidth) {
+    // Both edges of a line are looked at: it may run along that of the other.
+    const probes = 32;
     bool hides(IconPiece near, IconPiece far) {
-      if (!near.bounds.overlaps(far.bounds)) return true;
-      const probes = 32;
+      if (!near.bounds.inflate(lineWidth).overlaps(far.bounds)) return true;
+      final reach = far.ink.stroke ? 0.45 * lineWidth * far.ink.weight : 0.0;
       var over = 0;
       for (final c in far.contours) {
-        final xy = c.curve.roughSample(probes);
         for (var i = 0; i < probes; i++) {
-          if (near.outline.curve.encloses(xy[2 * i], xy[2 * i + 1])) over++;
+          final at = c.length * (i + 0.5) / probes;
+          final p = c.pointAt(at), way = c.tangentAt(at) * reach;
+          for (final side in const <double>[-1, 1]) {
+            final x = p.dx - way.dy * side, y = p.dy + way.dx * side;
+            if (near.outline.curve.encloses(x, y)) over++;
+          }
         }
       }
       // The end of a line may well rest on the edge of the tray.
-      return over <= 0.05 * probes * far.contours.length;
+      return over <= 0.05 * 2 * probes * far.contours.length;
     }
 
     return <List<int>>[

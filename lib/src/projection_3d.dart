@@ -16,8 +16,8 @@ enum Spin3DAxis {
   horizontal,
 }
 
-/// The icon's own plane as an eye in front of it sees it: turned in depth, or
-/// stretched, about a centre.
+/// The icon's own plane as an eye in front of it sees it: turned in depth,
+/// stretched, or grown, about a centre.
 ///
 /// A flat glyph needs none of a 4×4 matrix's third dimension. The turn and the
 /// perspective divide collapse to six numbers, worked out once per frame.
@@ -35,12 +35,13 @@ final class PlaneView {
 
   /// The plane turned by [angleX] about its horizontal axis and then by
   /// [angleY] about its vertical one, both through [center], seen with
-  /// [perspective] (one over the eye's distance). The vanishing point is the
-  /// centre, so a turn never makes the glyph drift.
+  /// [perspective] (one over the eye's distance) and [scale] times the size. The
+  /// vanishing point is the centre, so a turn never makes the glyph drift.
   factory PlaneView.turned(
     Offset center, {
     double angleX = 0,
     double angleY = 0,
+    double scale = 1,
     required double perspective,
   }) {
     final cosX = math.cos(angleX), sinX = math.sin(angleX);
@@ -48,14 +49,18 @@ final class PlaneView {
     return PlaneView._(
       center.dx,
       center.dy,
-      cosY,
-      sinX * sinY,
+      scale * cosY,
+      scale * sinX * sinY,
       0,
-      cosX,
+      scale * cosX,
       perspective * sinY,
       -perspective * sinX * cosY,
     );
   }
+
+  /// The plane at [scale] times its size about [center].
+  PlaneView.scaled(Offset center, double scale)
+    : this._(center.dx, center.dy, scale, 0, 0, scale, 0, 0);
 
   /// The plane stretched by [scale] about [center], along the unit vector [way]
   /// and no other. Drawing through this, rather than scaling the canvas,

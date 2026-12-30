@@ -190,6 +190,8 @@ class IconPiece {
     if (span >= 1 && weight == 1) return paint(canvas, pen, alpha: alpha);
 
     final a = alpha * ink.opacity;
+    // The line a silhouette is traced with, having none of its own.
+    var thread = 0.0;
     if (ink.fill) {
       final flood = _smooth((span - _floodFrom) / (1 - _floodFrom));
       if (flood > 0) {
@@ -203,29 +205,19 @@ class IconPiece {
         from = 1 - traced;
         to = 1;
       }
-      if (!ink.stroke) {
-        final width = pen.strokeWidth * 0.5 * (1 - flood);
-        if (width < 0.05) return;
-        drawInk(
-          canvas,
-          _stretch(from, to),
-          pen,
-          style: PaintingStyle.stroke,
-          alpha: a,
-          width: width,
-        );
-        return;
+      thread = pen.strokeWidth * 0.5 * (1 - flood);
+    }
+    void trace(Path path) {
+      for (final c in contours) {
+        c.curve.appendRange(path, from * c.length, to * c.length);
       }
     }
-    ink.line(canvas, _stretch(from, to), pen, alpha: a, weight: weight);
-  }
 
-  Path _stretch(double from, double to) {
-    final shape = scratchPath();
-    for (final c in contours) {
-      c.curve.appendRange(shape, from * c.length, to * c.length);
+    if (ink.stroke) {
+      ink.line(canvas, pen, trace, alpha: a, weight: weight);
+    } else {
+      drawLine(canvas, pen, trace, alpha: a, width: thread);
     }
-    return shape;
   }
 
   static double _smooth(double x) {
@@ -258,6 +250,21 @@ extension PieceInternals on IconPiece {
   /// How the piece is painted.
   Ink get ink => _ink;
 
+  /// Paints the piece at [scale] times its size about [center], its line with
+  /// it.
+  void paintScaled(
+    Canvas canvas,
+    Paint pen,
+    Offset center,
+    double scale, {
+    double alpha = 1,
+  }) {
+    final width = pen.strokeWidth;
+    pen.strokeWidth = width * scale;
+    paintThrough(canvas, PlaneView.scaled(center, scale), pen, alpha: alpha);
+    pen.strokeWidth = width;
+  }
+
   /// Paints the piece as seen through [view], its line at constant width.
   void paintThrough(
     Canvas canvas,
@@ -266,6 +273,14 @@ extension PieceInternals on IconPiece {
     double alpha = 1,
     double edge = 0,
   }) {
+    if (!ink.fill) {
+      return ink.line(
+        canvas,
+        pen,
+        (path) => outline.curve.appendProjected(path, view),
+        alpha: alpha * ink.opacity,
+      );
+    }
     final shape = scratchPath()..fillType = ink.fillType;
     for (final c in contours) {
       c.curve.appendProjected(shape, view);

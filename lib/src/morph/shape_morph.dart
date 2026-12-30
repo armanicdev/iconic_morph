@@ -269,19 +269,17 @@ class ShapeMorphPair {
     }
     final before = a.stroke ? a.weight : 0.0, after = b.stroke ? b.weight : 0.0;
     void stroke(List<LineBlend> lines, double weight) {
-      final width = pen.strokeWidth * weight;
-      if (lines.isEmpty || width < 0.05) return;
-      final shape = scratchPath();
-      for (final line in lines) {
-        line.appendAt(shape, t);
-      }
-      drawInk(
+      if (lines.isEmpty) return;
+      drawLine(
         canvas,
-        shape,
         pen,
-        style: PaintingStyle.stroke,
+        (path) {
+          for (final line in lines) {
+            line.appendAt(path, t);
+          }
+        },
         alpha: mix(a.opacity, b.opacity),
-        width: width,
+        width: pen.strokeWidth * weight,
         cap: a.cap == b.cap ? a.cap : StrokeCap.round,
         join: a.join == b.join ? a.join : StrokeJoin.round,
       );
@@ -322,9 +320,12 @@ class ShapeMorphGap {
       return;
     }
     final open = opens ? move / 0.65 : 1 - (move - 0.35) / 0.65;
-    final shape = scratchPath();
-    _line.appendAt(shape, open.clamp(0.0, 1.0));
-    whole.ink.line(canvas, shape, pen, alpha: whole.opacity);
+    whole.ink.line(
+      canvas,
+      pen,
+      (path) => _line.appendAt(path, open.clamp(0.0, 1.0)),
+      alpha: whole.opacity,
+    );
   }
 }
 
@@ -594,19 +595,19 @@ class ShapeMorphPainter extends CustomPainter {
     double t,
     double colors, {
     bool solid = false,
-  }) {
+  }) => drawTogether(canvas, _pen, () {
     // One clock for everything that moves. Two for the same distance argue; a
     // colour that runs ahead of it is another matter, and up to the spec.
     final move = _along(spec.curve, t);
     final own = geometry.from.strokeWidth;
     _pen.strokeWidth =
         strokeWidth ?? own + (geometry.to.strokeWidth - own) * colors;
-    void dip(Color from, Color to, double u) {
-      final ink = Color.lerp(from, to, u)!;
-      _pen.color = solid ? ink.withValues(alpha: 1) : ink;
+    void tint(Color from, Color to, double u) {
+      final color = Color.lerp(from, to, u)!;
+      dip(canvas, _pen, solid ? color.withValues(alpha: 1) : color);
     }
 
-    dip(chromeColor, chromeColorEnd, colors);
+    tint(chromeColor, chromeColorEnd, colors);
     for (final piece in geometry.still) {
       piece.paint(canvas, _pen);
     }
@@ -614,7 +615,7 @@ class ShapeMorphPainter extends CustomPainter {
       gap._paint(canvas, _pen, t, move);
     }
 
-    dip(color, colorEnd, colors);
+    tint(color, colorEnd, colors);
     for (final pair in geometry.pairs) {
       // At either end, the part as its own icon draws it.
       if (t <= 0) {
@@ -629,7 +630,7 @@ class ShapeMorphPainter extends CustomPainter {
     final out = (move / spec.outShare).clamp(0.0, 1.0);
     final n = geometry.exits.length;
     if (out < 1 && n > 0) {
-      dip(color, colorEnd, 0);
+      tint(color, colorEnd, 0);
       for (var i = 0; i < n; i++) {
         _paintExit(canvas, geometry.exits[i], _cascade(out, i, n));
       }
@@ -637,12 +638,12 @@ class ShapeMorphPainter extends CustomPainter {
     final into = ((move - spec.inStart) / (1 - spec.inStart)).clamp(0.0, 1.0);
     final m = geometry.enters.length;
     if (into > 0 && m > 0) {
-      dip(color, colorEnd, 1);
+      tint(color, colorEnd, 1);
       for (var i = 0; i < m; i++) {
         _paintEntry(canvas, geometry.enters[i], _cascade(into, i, m));
       }
     }
-  }
+  });
 
   void _paintExit(Canvas canvas, IconPiece piece, double gone) {
     if (gone >= 1) return;
@@ -672,15 +673,8 @@ class ShapeMorphPainter extends CustomPainter {
 
   /// A solid part has no line to draw back, so it comes and goes about its own
   /// centre.
-  void _paintShrunk(Canvas canvas, IconPiece piece, double here) {
-    final c = piece.centroid;
-    canvas.save();
-    canvas.translate(c.dx, c.dy);
-    canvas.scale(0.4 + 0.6 * here);
-    canvas.translate(-c.dx, -c.dy);
-    piece.paint(canvas, _pen, alpha: here);
-    canvas.restore();
-  }
+  void _paintShrunk(Canvas canvas, IconPiece piece, double here) => piece
+      .paintScaled(canvas, _pen, piece.centroid, 0.4 + 0.6 * here, alpha: here);
 
   /// The progress of the [i]th of [n] parts through a window they share, each
   /// setting off a little after the last. However many there are, every one

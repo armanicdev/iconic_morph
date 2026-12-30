@@ -42,22 +42,31 @@ final class Ink {
   void paint(Canvas canvas, Path path, Paint pen, {double alpha = 1}) {
     final a = alpha * opacity;
     if (fill) drawInk(canvas, path, pen, style: PaintingStyle.fill, alpha: a);
-    if (stroke) line(canvas, path, pen, alpha: a);
+    if (!stroke) return;
+    drawInk(
+      canvas,
+      path,
+      pen,
+      style: PaintingStyle.stroke,
+      alpha: a,
+      width: pen.strokeWidth * weight,
+      cap: cap,
+      join: join,
+    );
   }
 
-  /// Strokes [path] with this ink's own pen, [weight] scaling its width. The
-  /// opacity is the caller's to apply.
+  /// Strokes what [trace] adds to a path with this ink's own pen, [weight]
+  /// scaling its width. The opacity is the caller's to apply.
   void line(
     Canvas canvas,
-    Path path,
-    Paint pen, {
+    Paint pen,
+    void Function(Path path) trace, {
     double alpha = 1,
     double weight = 1,
-  }) => drawInk(
+  }) => drawLine(
     canvas,
-    path,
     pen,
-    style: PaintingStyle.stroke,
+    trace,
     alpha: alpha,
     width: pen.strokeWidth * this.weight * weight,
     cap: cap,
@@ -119,6 +128,10 @@ final Path _scratch = Path();
 /// and later collect native objects. Draw it before asking for the next one.
 Path scratchPath() => _scratch..reset();
 
+/// The width below which a line is not drawn. A width of 0 stands for a hairline
+/// to a canvas, and to some rasterizers so does one of next to nothing.
+const double _noWidth = 1e-3;
+
 /// Draws [path] with [pen] restyled for the occasion, then puts the pen back.
 ///
 /// The canvas copies a paint's settings as it records, so borrowing the one the
@@ -133,7 +146,11 @@ void drawInk(
   StrokeCap? cap,
   StrokeJoin? join,
 }) {
-  if (alpha <= 0) return;
+  if (alpha <= 0 || width != null && width < _noWidth) return;
+  if (style == PaintingStyle.stroke &&
+      _waits(canvas, pen, alpha, width, cap, join)) {
+    return _waiting.addPath(path, Offset.zero);
+  }
   final oldStyle = pen.style;
   final oldWidth = pen.strokeWidth;
   final oldCap = pen.strokeCap;
@@ -155,4 +172,122 @@ void drawInk(
   if (cap != null && cap != oldCap) pen.strokeCap = oldCap;
   if (join != null && join != oldJoin) pen.strokeJoin = oldJoin;
   if (oldColor != null) pen.color = oldColor;
+}
+
+/// Strokes the line that [trace] adds to a path, as [drawInk] would.
+void drawLine(
+  Canvas canvas,
+  Paint pen,
+  void Function(Path path) trace, {
+  double alpha = 1,
+  double? width,
+  StrokeCap? cap,
+  StrokeJoin? join,
+}) {
+  if (alpha <= 0 || width != null && width < _noWidth) return;
+  if (_waits(canvas, pen, alpha, width, cap, join)) return trace(_waiting);
+  final line = scratchPath();
+  trace(line);
+  drawInk(
+    canvas,
+    line,
+    pen,
+    style: PaintingStyle.stroke,
+    alpha: alpha,
+    width: width,
+    cap: cap,
+    join: join,
+  );
+}
+
+// ── drawing together ────────────────────────────────────────────────────────
+
+/// The lines that wait for others to go down with, and how they are inked.
+final Path _waiting = Path();
+bool _together = false, _any = false;
+double _width = 0;
+StrokeCap _cap = StrokeCap.butt;
+StrokeJoin _join = StrokeJoin.miter;
+
+/// Runs [draw], and puts the lines of one ink that it draws with [pen] down as a
+/// single stroke.
+///
+/// On their own the lines of an icon cost a draw each, and where two meet, the
+/// soft edge of one lies over that of the other and shows. As one path they look
+/// the way they do in the icon at rest.
+///
+/// Only lines at full strength wait for each other. Anything else is drawn at
+/// once, which with everything in one colour comes to the same; for another
+/// colour, [dip] the pen. And the canvas has to stay as it is: a line goes down
+/// under whatever transform and clip there are by then.
+void drawTogether(Canvas canvas, Paint pen, void Function() draw) {
+  assert(!_together, 'lines are being drawn together already');
+  _together = true;
+  try {
+    draw();
+    _putDown(canvas, pen);
+  } finally {
+    _together = false;
+    if (_any) _wipe();
+  }
+}
+
+/// Gives [pen] another [color], once the lines that wait for this one are down.
+void dip(Canvas canvas, Paint pen, Color color) {
+  // A paint keeps its colour with half the digits, so it is not quite the one it
+  // was given.
+  bool near(double a, double b) => (a - b).abs() < 1e-4;
+  final now = pen.color;
+  if (near(now.a, color.a) &&
+      near(now.r, color.r) &&
+      near(now.g, color.g) &&
+      near(now.b, color.b) &&
+      now.colorSpace == color.colorSpace) {
+    return;
+  }
+  _putDown(canvas, pen);
+  pen.color = color;
+}
+
+/// Whether a line of this ink is to be added to those that wait, which are put
+/// down first if they are of another.
+bool _waits(
+  Canvas canvas,
+  Paint pen,
+  double alpha,
+  double? width,
+  StrokeCap? cap,
+  StrokeJoin? join,
+) {
+  if (!_together || alpha < 1 || pen.maskFilter != null) return false;
+  final w = width ?? pen.strokeWidth;
+  final c = cap ?? pen.strokeCap;
+  final j = join ?? pen.strokeJoin;
+  if (_any && (w != _width || c != _cap || j != _join)) _putDown(canvas, pen);
+  _any = true;
+  _width = w;
+  _cap = c;
+  _join = j;
+  return true;
+}
+
+void _putDown(Canvas canvas, Paint pen) {
+  if (!_any) return;
+  _together = false;
+  drawInk(
+    canvas,
+    _waiting,
+    pen,
+    style: PaintingStyle.stroke,
+    width: _width,
+    cap: _cap,
+    join: _join,
+  );
+  _together = true;
+  _wipe();
+}
+
+void _wipe() {
+  _any = false;
+  _waiting.reset();
 }
