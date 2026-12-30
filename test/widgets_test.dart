@@ -1773,6 +1773,44 @@ void main() {
     });
   });
 
+  test('every widget says in the inspector what it shows', () {
+    String told(Widget widget) => widget.toDiagnosticsNode().toStringDeep();
+    expect(
+      told(const IconImage.asset('assets/a.svg', color: black, size: 32)),
+      allOf(
+        contains('IconImage'),
+        contains('"assets/a.svg"'),
+        contains('32.0'),
+      ),
+    );
+    expect(told(const IconImage.svg(Icons.menu)), contains('"<svg>"'));
+    expect(
+      told(const IconicAnimatedIcon('a', effect: IconBreathe())),
+      contains('effect: IconBreathe('),
+    );
+    expect(told(const IconicBlurSwap('a')), contains('icon: "a"'));
+    for (final isOn in [true, false]) {
+      final word = isOn ? ', on' : ', off';
+      expect(
+        told(IconicMorph.toggle(off: 'a', on: 'b', isOn: isOn)),
+        contains('from: "a", to: "b"$word'),
+      );
+      expect(
+        told(IconicShapeMorph.toggle(off: 'a', on: 'b', isOn: isOn)),
+        contains('from: "a", to: "b"$word'),
+      );
+    }
+    expect(
+      told(const IconicMorph('a', 'b', reverse: true, scrub: 0.5)),
+      contains('backwards, scrub: 0.5'),
+    );
+    expect(
+      told(const IconicMorphHero('a', idle: IconBlink())),
+      contains('idle: IconBlink('),
+    );
+    expect(told(const IconicMorphSequence(['a', 'b'])), contains('icons: 2'));
+  });
+
   group('IconAnimations', () {
     const calm = IconAnimationProfile(idle: IconBreathe());
     const busy = IconAnimationProfile(

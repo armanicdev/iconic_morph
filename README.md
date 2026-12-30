@@ -200,8 +200,8 @@ Lines never end on a dot. A round-capped stroke shorter than it is wide *is* a
 dot, so anything that draws itself on or off fades while it is still a line.
 `StrokeTaper` has the timing, for effects of your own.
 
-When the system asks for reduced motion, every widget here shows where the motion
-would have ended, and says that it has when it would have.
+When the system asks for reduced motion, every widget here goes straight to where
+the motion would have ended. `onEnd` still comes when it would have.
 
 ## An effect of your own
 

@@ -1,6 +1,7 @@
 /// @docImport 'animated_icon.dart';
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'icon_canvas.dart';
@@ -63,6 +64,19 @@ class IconImage extends StatefulWidget {
 
   @override
   State<IconImage> createState() => _IconImageState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    describeIcons(
+      properties,
+      <String, String?>{'asset': asset, 'svg': svg},
+      size: size,
+      color: color,
+      strokeWidth: strokeWidth,
+      label: semanticLabel,
+    );
+  }
 }
 
 class _IconImageState extends State<IconImage> with IconRequests<IconImage> {

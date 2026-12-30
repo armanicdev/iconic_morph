@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+
+import 'icon_geometry.dart';
 
 /// Moves [canvas] onto an icon's own box of [box] units, centred in whatever
 /// room the widget was given. Call it inside a save.
@@ -57,3 +60,40 @@ Widget iconCanvas(
   if (label == null) return child;
   return Semantics(label: label, image: true, child: child);
 }
+
+/// Tells the widget inspector which [icons] a widget shows, by the names of its
+/// properties, and how.
+void describeIcons(
+  DiagnosticPropertiesBuilder properties,
+  Map<String, String?> icons, {
+  required double? size,
+  required Color? color,
+  required double? strokeWidth,
+  required String? label,
+}) {
+  icons.forEach((name, icon) {
+    // Markup would fill the window, and says little to anyone who reads it.
+    final short = icon != null && isMarkup(icon) ? '<svg>' : icon;
+    properties.add(StringProperty(name, short, defaultValue: null));
+  });
+  properties
+    ..add(DoubleProperty('size', size, defaultValue: null))
+    ..add(ColorProperty('color', color, defaultValue: null))
+    ..add(DoubleProperty('strokeWidth', strokeWidth, defaultValue: null))
+    ..add(StringProperty('semanticLabel', label, defaultValue: null));
+}
+
+/// Tells it where a morph stands: whether it is on, or which way it plays.
+void describeMorph(
+  DiagnosticPropertiesBuilder properties, {
+  required bool isToggle,
+  required bool back,
+  required double? scrub,
+}) =>
+    properties
+      ..add(
+        isToggle
+            ? FlagProperty('isOn', value: !back, ifTrue: 'on', ifFalse: 'off')
+            : FlagProperty('reverse', value: back, ifTrue: 'backwards'),
+      )
+      ..add(DoubleProperty('scrub', scrub, defaultValue: null));

@@ -102,6 +102,10 @@ mixin IconEffectEquality on IconEffect {
 
   @override
   int get hashCode => Object.hash(runtimeType, Object.hashAll(props));
+
+  @override
+  String toString() =>
+      '${objectRuntimeType(this, 'IconEffect')}(${props.join(', ')})';
 }
 
 /// A copy of [base] with its alpha multiplied by [alpha], and optionally its

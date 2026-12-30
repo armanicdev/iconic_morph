@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../icon_canvas.dart';
@@ -110,6 +111,29 @@ class IconicMorphHero extends StatefulWidget {
 
   @override
   State<IconicMorphHero> createState() => _IconicMorphHeroState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    describeIcons(
+      properties,
+      <String, String?>{'icon': icon},
+      size: size,
+      color: color,
+      strokeWidth: strokeWidth,
+      label: semanticLabel,
+    );
+    properties
+      ..add(DiagnosticsProperty<IconEffect>('intro', intro, defaultValue: null))
+      ..add(DiagnosticsProperty<IconEffect>('idle', idle, defaultValue: null))
+      ..add(
+        DiagnosticsProperty<IconEffect>(
+          'actionEffect',
+          actionEffect,
+          defaultValue: null,
+        ),
+      );
+  }
 }
 
 /// A morph under way.

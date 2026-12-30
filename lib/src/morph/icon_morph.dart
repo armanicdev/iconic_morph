@@ -4,6 +4,7 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../icon_canvas.dart';
@@ -176,6 +177,20 @@ class IconicMorph extends StatefulWidget {
 
   @override
   State<IconicMorph> createState() => _IconicMorphState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    describeIcons(
+      properties,
+      <String, String?>{'from': from, 'to': to},
+      size: size,
+      color: color,
+      strokeWidth: strokeWidth,
+      label: semanticLabel,
+    );
+    describeMorph(properties, isToggle: _isToggle, back: reverse, scrub: scrub);
+  }
 }
 
 class _IconicMorphState extends State<IconicMorph>

@@ -243,8 +243,6 @@ class IconGeometry {
     _manifest = null;
   }
 
-  static bool _isMarkup(String icon) => icon.contains('<');
-
   /// The icon if it is ready now, else null.
   ///
   /// SVG markup is always ready: it is parsed on the spot and remembered. An
@@ -253,7 +251,7 @@ class IconGeometry {
   static IconGeometry? peek(String icon, {double sampleStep = 0.6}) {
     final key = (icon, sampleStep);
     final hit = _cache[key];
-    if (hit != null || !_isMarkup(icon)) return hit;
+    if (hit != null || !isMarkup(icon)) return hit;
     return _cache[key] = parse(icon, sampleStep: sampleStep);
   }
 
@@ -551,6 +549,9 @@ final class _Shape {
 
   void paint(Canvas canvas, Paint pen) => ink.paint(canvas, _path, pen);
 }
+
+/// Whether [icon] is SVG markup, rather than the name of something to load.
+bool isMarkup(String icon) => icon.contains('<');
 
 /// The workings of an icon, for the rest of the package. Not exported.
 extension GeometryInternals on IconGeometry {

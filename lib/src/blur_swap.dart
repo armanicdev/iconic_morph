@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'easing.dart';
@@ -108,6 +109,19 @@ class IconicBlurSwap extends StatefulWidget {
 
   @override
   State<IconicBlurSwap> createState() => _IconicBlurSwapState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    describeIcons(
+      properties,
+      <String, String?>{'icon': icon},
+      size: size,
+      color: color,
+      strokeWidth: strokeWidth,
+      label: semanticLabel,
+    );
+  }
 }
 
 /// An icon on its way out, and how it looked when it was told to go.

@@ -80,6 +80,22 @@ class IconicMorphSequence extends StatefulWidget {
 
   @override
   State<IconicMorphSequence> createState() => _IconicMorphSequenceState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    describeIcons(
+      properties,
+      <String, String?>{},
+      size: size,
+      color: color,
+      strokeWidth: strokeWidth,
+      label: semanticLabel,
+    );
+    properties
+      ..add(IntProperty('icons', icons.length))
+      ..add(DiagnosticsProperty<Duration>('dwell', dwell));
+  }
 }
 
 class _IconicMorphSequenceState extends State<IconicMorphSequence>

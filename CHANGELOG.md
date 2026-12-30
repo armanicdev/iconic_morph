@@ -77,6 +77,7 @@ Manifests baked by an earlier release still load, though a new bake carries more
   waits.
 - `IconMorphPlan.flightContained`, on by default, keeps a flight inside the icon's
   box and out of knots. `IconTrace.glow` is the colour of the light.
+- The widget inspector shows which icon each widget has and what it does with it.
 - `iconic_morph:bake` reads every path as it goes, names the icons it cannot read,
   and then writes nothing, rather than a manifest with some of them missing.
 

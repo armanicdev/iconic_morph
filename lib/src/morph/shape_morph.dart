@@ -3,6 +3,7 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../easing.dart';
@@ -844,6 +845,20 @@ class IconicShapeMorph extends StatefulWidget {
 
   @override
   State<IconicShapeMorph> createState() => _IconicShapeMorphState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    describeIcons(
+      properties,
+      <String, String?>{'from': from, 'to': to},
+      size: size,
+      color: color,
+      strokeWidth: strokeWidth,
+      label: semanticLabel,
+    );
+    describeMorph(properties, isToggle: _isToggle, back: reverse, scrub: scrub);
+  }
 }
 
 class _IconicShapeMorphState extends State<IconicShapeMorph>
