@@ -301,20 +301,21 @@ void main() {
     test('bends if it can', () {
       const head = 'a4 4 0 1 0 0 8a4 4 0 1 0 0-8z';
       const chest = 'a7 7 0 0 1 14 0z';
-      final one = solid('M12 3${head}M5 21$chest');
+      // Before anything else there is a mark, which has nothing to do with it.
+      final one = solid('M2 2h2v2h-2zM12 3${head}M5 21$chest');
       final two = solid(
         'M9 3${head}M2 21${chest}M14 3a4 4 0 0 1 0 8a6 6 0 0 0 0-8z'
         'M17 14.5a7 7 0 0 1 5 6.5h-3a9 9 0 0 0-2-6.5z',
       );
       for (final (a, b, by) in [(one, two, -3), (two, one, 3)]) {
         final g = plan(a, b);
-        expect(g.pairs, hasLength(2));
-        for (final pair in g.pairs) {
+        for (final i in const [1, 2]) {
+          final from = a.pieces[a == one ? i : i - 1];
+          final pair = g.pairs.singleWhere((pair) => pair.source == from);
           final way = pair.target.centroid - pair.source.centroid;
           expect(way.dx, closeTo(by, 0.01));
           expect(way.dy, closeTo(0, 0.01));
         }
-        expect(g.exits.length + g.enters.length, 2);
       }
     });
   });
@@ -329,6 +330,66 @@ void main() {
     // And two dashes within a unit of a frame are not what is left of it.
     final dashes = plan(lines('M3 3h18v18h-18z'), lines('M4 8v8M20 8v8'));
     expect(dashes.gaps, isEmpty);
+  });
+
+  group('what is left of a line', () {
+    final bar = lines('M4 12h16');
+
+    test('may be all that can be told of it', () {
+      // The other end goes on round a corner, and comes as a line of its own.
+      final cut = lines('M4 12h2.5M14 12h4v7');
+      for (final (a, b) in [(bar, cut), (cut, bar)]) {
+        final g = plan(a, b);
+        expect(g.gaps.single.parts, [cut.pieces.first]);
+        expect([...g.exits, ...g.enters], [cut.pieces.last]);
+      }
+    });
+
+    testWidgets('stays, though it goes on as something else', (tester) async {
+      final cut = lines('M4 12h5M15 12h5v5');
+      for (final (a, b) in [(bar, cut), (cut, bar)]) {
+        for (final t in const [0.2, 0.5, 0.8]) {
+          final ink = await inkOf(tester, shape(a, b, t));
+          expect(ink.at(26, 48), greaterThan(0.99), reason: 'left at $t');
+          expect(ink.at(70, 48), greaterThan(0.99), reason: 'right at $t');
+        }
+      }
+    });
+
+    test('is that, whatever dot has come to lie on it', () {
+      final whole = lines(ring);
+      final cut = lines(
+        'M12 3a9 9 0 0 1 9 9M12 21a9 9 0 0 1-9-9M5.636 5.636l1 1M18.4 18.4h.01',
+      );
+      final g = plan(whole, cut);
+      expect(g.gaps.single.parts, cut.pieces.sublist(0, 2));
+      expect(g.enters, cut.pieces.sublist(2));
+    });
+
+    test('is not a line that is only shorter', () {
+      final smaller = lines('M5 11h14');
+      for (final (a, b) in [(bar, smaller), (smaller, bar)]) {
+        final g = plan(a, b);
+        expect((g.gaps.length, g.pairs.length), (0, 1));
+      }
+    });
+
+    test('is never far from it, whatever passes for the same', () {
+      final off = lines('M4 15h5M15 15h5');
+      for (final tolerance in const [0.25, 1.0, 1.4]) {
+        final g = plan(bar, off, ShapeMorphSpec(stillTolerance: tolerance));
+        expect(g.gaps, isEmpty, reason: '$tolerance');
+      }
+    });
+  });
+
+  test('what is just the same stays, and not what is nearly so', () {
+    final one = lines('M4 12h16');
+    final two = lines('M4 12.2h16M4 12h16M4 11.9h16');
+    final g = plan(one, two);
+    expect(g.still, [two.pieces[1]]);
+    expect(plan(two, one).still, [one.pieces.single]);
+    expect(plan(two, one).exits, [two.pieces[0], two.pieces[2]]);
   });
 
   test('a menu folds into a cross, however much passes for the same', () {
@@ -387,6 +448,37 @@ void main() {
       final there = await inkOf(tester, shape(locked, open, t));
       final back = await inkOf(tester, shape(open, locked, 1 - t));
       expect(back.differenceFrom(there), lessThan(0.02), reason: '$t');
+    }
+  });
+
+  testWidgets('what is drawn as one shows no joints', (tester) async {
+    // A bold ring in four strips, which meet across the pixels.
+    final strips = solid(
+      'M18.364 5.636a9 9 0 0 1 0 12.728l-1.414-1.414a7 7 0 0 0 0-9.9z'
+      'M18.364 18.364a9 9 0 0 1-12.728 0l1.414-1.414a7 7 0 0 0 9.9 0z'
+      'M5.636 18.364a9 9 0 0 1 0-12.728l1.414 1.414a7 7 0 0 0 0 9.9z'
+      'M5.636 5.636a9 9 0 0 1 12.728 0l-1.414 1.414a7 7 0 0 0-9.9 0z',
+    );
+    expect(strips.pieces.length, greaterThan(1));
+    final thin = lines('M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z', width: 1.5);
+    for (final (a, b, t) in [(thin, strips, 0.9), (strips, thin, 0.1)]) {
+      final ink = await inkOf(tester, shape(a, b, t));
+      for (final (x, y) in const [(70, 70), (25, 70), (25, 25), (70, 25)]) {
+        expect(ink.at(x, y), greaterThan(0.99), reason: 'at $x, $y');
+      }
+    }
+    // Two lines across each other, and the panes of the window they make.
+    final bars = lines('M4 4h16v16h-16zM12 4v16M4 12h16');
+    final panes = solid('M3 3h8v8h-8zM13 3h8v8h-8zM3 13h8v8h-8zM13 13h8v8h-8z');
+    for (final (a, b, t) in [
+      for (final t in const [0.1, 0.2, 0.3]) ...[
+        (bars, panes, t),
+        (panes, bars, 1 - t),
+      ],
+    ]) {
+      final ink = await inkOf(tester, shape(a, b, t));
+      expect(ink.at(48, 48), inExclusiveRange(0.2, 0.95));
+      expect(ink.at(48, 48), closeTo(ink.at(48, 32), 0.01));
     }
   });
 

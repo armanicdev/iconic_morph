@@ -735,14 +735,15 @@ final class _Planner {
         _pair(sources.first, targets.first);
       }
     } else if (spec.autoPair) {
-      // Three parts are no coincidence. With fewer there may be something better.
-      _findCopy(3);
+      // Three parts are no coincidence. With fewer there may be something better, and
+      // so there is if they are where they were.
+      _findCopy(3, further: 0.5);
       _findRemains();
-      final all = sources.followedBy(targets);
-      if (all.any((part) => part.ink.fill)) _findKin(0.7, isLast: false);
       // Of an outline that is divided up, each compartment may be a solid in the other
-      // icon. That has less in common with it than all of them together.
-      _findKin(0.4);
+      // icon. That has less in common with it than all of them together. But where this
+      // takes in so much that the whole is not alike, a part of it may be.
+      _findKin(0.3);
+      _findKin(0.7);
       _findKinApart();
       // Better a line that is not all accounted for than none.
       _findGaps(spec.stillTolerance, 1 / 8, inFull: false);
@@ -756,9 +757,10 @@ final class _Planner {
   }
 
   /// Finds what is left of one icon in the other as a whole, if it is there at another
-  /// size or in another place, and that is [least] parts or more.
-  void _findCopy(int least) {
-    final found = IconCopy.find(sources, targets);
+  /// size or in another place, that is [least] parts or more, and they are [further]
+  /// off than that.
+  void _findCopy(int least, {double further = 0}) {
+    final found = IconCopy.find(sources, targets, further: further);
     if (found.length < least) return;
     for (final (a, b) in found) {
       _pair(a, b);
@@ -792,23 +794,22 @@ final class _Planner {
     targets.remove(pair.target);
   }
 
-  /// Finds what is the same in both.
-  void _findStill() => sources.removeWhere((a) {
-    if (sources.length * targets.length > _multitude) return false;
-    var likest = Likeness.none;
-    var at = 0;
-    for (var i = 0; i < targets.length; i++) {
-      final likeness = Likeness.of(a, targets[i], spec.stillTolerance);
-      if (likeness.index <= likest.index) continue;
-      likest = likeness;
-      at = i;
+  /// Finds what is the same in both, and after that what is nearly so.
+  void _findStill() {
+    for (final least in const <Likeness>[Likeness.same, Likeness.near]) {
+      sources.removeWhere((a) {
+        if (sources.length * targets.length > _multitude) return false;
+        final at = targets.indexWhere(
+          (b) => Likeness.of(a, b, spec.stillTolerance).index >= least.index,
+        );
+        if (at < 0) return false;
+        final b = targets.removeAt(at);
+        _still.add(b);
+        _shifts.add(least == Likeness.same ? null : _bend(a, b));
+        return true;
+      });
     }
-    if (likest == Likeness.none) return false;
-    final b = targets.removeAt(at);
-    _still.add(b);
-    _shifts.add(likest == Likeness.same ? null : _bend(a, b));
-    return true;
-  });
+  }
 
   /// Finds the lines of one icon that the other has the remains of. These come to the
   /// share [least] of the line, lie within [tolerance] of it, and leave a [gap] of so
@@ -878,7 +879,7 @@ final class _Planner {
 
   /// Finds what has most of its ink in the same place in both. A solid is taken for a
   /// part of it that has [least] of the edges in common with another.
-  void _findKin(double least, {bool isLast = true}) {
+  void _findKin(double least) {
     for (final kin in Kin.among(
       sources,
       targets,
@@ -886,23 +887,11 @@ final class _Planner {
       least: least,
       belong: _belong,
     )) {
-      final isKnown = _mayBend.any(
-        (other) =>
-            listEquals(other.goes, kin.goes) &&
-            listEquals(other.comes, kin.comes),
-      );
-      if (!isKnown && !_canBend(kin)) {
-        _dissolve(kin);
-      } else if (isLast || kin.isOne) {
-        _matchUp(kin.goes, kin.comes).forEach(_take);
-      } else {
-        _mayBend.add(kin);
-      }
+      _canBend(kin)
+          ? _matchUp(kin.goes, kin.comes).forEach(_take)
+          : _dissolve(kin);
     }
   }
-
-  /// Kin that nothing is wrong with, but that there may be more of.
-  final List<Kin> _mayBend = <Kin>[];
 
   /// The same for solids that are a little to the side of what they are in the other
   /// icon.

@@ -13,29 +13,45 @@ void main() {
   // A block arrow, and what there is of it apart from its head.
   const arrow = 'M3 10h9v-4l7 6-7 6v-4h-9z';
 
+  Matcher isAt(double x, double y) =>
+      within(distance: 0.01, from: Offset(x, y));
+
   test('a solid is known by its edges, whichever way they run', () {
+    for (final d in const [
+      'M5 13h9v-4l7 6-7 6v-4h-9z',
+      'M5 17v-4h9v-4l7 6-7 6v-4z',
+      'M21 15l-7 6v-4h-9v-4h9v-4z',
+      'M5 17h9v4l7-6-7-6v4h-9z',
+      'M14 9v4h-9v4h9v4l7-6z',
+    ]) {
+      expect(shift(arrow, d), isAt(2, 3), reason: d);
+      expect(shift(d, arrow), isAt(-2, -3), reason: d);
+    }
+    // One that is upright, and has nothing that is not.
+    expect(shift('M4 4v9h3v-9z', 'M9 5h-3v9h3z'), isAt(2, 1));
+  });
+
+  test('it is the one that is just like it', () {
+    // A long bar has room for all of a short one, but no edge that is as long.
+    const bar = 'M3 7h6v2h-6z';
+    expect(shift(bar, 'M0 9h6v2h-6zM3 11h10v2h-10z'), isAt(-3, 2));
+    // And an edge that is as long but runs another way is none.
+    expect(shift(bar, 'M2 6h6v2h-6zM5 3h6v2h-4v4h-2z'), isAt(-1, -1));
+    // That of a chevron, among another one and an arrow, is not the likeliest.
     expect(
-      shift(arrow, 'M5 13h9v-4l7 6-7 6v-4h-9z'),
-      within(distance: 0.01, from: const Offset(2, 3)),
-    );
-    expect(
-      shift(arrow, 'M5 17v-4h9v-4l7 6-7 6v-4z'),
-      within(distance: 0.01, from: const Offset(2, 3)),
-    );
-    expect(
-      shift(arrow, 'M21 15l-7 6v-4h-9v-4h9v-4z'),
-      within(distance: 0.01, from: const Offset(2, 3)),
+      shift(
+        'M8 4l5 5-5 5v-3l2-2-2-2z',
+        'M12 5l5 5-5 5v-3l2-2-2-2zM10 5l5 5-5 5v-3l2-2-2-2z'
+            'M2 8h8v-3l5 5-5 5v-3h-8z',
+      ),
+      isAt(4, 1),
     );
   });
 
   test('not all of it has to be there', () {
     // With a shaft that is shorter, and without one.
     for (final d in const ['M8 13h4v-4l7 6-7 6v-4h-4z', 'M12 9l7 6-7 6z']) {
-      expect(
-        shift(arrow, d),
-        within(distance: 0.01, from: const Offset(0, 3)),
-        reason: d,
-      );
+      expect(shift(arrow, d), isAt(0, 3), reason: d);
     }
   });
 
@@ -47,14 +63,11 @@ void main() {
           solid('M4 11h9v-4l7 6-7 6v-4h-9zM5 5h2v2h-2zM10 5h2v2h-2z'),
           (2, 2),
         )!;
-    expect(found.by, within(distance: 0.01, from: const Offset(1, 1)));
+    expect(found.by, isAt(1, 1));
     expect(found.parts, hasLength(4));
     final whole = solid('$arrow$dots');
     for (final (i, part) in found.parts.indexed) {
-      expect(
-        part.centroid - found.originOf(part).centroid,
-        within(distance: 0.01, from: const Offset(1, 1)),
-      );
+      expect(part.centroid - found.originOf(part).centroid, isAt(1, 1));
       expect(
         found.originOf(part).centroid,
         within(distance: 0.01, from: whole[i].centroid),
@@ -69,7 +82,7 @@ void main() {
         'M3 10h9v-4l7 6-7 6v-4h-9z',
         'M3 10h4v-4l7 6-7 6v-4h-4zM12.6 6l7 6-7 6v-4l2-2-2-2z',
       ),
-      within(distance: 0.01, from: const Offset(-5, 0)),
+      isAt(-5, 0),
     );
   });
 

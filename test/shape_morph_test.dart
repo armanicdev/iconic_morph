@@ -434,20 +434,39 @@ void main() {
     testWidgets('a corner of the wall that reaches into a window is no window', (
       tester,
     ) async {
-      // Half way, the corner on the inside of the angle is in the middle of it.
-      final angle = solid('M2 2h20v8h-12v12h-8zM4 4h3v3h-3z');
-      final slab = solid('M2 2h20v20h-20zM11 11h9v9h-9z');
+      // A wall with a slot in it, from below, and a window. They change places, and
+      // meet on the way.
+      const slotted = 'M2 2h20v20h-4v-6h-1v6h-15z';
+      const cleft = 'M2 2h20v20h-13v-12h-1v12h-6z';
+      const spec = ShapeMorphSpec(
+        curve: Curves.linear,
+        pairs: [(Offset(12, 12), Offset(12, 12))],
+      );
+      Future<Ink> between(String a, String b, double t) => inkOf(
+        tester,
+        ShapeMorphPainter(
+          geometry: ShapeMorphGeometry.build(solid(a), solid(b), spec),
+          spec: spec,
+          animation: AlwaysStoppedAnimation<double>(t),
+          color: black,
+        ),
+      );
       for (var i = 1; i < 10; i++) {
-        final ink = await inkOf(tester, shape(angle, slab, i / 10));
-        final back = await inkOf(tester, shape(slab, angle, 1 - i / 10));
-        expect(back.differenceFrom(ink), lessThan(0.01));
-        // Whatever there is of ink is in one piece with the wall: nothing beyond
-        // the corner, on its way from the middle of the angle to that of the slab.
-        final t = i / 10, inside = 10 + 12 * t;
-        for (final d in const [0.7, 2.0]) {
-          final at = ((inside + d) * 4).round();
-          if (at < 95) expect(ink.at(at, at), 0, reason: '$t, $d');
+        final wall = await between(slotted, cleft, i / 10);
+        final both = await between(
+          '${slotted}M5 8h13v4h-13z',
+          '${cleft}M14 5h4v14h-4z',
+          i / 10,
+        );
+        // A window only ever takes ink away.
+        var more = 0.0;
+        for (var y = 0; y < 96; y++) {
+          for (var x = 0; x < 96; x++) {
+            more += math.max(0, both.at(x, y) - wall.at(x, y));
+          }
         }
+        expect(more, lessThan(0.5), reason: 'at $i');
+        expect(both.amount, lessThan(wall.amount - 400));
       }
     });
 
@@ -781,16 +800,32 @@ void main() {
     testWidgets('a ring put together from arcs shows no joints', (
       tester,
     ) async {
-      // As some sets have it: four strips in one path, side by side.
+      // As some sets have it: four strips in one path, side by side. Where the joints
+      // run across the pixels, they would show if each strip were drawn on its own.
       final ring = solid(
-        'M12 3a9 9 0 0 1 9 9h-2a7 7 0 0 0-7-7zM21 12a9 9 0 0 1-9 9v-2a7 7 0 0 '
-        '0 7-7zM12 21a9 9 0 0 1-9-9h2a7 7 0 0 0 7 7zM3 12a9 9 0 0 1 9-9v2a7 7 '
-        '0 0 0-7 7z',
+        'M18.364 5.636a9 9 0 0 1 0 12.728l-1.414-1.414a7 7 0 0 0 0-9.9z'
+        'M18.364 18.364a9 9 0 0 1-12.728 0l1.414-1.414a7 7 0 0 0 9.9 0z'
+        'M5.636 18.364a9 9 0 0 1 0-12.728l1.414 1.414a7 7 0 0 0 0 9.9z'
+        'M5.636 5.636a9 9 0 0 1 12.728 0l-1.414 1.414a7 7 0 0 0-9.9 0z',
         rule: 'nonzero',
       );
       final disc = solid('M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM11 7v10h2v-10z');
       expect(ring.pieces.length, greaterThan(1));
       await watch(tester, ring, disc);
+      for (final (a, b) in [(ring, disc), (disc, ring)]) {
+        for (var i = 0; i <= 10; i++) {
+          final ink = await inkOf(tester, shape(a, b, i / 10));
+          for (var k = 0; k < 72; k++) {
+            final angle = k * math.pi / 36;
+            final x = 48 + 32 * math.cos(angle), y = 48 + 32 * math.sin(angle);
+            expect(
+              ink.at(x.floor(), y.floor()),
+              greaterThan(0.99),
+              reason: 'at $i, ${5 * k} degrees round',
+            );
+          }
+        }
+      }
     });
   });
 

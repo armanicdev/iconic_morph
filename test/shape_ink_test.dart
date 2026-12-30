@@ -3,7 +3,10 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:iconic_morph/iconic_morph.dart';
+import 'package:iconic_morph/src/icon_contour.dart';
 import 'package:iconic_morph/src/morph/shape_ink.dart';
+import 'package:iconic_morph/src/polybezier.dart';
 
 Float64List _joints(List<double> xy) => Float64List.fromList(xy);
 
@@ -123,5 +126,155 @@ void main() {
       expect(a.sharedWith(b), closeTo(both, 3), reason: '$i');
       expect(a.edgeSharedWith(b), inInclusiveRange(0, 1), reason: '$i');
     }
+  });
+
+  group('kin', () {
+    List<IconPiece> read(String attributes, String shapes) =>
+        IconGeometry.parse(
+          '<svg viewBox="0 0 24 24" $attributes>$shapes</svg>',
+        ).pieces;
+    String paths(List<String> all) =>
+        [for (final d in all) '<path d="$d"/>'].join();
+    List<IconPiece> lines(List<String> all) =>
+        read('fill="none" stroke="red" stroke-width="2"', paths(all));
+    List<IconPiece> solids(List<String> all) =>
+        read('fill="red" fill-rule="evenodd"', paths(all));
+
+    List<Kin> among(
+      List<IconPiece> from,
+      List<IconPiece> to, {
+      double least = 0.7,
+      Set<(IconPiece, IconPiece)> belong = const {},
+    }) => Kin.among(from, to, (2, 2), least: least, belong: belong);
+
+    /// How many of each icon are kin of each other, family by family, and that it is
+    /// the same the other way round.
+    void expectKin(
+      List<IconPiece> from,
+      List<IconPiece> to,
+      List<(int, int)> families, {
+      String? reason,
+    }) {
+      final there = among(from, to), back = among(to, from);
+      expect(
+        there.map((kin) => (kin.goes.length, kin.comes.length)),
+        unorderedEquals(families),
+        reason: reason,
+      );
+      expect(
+        back.map((kin) => (kin.comes.length, kin.goes.length)),
+        unorderedEquals(families),
+        reason: 'back: $reason',
+      );
+    }
+
+    String circle(double r) =>
+        'M${12 - r} 12a$r $r 0 1 0 ${2 * r} 0a$r $r 0 1 0 ${-2 * r} 0z';
+
+    test('have edges in common, whichever side of them the ink is on', () {
+      // What is left of a disc, and what has been taken out of it.
+      expectKin(solids(['${circle(10)}${circle(6)}']), solids([circle(6)]), [
+        (1, 1),
+      ]);
+      // As much ink, but not an edge, is something else.
+      expectKin(solids([circle(8)]), solids(['M12 6l6 6l-6 6l-6-6z']), []);
+      expectKin(solids(['M2 4h8v16h-8z']), solids(['M14 4h8v16h-8z']), []);
+    });
+
+    test('are as strong as each other', () {
+      final faint = read('fill="red" opacity=".5"', paths([circle(8)]));
+      expectKin(solids([circle(8)]), faint, []);
+      expectKin(faint, faint, [(1, 1)]);
+    });
+
+    test('are somewhere', () {
+      IconPiece nowhere(double x) => pieceOf([
+        contourAlong(
+          Polybezier.through([
+            const Offset(4, 4),
+            Offset(x, 4),
+            const Offset(20, 20),
+          ], isClosed: true),
+        ),
+      ], solids([circle(8)]).single.ink);
+      for (final x in const [double.infinity, double.nan, -double.infinity]) {
+        expect(among([nowhere(x)], solids([circle(8)])), isEmpty);
+        expect(among(solids([circle(8)]), [nowhere(x)]), isEmpty);
+        expect(among([nowhere(x)], [nowhere(x)]), isEmpty);
+      }
+    });
+
+    test('are a line and what lies on it, or on several', () {
+      const bar = 'M3 12h18';
+      expectKin(lines([bar]), lines(['M3 12h8', 'M13 12h8']), [(1, 2)]);
+      // Of either of these, no more than half does.
+      expectKin(lines([bar]), lines(['M3 12h9v9', 'M21 12h-9v-9']), [(1, 2)]);
+      // These have most of it, and it has most of them, but no more. That could be
+      // anything, but for lines that are known to belong together.
+      final whole = lines([bar]).single;
+      final rests = lines(['M3 12h5.5v3.5', 'M21 12h-5.5v-3.5']);
+      expectKin([whole], rests, []);
+      final [kin] = among(
+        [whole],
+        rests,
+        belong: {(whole, rests[0]), (whole, rests[1])},
+      );
+      expect(kin.goes, [whole]);
+      expect(kin.comes, rests);
+    });
+
+    test('are an outline and its solid form, in as many parts as it has', () {
+      final outline = lines([circle(9)]);
+      // Drawn over the outer edge of the line, or along the middle of it.
+      for (final r in const [10.0, 9.0]) {
+        expectKin(outline, solids([circle(r)]), [(1, 1)], reason: '$r');
+        // In two halves, neither of which is much of it.
+        final h = math.sqrt(r * r - 1);
+        expectKin(
+          outline,
+          solids([
+            'M11 ${12 - h}a$r $r 0 0 0 0 ${2 * h}z',
+            'M13 ${12 - h}a$r $r 0 0 1 0 ${2 * h}z',
+          ]),
+          [(1, 2)],
+          reason: '$r',
+        );
+      }
+    });
+
+    test('are the marks in it as well, whether those are in ink or cut out', () {
+      const mark = 'M8 12h8';
+      const cut = 'M8 11h8v2h-8z';
+      expectKin(lines([circle(9), mark]), solids(['${circle(10)}$cut']), [
+        (2, 1),
+      ]);
+      // As are a line that vanishes in it, and one that sticks out of it.
+      expectKin(lines([circle(9), mark]), solids([circle(10)]), [(2, 1)]);
+      expectKin(lines([circle(9), 'M14 14l8 8']), solids([circle(10)]), [
+        (2, 1),
+      ]);
+      // But not a line that has more to do with the outside, nor another mark.
+      expectKin(lines([circle(9), 'M18 18l5 5']), solids([circle(10)]), [
+        (1, 1),
+      ]);
+      expectKin(lines([circle(9), 'M12 8v8']), solids(['${circle(10)}$cut']), [
+        (1, 1),
+      ]);
+    });
+
+    test('fill in what has been drawn along their middle', () {
+      for (final r in const [10.0, 9.0]) {
+        final [kin] = among(lines([circle(9)]), solids([circle(r)]));
+        expect((kin.fillsIn, kin.empties), (true, false), reason: '$r');
+        final [back] = among(solids([circle(r)]), lines([circle(9)]));
+        expect((back.fillsIn, back.empties), (false, true), reason: '$r');
+      }
+      final [line] = lines([circle(9)]);
+      final [edge] = among([line], solids([circle(9)]));
+      expect(edge.isEdge(line), isTrue);
+      final [over] = among([line], solids([circle(10)]));
+      expect(over.isEdge(line), isFalse);
+      expect(edge.isMixed, isTrue);
+    });
   });
 }
