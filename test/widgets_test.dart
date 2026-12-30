@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -6,83 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:iconic_morph/iconic_morph.dart';
 
 import 'support/render.dart';
-
-const Duration ms100 = Duration(milliseconds: 100);
-const Duration ms200 = Duration(milliseconds: 200);
-
-/// Puts [child] on screen, optionally with reduced motion asked for.
-Widget host(Widget child, {bool reduced = false}) => MediaQuery(
-  data: MediaQueryData(disableAnimations: reduced),
-  child: Directionality(
-    textDirection: TextDirection.ltr,
-    child: Center(child: child),
-  ),
-);
-
-/// The painter showing right now.
-T painter<T extends CustomPainter>(WidgetTester tester) =>
-    tester.widget<CustomPaint>(find.byType(CustomPaint)).painter! as T;
-
-double progress(WidgetTester tester) => switch (painter<CustomPainter>(
-  tester,
-)) {
-  final IconEffectPainter p => p.progress.value,
-  final IconicMorphPainter p => p.progress.value,
-  final ShapeMorphPainter p => p.animation.value,
-  final other => throw StateError('$other has no progress'),
-};
-
-/// Something a designer might hand over by mistake.
-const String _nothing = '<svg viewBox="0 0 24 24"><text>A</text></svg>';
-
-/// [icon] standing still.
-CustomPainter _stillPainter(String icon) => still(IconGeometry.parse(icon));
-
-/// An effect that does nothing but take its time.
-class Still extends IconEffect with IconEffectEquality {
-  const Still({this.duration = ms200, this.loops = false, this.id = 0});
-
-  @override
-  final Duration duration;
-  @override
-  final bool loops;
-  final int id;
-  @override
-  double get restValue => 0.5;
-  @override
-  List<Object?> get props => [duration, loops, id];
-  @override
-  void paint(
-    Canvas canvas,
-    Size size,
-    IconGeometry geom,
-    double t,
-    Paint paint,
-  ) => geom.paint(canvas, paint);
-}
-
-/// Holds every icon named `slow…` back until told to let go of it.
-class Gate {
-  final Map<String, Completer<void>> _waiting = {};
-
-  Gate() {
-    IconGeometry.resolver = (icon) async {
-      if (!icon.startsWith('slow')) return null;
-      await (_waiting[icon] ??= Completer<void>()).future;
-      if (icon.endsWith('broken')) throw StateError('no such icon');
-      return (viewBox: 24.0, isFill: false, pathData: ['M4 12h16']);
-    };
-  }
-
-  void open(String icon) => (_waiting[icon] ??= Completer<void>()).complete();
-}
+import 'support/stage.dart';
 
 void main() {
-  tearDown(() {
-    IconGeometry.evict();
-    IconGeometry.resolver = null;
-    IconAnimations.reset();
-  });
+  tearDown(cleanUp);
 
   group('IconImage', () {
     testWidgets('markup is there on the first frame', (tester) async {
@@ -409,7 +335,7 @@ void main() {
         // Over before anyone would call it slow.
         await tester.pump(const Duration(milliseconds: 120));
         final rest = await inkOf(tester, painter(tester));
-        final still = await inkOf(tester, _stillPainter(Icons.heart));
+        final still = await inkOf(tester, stillPainter(Icons.heart));
         expect(rest.differenceFrom(still), lessThan(0.002), reason: '$effect');
         expect(tester.binding.hasScheduledFrame, isFalse);
         await tester.pumpWidget(const SizedBox());
@@ -430,7 +356,7 @@ void main() {
       tester,
     ) async {
       const erase = IconTrimDraw(reversed: true, duration: ms200);
-      final whole = await inkOf(tester, _stillPainter(Icons.menu));
+      final whole = await inkOf(tester, stillPainter(Icons.menu));
       Widget build({required bool autoplay, bool reduced = false}) => host(
         IconicAnimatedIcon(Icons.menu, effect: erase, autoplay: autoplay),
         reduced: reduced,
@@ -735,16 +661,36 @@ void main() {
       expect(painter<IconicMorphPainter>(tester).plan, other);
     });
 
-    testWidgets('an icon with nothing in it is reported, and shown as it is', (
+    testWidgets('an icon with nothing in it is reported, and arrived at', (
       tester,
     ) async {
-      await tester.pumpWidget(host(const IconicMorph(Icons.menu, _nothing)));
-      expect(tester.takeException(), isArgumentError);
-      expect(find.byType(ErrorWidget), findsNothing);
-      expect(
-        tester.widget<IconImage>(find.byType(IconImage)).asset,
-        Icons.menu,
-      );
+      String shown() => tester.widget<IconImage>(find.byType(IconImage)).asset!;
+      final remote = IconicAnimatedIconController();
+      addTearDown(remote.dispose);
+      for (final (from, to) in [(Icons.menu, nothing), (nothing, Icons.menu)]) {
+        var ends = 0;
+        await tester.pumpWidget(
+          host(
+            IconicMorph(
+              from,
+              to,
+              plan: plan,
+              autoplay: false,
+              controller: remote,
+              onEnd: () => ends++,
+            ),
+          ),
+        );
+        expect(tester.takeException(), isArgumentError);
+        expect(shown(), from);
+        remote.play();
+        await tester.pump();
+        expect(shown(), to);
+        expect(ends, 0);
+        await tester.pump(plan.duration);
+        expect(ends, 1);
+        await tester.pumpWidget(const SizedBox());
+      }
     });
 
     testWidgets('under reduced motion it is simply the other icon', (
@@ -1196,7 +1142,7 @@ void main() {
       await tester.pumpWidget(hero(Icons.close, reduced: true));
       await tester.pump();
       final ink = await inkOf(tester, painter(tester));
-      final close = await inkOf(tester, _stillPainter(Icons.close));
+      final close = await inkOf(tester, stillPainter(Icons.close));
       expect(ink.differenceFrom(close), lessThan(0.002));
       expect(tester.binding.hasScheduledFrame, isFalse);
       await tester.pump(ms200);
@@ -1204,13 +1150,14 @@ void main() {
     });
 
     testWidgets(
-      'an icon that cannot be had leaves it where it is, and says so',
+      'an icon that cannot be had is not shown, and holds nobody up',
       (tester) async {
         Gate().open('slow broken');
-        await tester.pumpWidget(hero(Icons.menu));
-        await tester.pump();
-        settled = 0;
         for (final broken in ['slow broken', '<svg><path d="M1 1Lx"/></svg>']) {
+          await tester.pumpWidget(
+            hero(Icons.menu, idle: const Still(loops: true)),
+          );
+          await tester.pump();
           settled = 0;
           await tester.pumpWidget(hero(broken));
           await tester.pump();
@@ -1218,14 +1165,20 @@ void main() {
           expect(tester.takeException(), isNotNull);
           await tester.pump();
           expect(settled, 1);
+          // Not the menu, which would be saying something that is no longer so.
+          expect(
+            tester.widget<CustomPaint>(find.byType(CustomPaint)).painter,
+            null,
+          );
+          expect(tester.binding.hasScheduledFrame, isFalse);
+          await tester.pumpWidget(hero(Icons.close));
+          await tester.pumpAndSettle();
           final ink = await inkOf(tester, painter(tester));
-          final menu = await inkOf(tester, _stillPainter(Icons.menu));
-          expect(ink.differenceFrom(menu), 0);
+          final close = await inkOf(tester, stillPainter(Icons.close));
+          expect(ink.differenceFrom(close), 0);
+          expect(settled, 2);
+          await tester.pumpWidget(const SizedBox());
         }
-        // And it is none the worse for it.
-        await tester.pumpWidget(hero(Icons.close));
-        await tester.pumpAndSettle();
-        expect(settled, 2);
       },
     );
 
@@ -1241,7 +1194,7 @@ void main() {
       await tester.pumpWidget(hero(Icons.close));
       await tester.pumpAndSettle();
       final ink = await inkOf(tester, painter(tester));
-      final close = await inkOf(tester, _stillPainter(Icons.close));
+      final close = await inkOf(tester, stillPainter(Icons.close));
       expect(ink.differenceFrom(close), 0);
       expect(settled, 2);
     });
@@ -1342,9 +1295,12 @@ void main() {
       await tester.pumpWidget(hero(Icons.menu));
       await tester.pumpWidget(hero('slow'));
       await tester.pumpWidget(hero(Icons.menu));
+      await tester.pump();
+      expect(settled, 2);
       gate.open('slow');
       await tester.pumpAndSettle();
       expect(painter<CustomPainter>(tester), isNot(isA<IconicMorphPainter>()));
+      expect(settled, 2);
     });
 
     testWidgets('plays its intro first, and survives losing it half way', (
@@ -1390,9 +1346,8 @@ void main() {
       );
       expect(progress(tester), at, reason: 'the same idle is not restarted');
       await tester.pumpWidget(hero(Icons.menu));
+      await tester.pumpAndSettle();
       expect(painter<CustomPainter>(tester), isNot(isA<IconEffectPainter>()));
-      await tester.pump();
-      expect(tester.binding.hasScheduledFrame, isFalse);
     });
 
     testWidgets('hands over to a resting widget of yours', (tester) async {
@@ -1576,6 +1531,7 @@ void main() {
           frames++;
         }
         expect(frames, closeTo(41, 2), reason: 'out and back, once');
+        await tester.pump();
         expect(playing(tester), const IconBlink());
         await tester.pumpWidget(const SizedBox());
       });
@@ -1594,7 +1550,7 @@ void main() {
         await tester.pump();
         await tester.pump(Duration(milliseconds: at));
         var before = await inkOf(tester, painter(tester));
-        final whole = (await inkOf(tester, _stillPainter(Icons.heart))).amount;
+        final whole = (await inkOf(tester, stillPainter(Icons.heart))).amount;
         await tester.pumpWidget(hero(Icons.close, idle: idle, intro: intro));
         for (var i = 0; i < 20; i++) {
           final now = await inkOf(tester, painter(tester));
@@ -1624,7 +1580,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
       await tester.pump();
       expect(painter<IconEffectPainter>(tester).effect, idle);
-      expect(settled, 1);
+      expect(settled, 2, reason: 'once for each time it was given an icon');
       expect(tester.binding.hasScheduledFrame, isTrue);
       await tester.pumpWidget(const SizedBox());
     });
@@ -1658,7 +1614,7 @@ void main() {
       tester,
     ) async {
       await tester.pumpWidget(hero(Icons.menu));
-      await tester.pumpWidget(hero(_nothing));
+      await tester.pumpWidget(hero(nothing));
       expect(tester.takeException(), isArgumentError);
       await tester.pump();
       expect(find.byType(ErrorWidget), findsNothing);
@@ -1991,7 +1947,7 @@ void main() {
       await tester.pumpWidget(swap(Icons.close, onEnd: onEnd, reduced: true));
       await tester.pump();
       final ink = await inkOf(tester, painter(tester));
-      final close = await inkOf(tester, _stillPainter(Icons.close));
+      final close = await inkOf(tester, stillPainter(Icons.close));
       expect(ink.differenceFrom(close), lessThan(0.002));
       await tester.pump(ms200);
       expect(ends, 1);

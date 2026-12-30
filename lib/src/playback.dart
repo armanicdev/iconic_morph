@@ -2,7 +2,9 @@
 // ignore_for_file: public_member_api_docs
 
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'icon_controller.dart';
@@ -134,34 +136,63 @@ AnimationController iconClock(
 );
 
 /// Runs a widget's clock on behalf of everything an animated icon answers to:
-/// autoplay, a remote control, the reduced-motion setting, and geometry that
-/// may still be on its way.
+/// autoplay, a remote control, the reduced-motion setting, and icons that may
+/// still be on their way, or never come.
 ///
 /// The widget says what starting, resting and finishing look like; this decides
 /// when each of them happens, once, for all of them.
 mixin IconPlayback<W extends StatefulWidget>
-    on SingleTickerProviderStateMixin<W>, MotionPreference<W> {
+    on SingleTickerProviderStateMixin<W>, IconRequests<W>, MotionPreference<W> {
   /// The clock. Made with the state rather than on first use: a ticker created
   /// for the first time while a widget is being disposed throws.
   late final AnimationController clock;
 
-  bool _settled = false;
-  bool _started = false;
+  /// Whether the widget is in the tree, and whether what it asked for is there.
+  bool _started = false, _arrived = false;
 
-  /// A command that came in before there was anything to play it on.
+  /// Whether the icon asked for is the one that shows, playing or at rest. Until
+  /// it has come, the one before it goes on with what it was doing.
+  bool get isSettled => _settled;
+  bool _settled = false;
+
+  /// Whether the icon asked for cannot be had. It still plays, unseen, so that
+  /// nobody waits in vain for it to end.
+  bool _blank = false;
+
+  /// The geometry last taken.
+  List<IconGeometry>? _icons;
+
+  /// What the icon that is on its way has been told to do.
   bool? _pending;
 
-  /// Whether the last command was to play.
+  /// Whether the icon on screen was last told to play.
   bool _wanted = false;
 
-  /// Runs out when a play that reduced motion skipped would have.
+  /// Whether it was told so since the last frame.
+  bool _fresh = false;
+
+  /// Runs out when a play that nobody saw would have.
   Timer? _skipped;
+
+  /// The icons [widget] shows.
+  List<String> iconsOf(W widget);
+
+  /// The remote control, if [widget] was given one.
+  IconicAnimatedIconController? remoteOf(W widget);
+
+  /// Whether [widget] plays as soon as there is something to play.
+  bool autoplayOf(W widget);
+
+  /// Who is told that a play has reached its end undisturbed.
+  VoidCallback? get onEnd;
+
+  /// Takes the geometry of the icons, which is null if one of them cannot be
+  /// had, along with everything else the widget says of how to play them. Answers
+  /// whether there is anything to see.
+  bool take(List<IconGeometry>? icons);
 
   /// The duration of one play.
   Duration get clockDuration;
-
-  /// Whether to play as soon as there is something to play.
-  bool get playsAtOnce;
 
   /// Whether a play goes on until it is stopped.
   bool get playsOn => false;
@@ -169,20 +200,15 @@ mixin IconPlayback<W extends StatefulWidget>
   /// Whether anything is moving, or only pausing between two beats.
   bool get isMoving => clock.isAnimating;
 
-  /// Whether a play is under way, rather than over or being wound down.
-  bool get isPlaying => _wanted && (isMoving || _skipped != null);
+  /// Whether a play is under way, rather than over or being wound down. A loop
+  /// is, once it has been told to play, even where reduced motion holds it still.
+  bool get isPlaying => _wanted && (isMoving || _skipped != null || playsOn);
 
   /// Whether something outside holds the clock, so that there is no playing it.
   bool get isHeld => false;
 
-  /// The remote control, if the widget was given one.
-  IconicAnimatedIconController? remoteOf(W widget);
-
-  /// Whether the geometry has arrived.
-  bool get isReady;
-
-  /// Whether the icon asked for is the one that shows, playing or at rest.
-  bool get isSettled => _settled;
+  /// Whether to go straight to where a motion ends.
+  bool get jumps => reducedMotion || _blank;
 
   /// Plays from the beginning.
   void start();
@@ -196,21 +222,20 @@ mixin IconPlayback<W extends StatefulWidget>
   /// Brings the icon back from wherever it is to the frame it waits on.
   void windDown();
 
-  /// Called when a play reaches its end undisturbed.
-  void ended();
-
   @override
   void initState() {
     super.initState();
     clock = iconClock(this, duration: clockDuration);
     remoteOf(widget)?.addListener(_onRemote);
+    reloadIcons();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (_started) return;
     _started = true;
-    settle();
+    _settle();
   }
 
   @override
@@ -222,6 +247,20 @@ mixin IconPlayback<W extends StatefulWidget>
       before?.removeListener(_onRemote);
       now?.addListener(_onRemote);
     }
+    if (listEquals(iconsOf(oldWidget), iconsOf(widget))) {
+      // Anything else that has changed comes with the icons that are on their
+      // way, if there are any.
+      if (_settled) changed(oldWidget);
+    } else {
+      _settled = _arrived = false;
+      _unskip();
+      reloadIcons();
+    }
+  }
+
+  /// Follows whatever else has changed since [old], the icons being the same.
+  void changed(W old) {
+    if (!autoplayOf(old) && autoplayOf(widget) && !isPlaying) play();
   }
 
   @override
@@ -232,36 +271,54 @@ mixin IconPlayback<W extends StatefulWidget>
     super.dispose();
   }
 
-  /// Settles a newly shown icon: plays it, or holds it at rest. Does nothing
-  /// until the geometry is there, and nothing the second time round.
-  void settle() {
-    if (_settled || !_started || !isReady) return;
-    _settled = true;
-    _wanted = _pending ?? playsAtOnce;
-    _pending = null;
-    _wanted && !isHeld ? play() : rest();
+  @override
+  void reloadIcons() {
+    void show(List<IconGeometry>? icons) {
+      _icons = icons;
+      _arrived = true;
+      _blank = !take(icons);
+      _settle();
+    }
+
+    final ready = requestIcons(
+      iconsOf(widget),
+      (loaded) => setState(() => show(loaded)),
+      whenBroken: () => setState(() => show(null)),
+    );
+    if (ready != null) show(ready);
   }
 
-  /// Forgets that the icon has settled, because it is about to show another.
-  void unsettle() {
-    _settled = false;
-    _unskip();
+  /// Takes the same icons again, for something about how they are played has
+  /// changed.
+  void retake() {
+    if (_icons != null) _blank = !take(_icons);
+  }
+
+  /// Settles a newly shown icon: plays it, or holds it at rest. A newer version
+  /// of the one that shows goes on with what that was doing.
+  void _settle() {
+    if (_settled || !_started || !_arrived) return;
+    _settled = true;
+    final plays = _pending ?? autoplayOf(widget);
+    _pending = null;
+    _wanted = false;
+    plays && !isHeld ? play() : rest();
   }
 
   /// Follows a change of what there is to play: plays it where something was
-  /// playing or it plays by itself, and otherwise waits to be told.
+  /// playing or it plays by itself, and otherwise waits with it to be told.
   void playInstead() {
-    if (isPlaying || playsAtOnce) return play();
-    _wanted = false;
-    rest();
+    if (isPlaying || autoplayOf(widget)) return play();
+    isMoving ? windDown() : rest();
   }
 
-  /// Plays from the beginning, or under reduced motion shows where that ends.
+  /// Plays from the beginning, or where there is nothing to see of that, shows
+  /// where it ends.
   void play() {
     if (isHeld) return;
     _wanted = true;
     _unskip();
-    reducedMotion ? skip() : start();
+    jumps ? skip() : start();
   }
 
   /// Shows where a play ends, and says that it has ended when it would have.
@@ -283,110 +340,147 @@ mixin IconPlayback<W extends StatefulWidget>
     _skipped = null;
   }
 
+  /// Says that a play has reached its end. That of an icon which is about to go
+  /// is of no interest any more.
+  void ended() {
+    if (_settled) onEnd?.call();
+  }
+
   @override
   void motionPreferenceChanged() {
-    if (!_settled || isHeld) return;
+    if (isHeld || _blank) return;
     if (!reducedMotion) {
+      // Only a loop has anything left to show.
       if (playsOn && _wanted) start();
     } else if (isMoving || playsOn) {
-      _wanted ? skip() : rest();
+      if (!_wanted) return rest();
+      _settled ? skip() : finish();
     }
   }
 
   void _onRemote() {
     if (!mounted) return;
     final wanted = !remoteOf(widget)!.stopRequested;
-    if (!_settled) {
-      _pending = wanted;
-      return;
+    if (!_settled) _pending = wanted;
+    if (wanted) {
+      if (!_settled) return; // it is meant for the icon that is on its way
+      _fresh = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _fresh = false);
+      return play();
     }
-    if (wanted) return play();
     _wanted = false;
     _unskip();
     if (isHeld) return;
-    reducedMotion ? rest() : windDown();
+    jumps ? rest() : windDown();
   }
 }
 
 /// The part of [IconPlayback] a morph adds: a clock that runs from one icon to
 /// the other and back, and can be turned round on the way.
 mixin TwoWayPlayback<W extends StatefulWidget> on IconPlayback<W> {
-  /// Whether the widget wants the morph played from its far end.
-  bool get runsBackwards;
+  /// Whether [widget] wants the morph played from its far end.
+  bool isBackwards(W widget);
 
   /// Whether the widget stands for a state, and so shows the icon that state
   /// ends on to begin with, and only moves when the state changes.
   bool get isToggle;
 
-  /// Where something outside is holding the clock, if it is.
-  double? get scrub;
+  /// Where something outside is holding the clock of [widget], if it is.
+  double? scrubOf(W widget);
 
   @override
-  bool get isHeld => scrub != null;
+  bool get isHeld => scrubOf(widget) != null;
+
+  bool get _backwards => isBackwards(widget);
+
+  /// The end of the clock the morph waits at.
+  bool get _waitsFar => _backwards != isToggle;
+
+  /// Whether it is the second icon, rather than the first, that stands for the
+  /// morph where there is none to see: the one it is about to show, or the one it
+  /// has come to.
+  bool get isFar => isSettled ? clock.value > 0.5 : _waitsFar;
 
   /// Whether the play on screen set off from the far end. Its easing is
   /// mirrored to suit, so it launches and settles the right way round.
   ///
-  /// Kept apart from [runsBackwards] because a play turned round in mid-air
-  /// must go on being drawn as it was: to mirror it there would jump.
+  /// Kept apart from [isBackwards] because a play turned round in mid-air must go
+  /// on being drawn as it was: to mirror it there would jump.
   bool get mirrored => _mirrored;
   bool _mirrored = false;
 
   void _setOff() {
-    if (_mirrored != runsBackwards) {
-      setState(() => _mirrored = runsBackwards);
+    if (_mirrored != _backwards) setState(() => _mirrored = _backwards);
+  }
+
+  @override
+  void didUpdateWidget(W oldWidget) {
+    // Let go of, it stays where it was put, whatever else is new.
+    final held = scrubOf(oldWidget);
+    if (held != null && !isHeld) clock.value = held;
+    super.didUpdateWidget(oldWidget);
+  }
+
+  @override
+  void changed(W old) {
+    final turned = _backwards != isBackwards(old);
+    if (isHeld) {
+      _unskip();
+      clock.stop();
+      if (turned) _setOff();
+    } else if (scrubOf(old) != null) {
+      _letGo(); // which sees to a new direction as well
+    } else if (turned) {
+      _turnRound();
+    } else {
+      super.changed(old);
     }
   }
 
   @override
   void start() {
     _setOff();
-    _whenDone(runsBackwards ? clock.reverse(from: 1) : clock.forward(from: 0));
+    _whenDone(_backwards ? clock.reverse(from: 1) : clock.forward(from: 0));
   }
 
   @override
   void rest() {
     _setOff();
-    clock.value = runsBackwards != isToggle ? 1 : 0;
+    clock.value = _waitsFar ? 1 : 0;
   }
 
   @override
   void finish() {
     _setOff();
-    clock.value = runsBackwards ? 0 : 1;
+    clock.value = _backwards ? 0 : 1;
   }
 
   @override
-  void windDown() => unawaited(_turnTo(runsBackwards != isToggle));
+  void windDown() => unawaited(_turnTo(_waitsFar));
 
-  /// Follows a change of [runsBackwards]: a fresh play from an end, and from
-  /// anywhere else the play on screen run back the way it came.
-  void turnRound() {
-    if (!isSettled) return;
-    if (isHeld) return _setOff();
-    if (!isToggle && !playsAtOnce && !isPlaying) return rest();
-    _wanted = true;
-    if (reducedMotion) return skip();
-    clock.value == (runsBackwards ? 1 : 0)
-        ? start()
-        : _whenDone(_turnTo(!runsBackwards));
+  /// Carries on from where it was held: to its end if it plays by itself, and
+  /// otherwise back to where it waits.
+  void _letGo() {
+    _wanted = autoplayOf(widget);
+    if (jumps) {
+      _wanted ? skip() : rest();
+    } else {
+      _wanted ? _whenDone(_turnTo(!_backwards)) : windDown();
+    }
   }
 
-  /// Follows a change of [scrub] from [before]. Let go of, the morph carries on
-  /// from where it was held: to its end if it plays by itself, and otherwise
-  /// back to where it waits.
-  void scrubbed(double? before) {
-    if (isHeld) {
-      _unskip();
-      return clock.stop();
-    }
-    if (before == null || !isSettled) return;
-    clock.value = before;
-    if (reducedMotion) {
-      playsAtOnce ? skip() : rest();
-    } else {
-      playsAtOnce ? _whenDone(_turnTo(!runsBackwards)) : windDown();
-    }
+  /// Plays afresh from an end, and from anywhere else runs the play on screen
+  /// back the way it came.
+  void _turnRound() {
+    if (!isToggle && !autoplayOf(widget) && !isPlaying) return rest();
+    // Told to play and to turn round in one breath, it has not set off yet.
+    final waits = _fresh && clock.value == (_mirrored ? 1 : 0);
+    _wanted = true;
+    _unskip();
+    if (jumps) return skip();
+    waits || clock.value == (_backwards ? 1 : 0)
+        ? start()
+        : _whenDone(_turnTo(!_backwards));
   }
 
   /// Runs the clock from wherever it is to its far end, or back to its near
@@ -428,12 +522,11 @@ final class EffectPlayer {
   }) {
     cancel();
     final cycle = effect.duration * timeScale;
-    _clock.value = effect.loops && effect.autoReverse ? effect.restValue : 0;
+    final swings = _swings(effect);
+    _clock.value = swings ? effect.restValue : 0;
     if (!effect.loops || once) {
       _visit(
-        effect.loops && effect.autoReverse
-            ? <double>[1, 0, effect.restValue]
-            : const <double>[1],
+        swings ? <double>[1, 0, effect.restValue] : const <double>[1],
         cycle,
         onEnd,
       );
@@ -442,10 +535,17 @@ final class EffectPlayer {
     }
   }
 
+  /// Whether [effect] goes forward and back, and so is only half way at 1.
+  static bool _swings(IconEffect effect) => effect.loops && effect.autoReverse;
+
   /// Changes the speed of [effect], which is looping, without missing a beat.
   void retime(IconEffect effect, double timeScale) {
     final cycle = effect.duration * timeScale;
-    _pause == null ? _goRound(effect, cycle) : _wait(effect, cycle);
+    if (_pause != null) return _wait(effect, cycle);
+    // On its way back, it goes on back before it comes round again.
+    _clock.status == AnimationStatus.reverse
+        ? _visit(const <double>[0], cycle, () => _goRound(effect, cycle))
+        : _goRound(effect, cycle);
   }
 
   void _goRound(IconEffect effect, Duration cycle) {
@@ -493,16 +593,24 @@ final class EffectPlayer {
   }
 
   /// Brings [effect] from wherever it is to its settled frame in a hurry, and
-  /// [then] goes on: at once, if it is there already.
+  /// [then] goes on: at once, if it is there.
   void windDown(IconEffect effect, VoidCallback then) {
     cancel();
-    final at = _clock.value;
-    // A loop that starts over is as much at rest where it ends as where it
-    // begins, and between beats it is not moving at all.
-    final seamless = effect.loops && !effect.autoReverse;
+    void settle() {
+      _clock.value = effect.restValue;
+      then();
+    }
+
+    // Most effects leave the icon as they found it. Then it is at rest once a
+    // play has run its course, or between two beats, and going on to there may be
+    // the shorter way.
+    final canEnd = effect.endsAtRest && !_swings(effect);
+    final at = _clock.value, end = math.min(1.0, effect.stillFrom);
+    if (at == effect.restValue || (canEnd && at >= end)) return settle();
     final target =
-        seamless && effect.restValue == 0 && at > 0.5 ? 1.0 : effect.restValue;
-    if (at == target || (seamless && at >= effect.stillFrom)) return then();
+        canEnd && end - at < (at - effect.restValue).abs()
+            ? end
+            : effect.restValue;
     final due = effect.duration * (target - at).abs();
     unawaited(
       _clock
@@ -511,7 +619,7 @@ final class EffectPlayer {
             duration: due < _hurry ? due : _hurry,
             curve: Curves.easeOut,
           )
-          .then<void>((_) => then()),
+          .then<void>((_) => settle()),
     );
   }
 

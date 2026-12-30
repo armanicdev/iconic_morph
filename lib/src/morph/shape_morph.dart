@@ -844,8 +844,8 @@ class IconicShapeMorph extends StatefulWidget {
   final String? semanticLabel;
 
   /// Called each time a play reaches its end, though not one that was stopped
-  /// or started over. Under reduced motion it is called when the play would have
-  /// ended.
+  /// or started over. Under reduced motion, or where one of the icons cannot be
+  /// loaded, it is called when the play would have ended.
   final VoidCallback? onEnd;
 
   @override
@@ -873,68 +873,46 @@ class _IconicShapeMorphState extends State<IconicShapeMorph>
         MotionPreference<IconicShapeMorph>,
         IconPlayback<IconicShapeMorph>,
         TwoWayPlayback<IconicShapeMorph> {
-  List<IconGeometry>? _icons;
-
   /// The morph on screen and the spec it was made with. New ones wait for their
   /// icons.
   ShapeMorphGeometry? _geometry;
   late ShapeMorphSpec _spec = widget.spec;
 
   @override
-  Duration get clockDuration => widget.duration;
-  @override
-  bool get playsAtOnce => widget.autoplay;
-  @override
-  bool get isReady => _geometry != null;
-  @override
-  bool get runsBackwards => widget.reverse;
-  @override
-  bool get isToggle => widget._isToggle;
-  @override
-  double? get scrub => widget.scrub;
+  List<String> iconsOf(IconicShapeMorph widget) => <String>[
+    widget.from,
+    widget.to,
+  ];
   @override
   IconicAnimatedIconController? remoteOf(IconicShapeMorph widget) =>
       widget.controller;
   @override
-  void ended() {
-    if (isSettled) widget.onEnd?.call();
-  }
+  bool autoplayOf(IconicShapeMorph widget) => widget.autoplay;
+  @override
+  VoidCallback? get onEnd => widget.onEnd;
+  @override
+  Duration get clockDuration => widget.duration;
+  @override
+  bool isBackwards(IconicShapeMorph widget) => widget.reverse;
+  @override
+  bool get isToggle => widget._isToggle;
+  @override
+  double? scrubOf(IconicShapeMorph widget) => widget.scrub;
 
   @override
-  void initState() {
-    super.initState();
-    reloadIcons();
-  }
-
-  @override
-  void reloadIcons() {
-    final ready = requestIcons(<String>[widget.from, widget.to], (loaded) {
-      setState(() => _take(loaded));
-      settle();
-    });
-    if (ready == null) return;
-    _take(ready);
-    settle();
-  }
-
-  void _take(List<IconGeometry> icons) {
-    _icons = icons;
+  bool take(List<IconGeometry>? icons) {
     _spec = widget.spec;
-    _geometry = ShapeMorphGeometry.build(icons[0], icons[1], _spec);
+    _geometry =
+        icons == null
+            ? null
+            : ShapeMorphGeometry.build(icons[0], icons[1], _spec);
+    return _geometry != null;
   }
 
   @override
-  void didUpdateWidget(IconicShapeMorph old) {
-    super.didUpdateWidget(old);
-    if (old.from != widget.from || old.to != widget.to) {
-      unsettle();
-      reloadIcons();
-      return;
-    }
-    if (!isSettled) return;
-    if (old.spec != widget.spec) _take(_icons!);
-    if (old.scrub != widget.scrub) scrubbed(old.scrub);
-    if (old.reverse != widget.reverse) turnRound();
+  void changed(IconicShapeMorph old) {
+    if (old.spec != widget.spec) retake();
+    super.changed(old);
   }
 
   @override
@@ -942,14 +920,16 @@ class _IconicShapeMorphState extends State<IconicShapeMorph>
     final geometry = _geometry;
     final color = widget.color ?? ambientInk(context);
     if (geometry == null) {
-      // The one it is about to show.
-      final far = widget.reverse != widget._isToggle;
-      return IconImage.asset(
-        far ? widget.to : widget.from,
-        size: widget.size,
-        color: far ? widget.colorEnd ?? color : color,
-        strokeWidth: widget.strokeWidth,
-        semanticLabel: widget.semanticLabel,
+      return ListenableBuilder(
+        listenable: clock,
+        builder:
+            (context, _) => IconImage.asset(
+              isFar ? widget.to : widget.from,
+              size: widget.size,
+              color: isFar ? widget.colorEnd ?? color : color,
+              strokeWidth: widget.strokeWidth,
+              semanticLabel: widget.semanticLabel,
+            ),
       );
     }
     final scrub = widget.scrub;

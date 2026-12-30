@@ -180,6 +180,8 @@ The names you give your widgets stay the same.
 network, though not for the web:
 
 ```dart
+import 'package:flutter/services.dart';
+
 IconGeometry.bundle = NetworkAssetBundle(Uri.parse('https://example.com/icons/'));
 ```
 

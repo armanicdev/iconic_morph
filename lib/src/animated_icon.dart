@@ -68,8 +68,8 @@ class IconicAnimatedIcon extends StatefulWidget {
   final String? semanticLabel;
 
   /// Called each time a play reaches its end. Never for a looping effect, nor
-  /// for a play that was stopped or started over. Under reduced motion it is
-  /// called when the play would have ended.
+  /// for a play that was stopped or started over. Under reduced motion, or where
+  /// the icon cannot be loaded, it is called when the play would have ended.
   final VoidCallback? onEnd;
 
   @override
@@ -98,77 +98,82 @@ class _IconicAnimatedIconState extends State<IconicAnimatedIcon>
         IconPlayback<IconicAnimatedIcon> {
   IconGeometry? _geometry;
 
-  /// What the icon on screen does. An effect that comes with a new icon waits
-  /// for it, and leaves this one to the old.
+  /// What the icon on screen does. A new effect waits until this one has been
+  /// brought to a close, and one that comes with a new icon until that is there.
   late IconEffect _effect = widget.effect;
 
   late final EffectPlayer _player = EffectPlayer(clock);
 
   @override
-  Duration get clockDuration => _effect.duration * widget.timeScale;
-  @override
-  bool get playsAtOnce => widget.autoplay;
-  @override
-  bool get playsOn => _effect.loops;
-  @override
-  bool get isReady => _geometry != null;
+  List<String> iconsOf(IconicAnimatedIcon widget) => <String>[widget.asset];
   @override
   IconicAnimatedIconController? remoteOf(IconicAnimatedIcon widget) =>
       widget.controller;
-
   @override
-  void start() =>
-      _player.play(_effect, timeScale: widget.timeScale, onEnd: ended);
+  bool autoplayOf(IconicAnimatedIcon widget) => widget.autoplay;
   @override
-  void rest() => _player.rest(_effect);
+  VoidCallback? get onEnd => widget.onEnd;
   @override
-  void finish() => _player.finish(_effect);
+  Duration get clockDuration => _effect.duration * widget.timeScale;
   @override
-  void windDown() => _player.windDown(_effect, () {});
+  bool get playsOn => _effect.loops;
   @override
   bool get isMoving => _player.isPlaying;
-  @override
-  void ended() {
-    if (isSettled) widget.onEnd?.call();
-  }
 
   @override
-  void initState() {
-    super.initState();
-    reloadIcons();
-  }
-
-  @override
-  void reloadIcons() {
-    final ready = requestIcons(<String>[widget.asset], (loaded) {
-      setState(() => _take(loaded.single));
-      settle();
-    });
-    if (ready == null) return;
-    _take(ready.single);
-    settle();
-  }
-
-  void _take(IconGeometry geometry) {
-    _geometry = geometry;
+  bool take(List<IconGeometry>? icons) {
+    _geometry = icons?.single;
     _effect = widget.effect;
+    return _geometry != null;
+  }
+
+  /// Whether another effect has been asked for than the one on screen.
+  bool get _isOutdated => isSettled && _effect != widget.effect;
+
+  void _adopt() {
+    if (_isOutdated) setState(() => _effect = widget.effect);
   }
 
   @override
-  void didUpdateWidget(IconicAnimatedIcon old) {
-    super.didUpdateWidget(old);
-    if (old.asset != widget.asset) {
-      unsettle();
-      reloadIcons();
-      return;
+  void start() {
+    void go() {
+      _adopt();
+      _player.play(_effect, timeScale: widget.timeScale, onEnd: ended);
     }
-    if (!isSettled) return;
+
+    _isOutdated
+        ? _player.windDown(_effect, () => isSettled ? go() : null)
+        : go();
+  }
+
+  @override
+  void rest() {
+    _adopt();
+    _player.rest(_effect);
+  }
+
+  @override
+  void finish() {
+    _adopt();
+    _player.finish(_effect);
+  }
+
+  @override
+  void windDown() => _player.windDown(_effect, rest);
+
+  @override
+  void changed(IconicAnimatedIcon old) {
     if (old.effect != widget.effect) {
-      _effect = widget.effect;
       playInstead();
-    } else if (old.timeScale != widget.timeScale && playsOn && isPlaying) {
+    } else if (old.timeScale != widget.timeScale &&
+        playsOn &&
+        isMoving &&
+        isPlaying &&
+        !_isOutdated) {
       // It never comes round to pick the new speed up by itself.
       _player.retime(_effect, widget.timeScale);
+    } else {
+      super.changed(old);
     }
   }
 

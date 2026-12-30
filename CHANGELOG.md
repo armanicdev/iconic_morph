@@ -65,8 +65,10 @@ And below the widgets:
 - `samples` and `sampleStep` only decide which points your own code sees. Nothing
   the package draws depends on them.
 - An effect that *implements* `IconEffect`, rather than extending it, needs a
-  `double get stillFrom => 1;`. One that extends an effect of the package adds its
-  own settings to `props`, or a change of them goes unnoticed.
+  `double get stillFrom => 1;` and a `bool get endsAtRest => true;`. One that extends
+  an effect of the package adds its own settings to `props`, or a change of them goes
+  unnoticed. And one that takes the icon away, so that at 1 it is not itself, says
+  that `endsAtRest` is false, or it snaps back when it is stopped.
 - `IconImage.asset` and `IconImage.svg` take a `String`, no longer a `String?`.
 - A `timeScale` of 0 and an `IconStep` that leaves 0..1 fail an assertion.
 - `useManifest` no longer goes through `resolver`, so one cannot wrap the other.
@@ -92,8 +94,8 @@ And below the widgets:
   `IconGeometry.bundle`, for SVGs that live somewhere other than the app's assets.
 - For effects of your own: `IconPiece`, `IconGeometry.paint` and `pen`,
   `IconContour.pointAt`, `tangentAt`, `bounds` and `appendRange`,
-  `IconEffectEquality`, and `IconEffect.stillFrom` for a loop that acts and then
-  waits.
+  `IconEffectEquality`, `IconEffect.stillFrom` for a loop that acts and then waits,
+  and `IconEffect.endsAtRest` for one that does not leave the icon as it found it.
 - A flight keeps inside the icon's box and out of knots. One whose numbers you set
   yourself is flown as you say, unless you turn `IconMorphPlan.flightContained` on.
 - `IconTrace.glow`, the colour of the light.
@@ -132,6 +134,8 @@ And below the widgets:
 - `strokeWidth` was dropped while an icon loaded, and when a hero came to rest.
 - `IconicMorphSequence` did not notice `autoplay` or `loop` changing, and stopped
   for good at the same icon twice in a row or one that would not load.
+- Turning `autoplay` on did nothing for an `IconicAnimatedIcon` or an `IconicMorph`
+  that was there already.
 - `IconicBlurSwap` popped when it was changed half way, and flickered on the web.
 - Closed outlines wrung through themselves in a shape morph, and icons from sets of
   different sizes came out at the wrong one.
@@ -158,19 +162,19 @@ on a 2.1 GHz Xeon. The effects left out cost about what they did.
 
 | | 1.10.0 | 2.0.0 |
 | --- | ---: | ---: |
-| `IconicMorph` | 13.8 | 4.2 |
-| `IconicShapeMorph` | 9.2 | 3.8 |
-| `IconSpin3D` | 6.3 | 2.2 |
-| `IconTrimDraw` | 3.4 | 1.7 |
-| `IconDetailSpin` | 7.4 | 2.6 |
-| `IconGridPop` | 7.2 | 3.9 |
-| `IconLineShrink` | 4.3 | 2.2 |
-| `IconBlink` | 2.3 | 1.0 |
-| `IconInboxRiffle` | 184 | 3.2 |
-| reading an SVG, once | 53 | 12 |
+| `IconicMorph` | 13.2 | 3.5 |
+| `IconicShapeMorph` | 9.4 | 2.9 |
+| `IconSpin3D` | 6.2 | 2.3 |
+| `IconTrimDraw` | 3.4 | 1.9 |
+| `IconDetailSpin` | 7.1 | 2.5 |
+| `IconGridPop` | 6.7 | 2.7 |
+| `IconLineShrink` | 4.3 | 2.5 |
+| `IconBlink` | 2.3 | 0.9 |
+| `IconInboxRiffle` | 174 | 3.3 |
+| reading an SVG, once | 52 | 11 |
 
 The raster thread gains as well: 144 morphs on one screen take a software renderer
-5.4 ms a frame, where they took 17.3. Working out a morph takes longer than it did,
+5.6 ms a frame, where they took 17.4. Working out a morph takes longer than it did,
 70 to 100 µs instead of 25, for the sake of a better one. It happens once for a pair
 of icons, though, and no longer for every widget that shows them.
 

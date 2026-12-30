@@ -57,9 +57,12 @@ Widget iconCanvas(
     painter: painter,
   );
   if (isolated) child = RepaintBoundary(child: child);
-  if (label == null) return child;
-  return Semantics(label: label, image: true, child: child);
+  return iconLabel(label, child);
 }
+
+/// [child], announced as an image called [label] if there is one.
+Widget iconLabel(String? label, Widget child) =>
+    label == null ? child : Semantics(label: label, image: true, child: child);
 
 /// Tells the widget inspector which [icons] a widget shows, by the names of its
 /// properties, and how.

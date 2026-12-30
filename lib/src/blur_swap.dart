@@ -136,8 +136,11 @@ class _IconicBlurSwapState extends State<IconicBlurSwap>
 
   late final AnimationController _clock;
 
+  /// The icon last swapped to, and what there is of it: nothing, if it cannot be
+  /// had.
+  String? _shown;
   IconGeometry? _here;
-  late String _shown;
+
   List<_Leaving> _leaving = const <_Leaving>[];
 
   /// Runs out when a swap that reduced motion skipped would have.
@@ -166,16 +169,19 @@ class _IconicBlurSwapState extends State<IconicBlurSwap>
   void reloadIcons() {
     // Nothing leaves until there is something to take its place.
     final icon = widget.icon;
-    final ready = requestIcons(<String>[
-      icon,
-    ], (loaded) => setState(() => _show(icon, loaded.single)));
+    final ready = requestIcons(
+      <String>[icon],
+      (loaded) => setState(() => _show(icon, loaded.single)),
+      whenBroken: () => setState(() => _show(icon, null)),
+    );
     if (ready != null) _show(icon, ready.single);
   }
 
-  void _show(String icon, IconGeometry next) {
+  /// Swaps to [next], or to nothing at all if [icon] cannot be had.
+  void _show(String icon, IconGeometry? next) {
     final here = _here;
     // The same icon again is a newer version of it, and not a swap.
-    final swaps = here != null && icon != _shown;
+    final swaps = _shown != null && icon != _shown;
     _here = next;
     _shown = icon;
     if (!swaps) return;
@@ -187,10 +193,11 @@ class _IconicBlurSwapState extends State<IconicBlurSwap>
       for (final gone in _leaving)
         if (_fading(gone.from, t).alpha > 0.02)
           (icon: gone.icon, from: _fading(gone.from, t)),
-      (
-        icon: here,
-        from: t >= 1 ? _crisp : BlurSwapFrame.inn(t, shrink: widget.shrink),
-      ),
+      if (here != null)
+        (
+          icon: here,
+          from: t >= 1 ? _crisp : BlurSwapFrame.inn(t, shrink: widget.shrink),
+        ),
     ];
     unawaited(
       _clock.forward(from: 0).then<void>((_) {

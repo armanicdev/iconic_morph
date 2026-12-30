@@ -60,6 +60,9 @@ class IconTrimDraw extends IconEffect with IconEffectEquality {
   double get restValue => reversed ? 0 : 1;
 
   @override
+  bool get endsAtRest => !reversed;
+
+  @override
   void paint(
     Canvas canvas,
     Size size,

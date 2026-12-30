@@ -61,6 +61,13 @@ abstract class IconEffect {
   /// 1, whatever this is.
   double get restValue => 0;
 
+  /// Whether the icon looks like itself at 1 as well, where a play leaves it.
+  ///
+  /// It does unless the effect takes the icon away, or turns it over. One that
+  /// does leave it as it was goes on to the end when it is stopped shortly
+  /// before, rather than all the way back to [restValue].
+  bool get endsAtRest => true;
+
   /// The progress from which a cycle holds still until the next one begins, or
   /// 1 when it is always moving.
   ///
@@ -275,6 +282,9 @@ class IconSequence extends IconEffect with IconEffectEquality {
 
   @override
   final double restValue;
+
+  @override
+  bool get endsAtRest => steps.isEmpty || steps.last.effect.endsAtRest;
 
   @override
   final bool loops;

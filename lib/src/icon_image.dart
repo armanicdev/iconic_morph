@@ -100,9 +100,11 @@ class _IconImageState extends State<IconImage> with IconRequests<IconImage> {
   void reloadIcons() {
     // Until the new icon is ready the old one stays up: a frame of the wrong
     // icon goes unnoticed, a frame of nothing is a flicker.
-    final ready = requestIcons(<String>[
-      _icon,
-    ], (loaded) => setState(() => _geometry = loaded.single));
+    final ready = requestIcons(
+      <String>[_icon],
+      (loaded) => setState(() => _geometry = loaded.single),
+      whenBroken: () => setState(() => _geometry = null),
+    );
     if (ready != null) _geometry = ready.single;
   }
 

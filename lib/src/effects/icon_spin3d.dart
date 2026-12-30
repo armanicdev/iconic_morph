@@ -113,6 +113,9 @@ class IconSpin3D extends IconEffect with IconEffectEquality {
   final double restValue;
 
   @override
+  bool get endsAtRest => (math.cos(toAngle) - 1).abs() < 1e-6;
+
+  @override
   List<Object?> get props => <Object?>[
     duration,
     curve,

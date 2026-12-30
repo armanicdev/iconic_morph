@@ -108,28 +108,28 @@ class _IconicMorphSequenceState extends State<IconicMorphSequence>
   final Set<String> _broken = <String>{};
 
   int _index = 0;
-  bool _resting = false;
   Timer? _dwell;
+
+  /// The icon the hero is at rest on, or null until it says that it is.
+  String? _reached;
+
+  bool get _isResting => _icons.isNotEmpty && _icons[_index] == _reached;
 
   @override
   void didUpdateWidget(IconicMorphSequence old) {
     super.didUpdateWidget(old);
-    final changed = !listEquals(_icons, widget.icons);
-    if (changed) {
+    final isOther = !listEquals(_icons, widget.icons);
+    if (isOther) {
       // Stay on the icon that is showing if the new list still has it.
       final kept = _icons.isEmpty ? -1 : widget.icons.indexOf(_icons[_index]);
       _icons = List<String>.of(widget.icons);
       _index = math.max(kept, 0);
-      if (kept < 0) {
-        // The hero is off to the first of the new ones, and will say when it is
-        // there.
-        _resting = false;
-        _hold();
-      }
+      _hold();
     }
-    // A rebuild that changes nothing must not start the wait over.
-    if (_resting &&
-        (changed ||
+    // A rebuild that changes nothing must not start the wait over. And unless it
+    // is there already, the hero will say when it has reached the icon.
+    if (_isResting &&
+        (isOther ||
             old.dwell != widget.dwell ||
             old.loop != widget.loop ||
             old.autoplay != widget.autoplay)) {
@@ -140,12 +140,11 @@ class _IconicMorphSequenceState extends State<IconicMorphSequence>
   @override
   void reloadIcons() => _broken.clear();
 
-  void _onSettled() {
-    _resting = true;
-    _schedule();
+  void _onSettled(String icon) {
+    _reached = icon;
+    if (_isResting) _schedule(); // rather than about to be sent on already
     // The hero comes to rest for want of an icon, too. It has said so already;
     // what matters here is not to come back to it.
-    final icon = _icons[_index];
     unawaited(
       IconGeometry.load(icon).then<void>(
         (_) {},
@@ -192,11 +191,9 @@ class _IconicMorphSequenceState extends State<IconicMorphSequence>
   }
 
   void _moveTo(int next) {
-    final same = _icons[next] == _icons[_index];
     setState(() => _index = next);
     // Given the same icon again, the hero has nowhere to go and nothing to say.
-    _resting = same;
-    if (same) _schedule();
+    if (_isResting) _schedule();
   }
 
   @override
@@ -207,6 +204,7 @@ class _IconicMorphSequenceState extends State<IconicMorphSequence>
 
   @override
   Widget build(BuildContext context) {
+    if (!_isResting) _reached = null; // for this is where it is sent on
     if (_icons.isEmpty) {
       return SizedBox.square(dimension: widget.size ?? ambientSize(context));
     }
@@ -221,7 +219,7 @@ class _IconicMorphSequenceState extends State<IconicMorphSequence>
       motionBlur: widget.motionBlur,
       strokeWidth: widget.strokeWidth,
       semanticLabel: widget.semanticLabel,
-      onSettled: _onSettled,
+      onSettled: () => _onSettled(icon),
     );
   }
 }
