@@ -766,7 +766,12 @@ final class Polybezier {
   /// How many times the contour, closed if need be, goes round ([px], [py]):
   /// clockwise on screen less the other way. Counts crossings against each segment
   /// split into four chords, which is ample for telling a hole from an island.
-  int windingAt(double px, double py) => windingOf(xy, straight, px, py);
+  int windingAt(double px, double py) {
+    final box = bounds;
+    return px < box.left || px > box.right || py < box.top || py > box.bottom
+        ? 0
+        : windingOf(xy, straight, px, py);
+  }
 
   /// The same of a contour of which there is no more than its [xy], and which of
   /// its segments are [straight].

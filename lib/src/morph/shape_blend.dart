@@ -111,21 +111,24 @@ final class LineBlend {
   static List<List<LineBlend>> lotsOf(List<LineBlend> holes, LineBlend edge) {
     if (holes.isEmpty) return const <List<LineBlend>>[];
 
-    // Whether every joint of [inner], or else any of them, is inside [outer].
+    // Whether every joint of [inner], or else any of them, is inside [outer], which
+    // takes up no more than [box].
     bool isIn(
       Float64List inner,
       Float64List outer,
+      Rect box,
       LineBlend blend, {
       required bool every,
     }) {
       for (var i = 0; i < inner.length; i += 6) {
-        final times = Polybezier.windingOf(
-          outer,
-          blend._straight,
-          inner[i],
-          inner[i + 1],
-        );
-        if ((times != 0) != every) return !every;
+        final x = inner[i], y = inner[i + 1];
+        final isInside =
+            x >= box.left &&
+            x <= box.right &&
+            y >= box.top &&
+            y <= box.bottom &&
+            Polybezier.windingOf(outer, blend._straight, x, y) != 0;
+        if (isInside != every) return !every;
       }
       return every;
     }
@@ -133,19 +136,19 @@ final class LineBlend {
     var stray = false;
     final apart = <Set<int>>[for (final _ in holes) <int>{}];
     for (var step = 1; step < 10; step++) {
-      final rim = edge._at(step / 10);
+      final rim = edge._at(step / 10), room = _boxOf(rim);
       final now = <Float64List>[for (final hole in holes) hole._at(step / 10)];
       final boxes = <Rect>[for (final xy in now) _boxOf(xy)];
       for (var i = 0; i < now.length; i++) {
         stray =
             stray ||
-            !isIn(now[i], rim, edge, every: true) ||
-            isIn(rim, now[i], holes[i], every: false);
+            !isIn(now[i], rim, room, edge, every: true) ||
+            isIn(rim, now[i], boxes[i], holes[i], every: false);
         for (var j = 0; j < i; j++) {
           if (boxes[i].overlaps(boxes[j]) &&
               !apart[i].contains(j) &&
-              (isIn(now[i], now[j], holes[j], every: false) ||
-                  isIn(now[j], now[i], holes[i], every: false))) {
+              (isIn(now[i], now[j], boxes[j], holes[j], every: false) ||
+                  isIn(now[j], now[i], boxes[i], holes[i], every: false))) {
             apart[i].add(j);
           }
         }

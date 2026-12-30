@@ -136,13 +136,6 @@ abstract final class Under {
     if (!solid.isFill || solid.opacity < 1) return const <IconPiece>[];
     final box = solid.bounds.inflate(tolerance);
     final isPatched = Figure.of(solid).isPatched;
-    late final rim = isPatched ? _rimOfPatches(solid) : _chordsOf(solid);
-    late final along = <double>[
-      if (isPatched)
-        ..._middlesOf(rim)
-      else
-        for (final c in solid.contours) ..._pointsOn(c.curve),
-    ];
     double half(IconPiece part) =>
         part.ink.stroke ? pen * part.ink.weight / 2 : 0;
     final under = <IconPiece>[
@@ -151,12 +144,29 @@ abstract final class Under {
             box.contains(part.bounds.topLeft) &&
             box.contains(part.bounds.bottomRight) &&
             (!part.ink.fill || isPatched || Figure.of(part).isPatched) &&
-            _covers(solid, rim, part, half(part), tolerance) &&
-            // A sheet has its edges in a frame of the same size, but there is
-            // more to it: an inner edge of the frame runs across it.
-            (!part.ink.fill || !_isCrossed(part, along, tolerance)))
+            _holds(solid, part, half(part), tolerance))
           part,
     ];
+    if (under.isEmpty) return under;
+
+    // Few get here, so this may take its time.
+    final rim = isPatched ? _rimOfPatches(solid) : _chordsOf(solid);
+    late final along = <double>[
+      if (isPatched)
+        ..._middlesOf(rim)
+      else
+        for (final c in solid.contours) ..._pointsOn(c.curve),
+    ];
+    under.removeWhere((part) {
+      // A sheet has its edges in a frame of the same size, but there is more to it:
+      // an inner edge of the frame runs across it.
+      if (part.ink.fill) return _isCrossed(part, along, tolerance);
+      final depth = half(part) - tolerance;
+      return _probes(
+        part,
+        half(part),
+      ).any((at) => _distance(rim, at.$1, at.$2) < depth);
+    });
     if (under.isEmpty) return under;
 
     final edge = isPatched ? _middlesOf(rim) : _pointsOn(solid.outline.curve);
@@ -177,15 +187,9 @@ abstract final class Under {
     return 2 * shared < least * edge.length ? const <IconPiece>[] : under;
   }
 
-  /// Whether [solid], with its edges along [rim], covers [part], which reaches
-  /// [half] of its width to either side of where it is.
-  static bool _covers(
-    IconPiece solid,
-    Float64List rim,
-    IconPiece part,
-    double half,
-    double tolerance,
-  ) {
+  /// The points of [part] that have to be under what covers it, a part that reaches
+  /// [half] of its width to either side of them.
+  static Iterable<(double, double)> _probes(IconPiece part, double half) sync* {
     for (final contour in part.contours) {
       final curve = contour.curve;
       final points = _pointsOn(curve);
@@ -194,15 +198,27 @@ abstract final class Under {
       final isCut =
           half > 0 && !curve.isClosed && part.ink.cap != StrokeCap.round;
       final skip = isCut ? (half * (n - 1) / curve.length).ceil() : 0;
-      if (n <= 2 * skip) return false;
       for (var i = skip; i < n - skip; i++) {
-        final x = points[2 * i], y = points[2 * i + 1];
-        final off = _distance(rim, x, y);
-        final depth = _isInked(solid, x, y) ? off : -off;
-        if (depth < half - tolerance) return false;
+        yield (points[2 * i], points[2 * i + 1]);
       }
     }
-    return true;
+  }
+
+  /// Whether there is [solid] wherever there is [part], but for what sticks out by
+  /// no more than [tolerance]. Quick to tell in most cases that there is not.
+  static bool _holds(
+    IconPiece solid,
+    IconPiece part,
+    double half,
+    double tolerance,
+  ) {
+    final probes = _probes(part, half), slack = tolerance - half;
+    return probes.isNotEmpty &&
+        probes.every(
+          (at) =>
+              _isInked(solid, at.$1, at.$2) ||
+              slack >= 0 && _distance(_chordsOf(solid), at.$1, at.$2) <= slack,
+        );
   }
 
   /// Whether any of [points] is well inside [part].
