@@ -179,13 +179,10 @@ void main() {
       final cross = _lines('M6 6l12 12M18 6l-12 12');
       expect(partners(bars, cross).map((p) => p.$1).toSet(), {0, 2});
       expect(partners(cross, bars).map((p) => p.$2).toSet(), {0, 2});
-      // A mark on one side of a sign. It would be balanced with the ring on the other
-      // side in its place.
-      final signs = _lines(
-        'M10 4v10M10 18v2M15 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z',
-      );
-      final mark = _lines('M9 4v10M9 18v2');
-      expect(partners(signs, mark), {(0, 0), (1, 1)});
+      // An upright line stays one, though a level one would keep the balance better.
+      final one = _lines('M2 2v8'), two = _lines('M8 2v2M8 6h6');
+      expect(partners(one, two), {(0, 0)});
+      expect(partners(two, one), {(0, 0)});
     });
 
     test('are found for what cannot be measured, too', () {

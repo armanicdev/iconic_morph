@@ -736,9 +736,8 @@ final class _Planner {
         _pair(sources.first, targets.first);
       }
     } else if (spec.autoPair) {
-      // Three parts are no coincidence. With fewer there may be something better, and
-      // so there is if they are where they were.
-      _findCopy(3, further: 0.5);
+      // Three parts are no coincidence. With fewer there may be something better.
+      _findCopy(3);
       _findRemains();
       // Of an outline that is divided up, each compartment may be a solid in the other
       // icon. That has less in common with it than all of them together. But where this
@@ -759,10 +758,9 @@ final class _Planner {
   }
 
   /// Finds what is left of one icon in the other as a whole, if it is there at another
-  /// size or in another place, that is [least] parts or more, and they are [further]
-  /// off than that.
-  void _findCopy(int least, {double further = 0}) {
-    final found = IconCopy.find(sources, targets, further: further);
+  /// size or in another place, and that is [least] parts or more.
+  void _findCopy(int least) {
+    final found = IconCopy.find(sources, targets);
     if (found.length < least) return;
     for (final (a, b) in found) {
       _pair(a, b);
@@ -922,8 +920,10 @@ final class _Planner {
         least: 0.7,
         belong: const <(IconPiece, IconPiece)>{},
       );
-      isMore = found.isNotEmpty;
+      isMore = false;
       for (final kin in found) {
+        if (!kin.isClose) continue;
+        isMore = true;
         if (!_canBend(kin)) {
           _dissolve(kin, shift);
           continue;

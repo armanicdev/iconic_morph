@@ -1078,8 +1078,11 @@ void main() {
       final sheet = solid('M2 2h20v20H2Z');
       // A ring follows some of the edge, but is another shape.
       final ring = lines('M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z');
-      final ink = await inkOf(tester, shape(ring, sheet, 0.3));
-      expect(ink.at(10, 10), 0, reason: 'its corner is not there yet');
+      final pierced = solid('M2 2h20v20H2ZM11 11h2v2h-2z');
+      for (final whole in [sheet, pierced]) {
+        final ink = await inkOf(tester, shape(ring, whole, 0.3));
+        expect(ink.at(10, 10), 0, reason: 'its corner is not there yet');
+      }
       // And a shade of the whole is not the whole.
       final tinted = IconGeometry.parse(
         '<svg viewBox="0 0 24 24"><path fill="red" opacity=".3" '

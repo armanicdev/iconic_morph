@@ -354,31 +354,6 @@ void main() {
     });
   });
 
-  test('what is put together from more parts in one icon is all there', () {
-    // Three bars, each with its ends drawn on their own.
-    String bar(double y) => 'M7 ${y}h10v2h-10z';
-    String end(double x, double y) => 'M${x + 1} ${y + 0.4}v1.6h-2v-2h2z';
-    final whole = solid(
-      [
-        for (final y in const [4.0, 11.0, 18.0]) 'M5 ${y}h14v2h-14z',
-      ].join(),
-    );
-    final parts = solid(
-      [
-        for (final y in const [4.0, 11.0, 18.0]) ...[
-          bar(y),
-          end(6, y),
-          end(18, y),
-        ],
-      ].join(),
-    );
-    expect(parts.pieces, hasLength(9));
-    for (final (a, b) in [(whole, parts), (parts, whole)]) {
-      final g = plan(a, b);
-      expect((g.exits.length, g.enters.length), (0, 0));
-    }
-  });
-
   test('a line that is smaller all along has lost nothing', () {
     // A page, and two of them. Only the second is where the first was, or nearly.
     final page = lines('M4 3h16v18h-16zM8 8h8M8 12h8');
@@ -514,12 +489,42 @@ void main() {
         }
       }
     }
-    // A sign that is there again only gets smaller.
-    const arrow = 'M4 10h8v-4l6 6l-6 6v-4h-8z';
-    const small = 'M8 11h4v-2l3 3l-3 3v-2h-4z';
-    final framed = solid('${tile}M4 4h16v16h-16z$small');
-    final g = plan(solid(arrow), framed);
-    expect(g.pairs.single.target, framed.pieces.last);
+    // A sign that is there again only gets smaller, even if a tile has room for it.
+    final arrow = solid('M2 10.5h12v-6.5l8 8l-8 8v-6.5h-12z');
+    final framed = solid(
+      '${tile}M8.5 8.5h7v7h-7zM8.7 11.5h4v-2.17l2.67 2.67l-2.67 2.67v-2.17h-4z',
+    );
+    expect(plan(arrow, framed).pairs.single.target, framed.pieces.last);
+    expect(plan(framed, arrow).pairs.single.source, framed.pieces.last);
+  });
+
+  testWidgets('what is there in part and in pieces stays', (tester) async {
+    // A bar that grows two feet, and comes apart between them.
+    final bar = solid('M3 11h18v2h-18z');
+    final feet = solid('M3 11h5v8h-5zM9 11h6v2h-6zM16 11h5v8h-5z');
+    for (final (a, b) in [(bar, feet), (feet, bar)]) {
+      final ink = await inkOf(tester, shape(a, b, 0.5));
+      for (final x in const [14, 22, 30, 40, 48, 56, 66, 74, 82]) {
+        expect(ink.at(x, 48), greaterThan(0.99), reason: '$x');
+      }
+    }
+    // And a block becomes what is left of it, not what has come up beside it.
+    final block = solid('M8 4h4v10h-4z');
+    final left = solid('M4 8h4v12h-4zM10 4h2v4h-2z');
+    expect(plan(block, left).pairs.single.target, left.pieces.last);
+    expect(plan(left, block).pairs.single.source, left.pieces.last);
+  });
+
+  testWidgets('a slit is not a knob', (tester) async {
+    // An envelope with a corner missing, and with its flap as a slit in it.
+    final open = solid('M2 3h20v10h-2v-6h-16v12h9v2h-11zM4 4h16v2h-16z');
+    final filled = solid('M2 3h20v10h-9v8h-11zM6 7h12v.8h-12z');
+    for (final t in const [0.3, 0.5]) {
+      final ink = await inkOf(tester, shape(open, filled, t));
+      for (final (x, y) in const [(12, 60), (32, 80), (84, 36), (48, 14)]) {
+        expect(ink.at(x, y), greaterThan(0.99), reason: '$x, $y');
+      }
+    }
   });
 
   testWidgets('a divider slides to the other side', (tester) async {

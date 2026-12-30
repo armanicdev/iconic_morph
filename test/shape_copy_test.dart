@@ -105,9 +105,10 @@ void main() {
     expectBothWays(icon, solids([bar, square(16 * 0.26)]), {});
     // Not the same shape, nor the same with another hole in it, or with none.
     expectBothWays(icon, solids([bar, 'M12 6l5 9h-10z']), {});
+    // A bracket is not the other bracket.
     expectBothWays(
-      lines(['M4 20v-16h16']),
-      lines(['M1 1h22', 'M8 16c8 0 8 0 8-8']),
+      lines(['M9 4q6 8 0 16']),
+      lines(['M1 1h22', 'M15 4q-6 8 0 16']),
       {},
     );
     final ring = solids(['${square(16)}${square(12)}']);

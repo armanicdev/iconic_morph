@@ -202,6 +202,9 @@ void main() {
       expectKin(solids(['M4 4h16v13h-16z']), tile, [], isTile: true);
       // And with nothing cut out of it, it is not one.
       expectKin(solids([bar]), solids([whole]), [], isTile: true);
+      // Nor is one if there is nothing to come up behind the sign but thin air.
+      final frame = solids(['${whole}M4 8h16v8h-16z']);
+      expectKin(solids(['M5 11h14v2h-14z']), frame, [], isTile: true);
     });
 
     test('are not what only fills a hole, or lies on an edge', () {

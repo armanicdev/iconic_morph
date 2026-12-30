@@ -15,19 +15,14 @@ final class IconCopy {
     : _fits = List<_Fit?>.filled(_from.length * _to.length, null);
 
   /// Which of [from] is which of [to], if all of the one is there in the other, but for
-  /// a detail perhaps. Empty if it is not, or if it is no [further] off than that.
+  /// a detail perhaps. Empty if it is not.
   static List<(IconPiece, IconPiece)> find(
     List<IconPiece> from,
-    List<IconPiece> to, {
-    double further = 0,
-  }) {
-    if (from.isEmpty || to.isEmpty) return const <(IconPiece, IconPiece)>[];
-    final best = IconCopy._(from, to)._best();
-    return <(IconPiece, IconPiece)>[
-      if (best._travel >= further * further)
-        for (final (i, j) in best.pairs) (from[i], to[j]),
-    ];
-  }
+    List<IconPiece> to,
+  ) => <(IconPiece, IconPiece)>[
+    if (from.isNotEmpty && to.isNotEmpty)
+      for (final (i, j) in IconCopy._(from, to)._best().pairs) (from[i], to[j]),
+  ];
 
   final List<IconPiece> _from, _to;
 
