@@ -10,6 +10,9 @@ name: Publish
 #   Automated publishing → Enable publishing from GitHub Actions
 #     Repository:  armanicdev/iconic_morph
 #     Tag pattern: v{{version}}
+#
+# Or publish it by hand (`flutter pub publish`) and push the tag after that. Then
+# there is only the release left to make.
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+*']
@@ -18,14 +21,32 @@ jobs:
   test:
     uses: ./.github/workflows/ci.yml
 
+  look:
+    runs-on: ubuntu-latest
+    outputs:
+      is-out: ${{ steps.look.outputs.is-out }}
+    steps:
+      - name: See whether pub.dev has this version already
+        id: look
+        run: |
+          curl -sSf --retry 3 https://pub.dev/api/packages/iconic_morph |
+            jq -r --arg version "${GITHUB_REF_NAME#v}" \
+              '"is-out=\(any(.versions[]; .version == $version))"' \
+              >> "$GITHUB_OUTPUT"
+
   publish:
-    needs: test
+    needs: [test, look]
+    if: needs.look.outputs.is-out == 'false'
     permissions:
       id-token: write # what pub.dev accepts in place of a password
     uses: dart-lang/setup-dart/.github/workflows/publish.yml@v1
 
   release:
-    needs: [test, publish] # nothing to announce until it can be had
+    needs: [test, look, publish]
+    # There is nothing to announce until it can be had.
+    if: >-
+      !cancelled() && needs.test.result == 'success' &&
+      (needs.publish.result == 'success' || needs.look.outputs.is-out == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: write
