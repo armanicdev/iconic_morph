@@ -115,6 +115,8 @@ void main() {
       ]) {
         expect(paths('$shape$icon').length, greaterThan(1), reason: shape);
       }
+      // One that cannot be read is for whoever draws it to complain of.
+      expect(paths('<path fill="white" d="M0 0Lx"/>$icon'), hasLength(2));
       // There has to be something on it, too.
       expect(paths('<rect width="24" height="24" fill="white"/>'), isNotEmpty);
     });

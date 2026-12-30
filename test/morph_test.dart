@@ -146,7 +146,7 @@ void main() {
         '<path d="M4 4h16v16H4Z"/></svg>',
       );
       final heart = icons['heart']!;
-      for (final icon in [star, square]) {
+      for (final icon in [star, square, icons['outlined']!]) {
         final whole = await inkOf(tester, still(icon));
         for (final painter in [
           worm(icon, heart, 1e-6),
@@ -155,7 +155,8 @@ void main() {
           effectAt(const IconTrimDraw(reversed: true), icon, 1e-6),
         ]) {
           final ink = await inkOf(tester, painter);
-          expect(ink.differenceFrom(whole), lessThan(0.005));
+          // A blunt end would leave some twelve pixels of a corner out.
+          expect(ink.distanceFrom(whole), lessThan(6));
         }
       }
     });

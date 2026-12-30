@@ -8,6 +8,10 @@ import 'dart:ui';
 import '../icon_contour.dart';
 import '../polybezier.dart';
 
+/// What two files may well be apart over the same drawing, in viewBox units. It is
+/// too little to be seen.
+const double rounding = 0.02;
+
 /// Two contours cut into matching segments, so that blending them is blending
 /// one list of numbers into another.
 ///
@@ -282,7 +286,7 @@ final class LineGaps {
   /// How each of them becomes the part itself, where that is drawn a hair
   /// differently.
   late final List<LineBlend>? _eases =
-      _kept.every((k) => k.stray <= _rounding)
+      _kept.every((k) => k.stray <= rounding)
           ? null
           : <LineBlend>[
             for (final k in _kept)
@@ -294,8 +298,6 @@ final class LineGaps {
                 k.part,
               ),
           ];
-
-  static const double _rounding = 0.02;
 
   /// Adds the line to [out] with its gaps [open] of the way open, and what is left
   /// of it [eased] of the way over to the parts themselves, which it may be once

@@ -369,6 +369,42 @@ void main() {
     });
   });
 
+  testWidgets('a morph takes up a new plan for the icons it has', (
+    tester,
+  ) async {
+    const other = IconMorphPlan(duration: ms100, headLead: 3);
+    await tester.pumpWidget(
+      host(const IconicMorph(Icons.menu, Icons.close, plan: plan)),
+    );
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(
+      host(const IconicMorph(Icons.menu, Icons.close, plan: other)),
+    );
+    // It is there already, and has only to know for the way back.
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    expect(painter<IconicMorphPainter>(tester).plan, other);
+    await tester.pumpWidget(
+      host(
+        const IconicMorph(Icons.menu, Icons.close, plan: other, reverse: true),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(progress(tester), closeTo(0.5, 0.01));
+    await tester.pumpAndSettle();
+
+    const spec = ShapeMorphSpec(curve: Curves.linear);
+    await tester.pumpWidget(
+      host(const IconicShapeMorph(Icons.menu, Icons.close, scrub: 0.5)),
+    );
+    await tester.pumpWidget(
+      host(
+        const IconicShapeMorph(Icons.menu, Icons.close, scrub: 0.5, spec: spec),
+      ),
+    );
+    expect(painter<ShapeMorphPainter>(tester).spec, spec);
+  });
+
   group('a morph that goes both ways', () {
     final morphs = <String, Widget Function({required bool open, double? at})>{
       'IconicMorph':

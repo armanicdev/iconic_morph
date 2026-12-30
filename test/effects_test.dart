@@ -570,6 +570,22 @@ void main() {
     });
   });
 
+  testWidgets('IconShuffle leaves as many at the bottom as it is told', (
+    tester,
+  ) async {
+    final menu = icons['menu']!;
+    // Every line but the lowest, half way through being dealt anew.
+    final ink = await inkOf(
+      tester,
+      effectAt(const IconShuffle(holdBottom: 1), menu, 0.3),
+    );
+    final whole = await inkOf(tester, still(menu));
+    for (var x = 20; x < 76; x++) {
+      expect(ink.at(x, 72), whole.at(x, 72));
+    }
+    expect(ink.differenceFrom(whole), greaterThan(0.1));
+  });
+
   group('IconTrace', () {
     testWidgets('lights the line without adding to it', (tester) async {
       for (final icon in ['heart', 'menu']) {
@@ -697,6 +713,16 @@ void main() {
       // And with no steps at all there is nothing to wait for.
       const none = IconSequence([], duration: Duration(seconds: 1));
       final ink = await inkOf(tester, effectAt(none, heart, 0.5));
+      expect(ink.differenceFrom(await inkOf(tester, still(heart))), 0);
+    });
+
+    testWidgets('may have a step that takes no time', (tester) async {
+      const flash = IconSequence([
+        IconStep(IconTrimDraw(), start: 0.5, end: 0.5),
+      ], duration: Duration(seconds: 1));
+      final heart = icons['heart']!;
+      expect((await inkOf(tester, effectAt(flash, heart, 0.4))).amount, 0);
+      final ink = await inkOf(tester, effectAt(flash, heart, 0.5));
       expect(ink.differenceFrom(await inkOf(tester, still(heart))), 0);
     });
 

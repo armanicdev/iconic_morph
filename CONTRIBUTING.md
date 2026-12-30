@@ -40,6 +40,10 @@ What moves it:
   comes down to a dot.
 - Painting allocates as little as it can: planning may take its time, a frame may
   not.
+- Whatever is translucent is faded as a whole (`drawAsOne` in `ink.dart`), and no
+  line shows through another.
+- While painting, a curve is asked with `at`, and not with `transform`, whose answers
+  go up in steps.
 - Tests measure how much ink lands where. There are no golden images to go stale
   with the next version of Flutter.
 
@@ -65,6 +69,14 @@ CI runs these on the oldest Flutter supported and on the newest, but for the
 formatting, which changes from one to the next and goes by the newest. It also
 insists on full marks from [pana](https://pub.dev/packages/pana), which is what
 pub.dev scores a package with.
+
+One of the tests puts every widget through random events and holds what it shows and
+says against its documentation. After a change to how something plays, give it more
+to do:
+
+```bash
+flutter test test/random_test.dart --dart-define=RUNS=2000
+```
 
 `example/tool/benchmark.dart` says what a frame costs, and `example/tool/media.dart`
 films the README's pictures again. Both explain themselves at the top.

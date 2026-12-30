@@ -551,7 +551,7 @@ class ShapeMorphGeometry {
       return _Likeness.none;
     }
     final (c, d) = LineBlend.align(a.curve, b.curve);
-    if (c.isNear(d, math.min(_rounding, tolerance))) return _Likeness.same;
+    if (c.isNear(d, math.min(rounding, tolerance))) return _Likeness.same;
     const probe = 24;
     final x = c.roughSample(probe), y = d.roughSample(probe);
     for (var i = 0; i < probe; i++) {
@@ -560,10 +560,6 @@ class ShapeMorphGeometry {
     }
     return _Likeness.near;
   }
-
-  /// What two files may well be apart over the same drawing, in viewBox units.
-  /// It is too little to be seen.
-  static const double _rounding = 0.02;
 
   static IconPiece _nearest(List<IconPiece> pieces, Offset anchor) =>
       pieces.reduce(

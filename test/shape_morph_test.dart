@@ -590,6 +590,28 @@ void main() {
       }
     });
 
+    testWidgets('may have what holds still in a colour of its own', (
+      tester,
+    ) async {
+      // Even at either end, where that is not a plain icon in one colour.
+      for (final (a, b) in [(on, off), (off, on)]) {
+        final g = ShapeMorphGeometry.build(a, b, const ShapeMorphSpec());
+        for (final (t, end) in [(0.0, a), (1.0, b)]) {
+          final ink = await inkOf(
+            tester,
+            ShapeMorphPainter(
+              geometry: g,
+              animation: AlwaysStoppedAnimation<double>(t),
+              color: black,
+              chromeColor: const Color(0xFFCC0000),
+            ),
+          );
+          final there = await inkOf(tester, still(end));
+          expect(ink.differenceFrom(there), lessThan(0.01));
+        }
+      }
+    });
+
     testWidgets('closes its gaps on the way back', (tester) async {
       // Without the slash, so that the outline is all there is to see.
       final broken = lines(

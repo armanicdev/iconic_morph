@@ -115,8 +115,7 @@ class IconGeometry {
       if (shape.ink.fill)
         ..._figures(shape.contours, shape.ink)
       else
-        for (final c in shape.contours)
-          pieceOf(<IconContour>[c], c.isClosed ? shape.ink.forRing : shape.ink),
+        for (final c in shape.contours) _pieceOf(<IconContour>[c], shape.ink),
   ];
 
   /// What each shape of the source drew.
@@ -577,7 +576,7 @@ class IconGeometry {
     final n = contours.length;
     if (n <= 1) {
       return <IconPiece>[
-        for (final c in contours) pieceOf([c], ink),
+        for (final c in contours) _pieceOf([c], ink),
       ];
     }
     final figure = List<int>.generate(n, (i) => i);
@@ -613,8 +612,13 @@ class IconGeometry {
     for (var i = 0; i < n; i++) {
       (groups[root(i)] ??= <IconContour>[]).add(contours[i]);
     }
-    return <IconPiece>[for (final g in groups.values) pieceOf(g, ink)];
+    return <IconPiece>[for (final g in groups.values) _pieceOf(g, ink)];
   }
+
+  static IconPiece _pieceOf(List<IconContour> contours, Ink ink) => pieceOf(
+    contours,
+    ink.stroke && contours.every((c) => c.isClosed) ? ink.forRing : ink,
+  );
 
   static double _area(IconContour c) => c.bounds.width * c.bounds.height;
 
