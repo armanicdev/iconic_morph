@@ -43,7 +43,7 @@ class IconicAnimatedIconController extends ChangeNotifier {
   /// Plays from the beginning. Playing again mid-way starts over.
   void play() => _command(stop: false);
 
-  /// Stops, and returns the icon to how it looks at rest.
+  /// Stops, and brings the icon back to how it looks at rest.
   void stop() => _command(stop: true);
 
   void _command({required bool stop}) {

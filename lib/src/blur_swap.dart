@@ -103,7 +103,7 @@ class IconicBlurSwap extends StatefulWidget {
   final String? semanticLabel;
 
   /// Called when a swap finishes, though not one another swap cut short. Under
-  /// reduced motion it is called straight away.
+  /// reduced motion it is called when the swap would have finished.
   final VoidCallback? onEnd;
 
   @override
@@ -116,31 +116,29 @@ typedef _Leaving = ({IconGeometry icon, BlurSwapPose from});
 class _IconicBlurSwapState extends State<IconicBlurSwap>
     with
         SingleTickerProviderStateMixin<IconicBlurSwap>,
-        IconRequests<IconicBlurSwap> {
+        IconRequests<IconicBlurSwap>,
+        MotionPreference<IconicBlurSwap> {
   static const BlurSwapPose _crisp = (alpha: 1.0, focus: 1.0, scale: 1.0);
 
   late final AnimationController _clock;
-  bool _reduced = false;
 
   IconGeometry? _here;
+  late String _shown;
   List<_Leaving> _leaving = const <_Leaving>[];
+
+  /// Runs out when a swap that reduced motion skipped would have.
+  Timer? _skipped;
 
   @override
   void initState() {
     super.initState();
-    _clock = AnimationController(
-      vsync: this,
-      duration: widget.duration,
-      value: 1,
-    );
+    _clock = iconClock(this, duration: widget.duration, value: 1);
     reloadIcons();
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _reduced = IconMotion.reduced(context);
-    if (_reduced && _clock.isAnimating) _finish();
+  void motionPreferenceChanged() {
+    if (reducedMotion && _clock.isAnimating) _skip();
   }
 
   @override
@@ -153,17 +151,22 @@ class _IconicBlurSwapState extends State<IconicBlurSwap>
   @override
   void reloadIcons() {
     // Nothing leaves until there is something to take its place.
+    final icon = widget.icon;
     final ready = requestIcons(<String>[
-      widget.icon,
-    ], (loaded) => setState(() => _show(loaded.single)));
-    if (ready != null) _show(ready.single);
+      icon,
+    ], (loaded) => setState(() => _show(icon, loaded.single)));
+    if (ready != null) _show(icon, ready.single);
   }
 
-  void _show(IconGeometry next) {
+  void _show(String icon, IconGeometry next) {
     final here = _here;
+    // The same icon again is a newer version of it, and not a swap.
+    final swaps = here != null && icon != _shown;
     _here = next;
-    if (here == null || identical(here, next)) return;
-    if (_reduced) return _finish();
+    _shown = icon;
+    if (!swaps) return;
+    _skipped?.cancel();
+    if (reducedMotion) return _skip();
 
     final t = _clock.value;
     _leaving = <_Leaving>[
@@ -175,7 +178,19 @@ class _IconicBlurSwapState extends State<IconicBlurSwap>
         from: t >= 1 ? _crisp : BlurSwapFrame.inn(t, shrink: widget.shrink),
       ),
     ];
-    unawaited(_clock.forward(from: 0).then<void>((_) => _finish()));
+    unawaited(
+      _clock.forward(from: 0).then<void>((_) {
+        setState(() => _leaving = const <_Leaving>[]);
+        widget.onEnd?.call();
+      }),
+    );
+  }
+
+  /// Shows where a swap ends, and says that it has ended when it would have.
+  void _skip() {
+    setState(() => _leaving = const <_Leaving>[]);
+    _clock.value = 1;
+    _skipped = Timer(widget.duration, () => widget.onEnd?.call());
   }
 
   BlurSwapPose _fading(BlurSwapPose from, double t) =>
@@ -187,17 +202,9 @@ class _IconicBlurSwapState extends State<IconicBlurSwap>
     scale: a.scale * b.scale,
   );
 
-  void _finish() {
-    if (!mounted) return;
-    setState(() => _leaving = const <_Leaving>[]);
-    _clock.value = 1;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onEnd?.call();
-    });
-  }
-
   @override
   void dispose() {
+    _skipped?.cancel();
     _clock.dispose();
     super.dispose();
   }

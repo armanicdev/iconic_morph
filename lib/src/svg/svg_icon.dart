@@ -183,8 +183,12 @@ final class SvgIcon {
       );
     }
 
+    final box = (entry['vb'] as num?)?.toDouble() ?? 24;
+    if (!box.isFinite || box <= 0) {
+      throw FormatException('An icon needs a box with some size to it', box);
+    }
     return SvgIcon(
-      viewBox: (entry['vb'] as num?)?.toDouble() ?? 24,
+      viewBox: box,
       shapes: <SvgShape>[for (final d in entry['d']! as List) shape(d)],
     );
   }
@@ -290,9 +294,9 @@ _Node _parseMarkup(String s) {
         i = after(']]>', tag + 9);
       } else {
         // A doctype may carry an internal subset in brackets, with its own '>'.
-        final end = after('>', tag);
+        i = after('>', tag);
         final subset = find('[', tag);
-        i = subset >= 0 && subset < end ? after(']>', subset) : end;
+        if (subset >= 0 && subset < i) i = after('>', after(']', subset));
       }
       continue;
     }
@@ -464,7 +468,9 @@ List<_Rule> _parseRules(String css) {
   while (true) {
     final brace = source.indexOf('{', i);
     if (brace < 0) break;
-    final prelude = source.substring(i, brace).trim();
+    // An @import or @charset has no block, and ends at its semicolon.
+    final prelude =
+        source.substring(i, brace).replaceAll(RegExp('@[^;]*;'), '').trim();
     if (prelude.startsWith('@')) {
       // An at-rule may nest blocks; step over the whole of it.
       var depth = 1, j = brace + 1;
@@ -528,6 +534,7 @@ final class _Paint {
     this.join,
     this.evenOdd = false,
     this.visible = true,
+    this.classed = false,
     this.fillOpacity = 1,
     this.strokeOpacity = 1,
   });
@@ -543,33 +550,61 @@ final class _Paint {
   final SvgJoin? join;
   final bool evenOdd;
   final bool visible;
+
+  /// Whether a class was given, which a style sheet elsewhere may know about.
+  final bool classed;
   final double fillOpacity;
   final double strokeOpacity;
+
+  /// Whether anything at all suggests a line drawing whose stroke is said
+  /// somewhere else.
+  bool get hintsAtStroke =>
+      classed || width != null || cap != null || join != null;
 }
 
 /// Notices whether any subpath travels somewhere and comes back to its start,
 /// spelled with a `z` or not. A dot authored as a hair-length line never leaves
 /// its start, so it does not count.
 final class _ClosureProbe extends SvgPathSink {
-  _ClosureProbe(this._tolerance);
+  _ClosureProbe({required this.tolerance, required this.gap});
 
-  final double _tolerance;
+  /// How near its start a line must come to count as back.
+  final double tolerance;
+
+  /// The share of its length by which it may stop short of there and still do so.
+  final double gap;
+
   bool closes = false;
   bool _left = false;
   double _startX = 0, _startY = 0;
+  double _x = 0, _y = 0;
+  double _length = 0;
 
   bool _near(double x, double y) =>
-      (x - _startX).abs() <= _tolerance && (y - _startY).abs() <= _tolerance;
+      (x - _startX).abs() <= tolerance && (y - _startY).abs() <= tolerance;
+
+  double _distance(double x, double y) =>
+      math.sqrt((x - _x) * (x - _x) + (y - _y) * (y - _y));
+
+  /// Judges the subpath that has just ended.
+  void end() {
+    if (_left && _distance(_startX, _startY) < _length * gap) closes = true;
+    _left = false;
+    _length = 0;
+  }
 
   @override
   void moveTo(double x, double y) {
-    _startX = x;
-    _startY = y;
-    _left = false;
+    end();
+    _startX = _x = x;
+    _startY = _y = y;
   }
 
   @override
   void lineTo(double x, double y) {
+    _length += _distance(x, y);
+    _x = x;
+    _y = y;
     if (!_near(x, y)) {
       _left = true;
     } else if (_left) {
@@ -610,9 +645,13 @@ final class _DocumentReader {
   /// are in [_shapes] too, as the black fills SVG makes of them.
   final List<SvgShape> _undeclared = <SvgShape>[];
 
+  /// Whether any of those looks like a line drawing in some other way.
+  bool _hintsAtStroke = false;
+
   List<_Rule> _rules = const <_Rule>[];
   Map<String, _Node>? _byId;
   late final _Node _document;
+  _Node? _root;
 
   double _boxWidth = 24;
   double _boxHeight = 24;
@@ -626,7 +665,8 @@ final class _DocumentReader {
     _collectCss(_document, css);
     if (css.isNotEmpty) _rules = _parseRules(css.toString());
 
-    final svg = _document.children.where((c) => c.name == 'svg').firstOrNull;
+    final svg =
+        _root = _document.children.where((c) => c.name == 'svg').firstOrNull;
     final box = _numbers(svg?.attributes['viewBox'] ?? '');
     var x = 0.0, y = 0.0;
     if (box.length >= 4 && box[2] > 0 && box[3] > 0) {
@@ -668,13 +708,19 @@ final class _DocumentReader {
     // paint it may equally be a line drawing written by hand, so look: outlines
     // that come back to their start enclose something, open lines do not.
     if (_undeclared.isEmpty || _undeclared.length != _shapes.length) return;
-    final probe = _ClosureProbe(math.max(_boxWidth, _boxHeight) / 100);
+    final probe = _ClosureProbe(
+      tolerance: math.max(_boxWidth, _boxHeight) / 100,
+      // Many a logo leaves the last short edge to be closed by the fill. With
+      // nothing about it to suggest a line, that is what it is.
+      gap: _hintsAtStroke ? 0 : 0.15,
+    );
     for (final shape in _shapes) {
       try {
         parseSvgPathData(shape.data, probe);
       } on FormatException {
         // Whatever was readable has been probed; drawing it reports the error.
       }
+      probe.end();
     }
     if (probe.closes) return;
     _shapes
@@ -694,9 +740,13 @@ final class _DocumentReader {
     _Paint inherited,
     SvgTransform transform,
     double opacity,
-    int depth,
-  ) {
-    if (_hidden.contains(node.name)) return;
+    int depth, {
+    _Node? use,
+  }) {
+    // A symbol is only there to be used.
+    if (_hidden.contains(node.name) && (use == null || node.name != 'symbol')) {
+      return;
+    }
     final attributes = node.attributes;
 
     // Precedence, low to high: attribute, stylesheet, inline style.
@@ -737,6 +787,7 @@ final class _DocumentReader {
           inherited.join,
       evenOdd: rule == null ? inherited.evenOdd : rule == 'evenodd',
       visible: visibility == null ? inherited.visible : visibility == 'visible',
+      classed: inherited.classed || attributes.containsKey('class'),
       fillOpacity: _fraction(look('fill-opacity'), inherited.fillOpacity),
       strokeOpacity: _fraction(look('stroke-opacity'), inherited.strokeOpacity),
     );
@@ -753,17 +804,14 @@ final class _DocumentReader {
         0,
         0,
         1,
-        _length(attributes['x'], 0),
-        _length(attributes['y'], 0),
+        _length(attributes['x'], 0, _boxWidth),
+        _length(attributes['y'], 0, _boxHeight),
       );
-      if (target.name == 'symbol') {
-        for (final child in target.children) {
-          _visit(child, paint, transform, alpha, depth + 1);
-        }
-      } else {
-        _visit(target, paint, transform, alpha, depth + 1);
-      }
+      _visit(target, paint, transform, alpha, depth + 1, use: node);
       return;
+    }
+    if (node.name == 'symbol' || (node.name == 'svg' && node != _root)) {
+      transform *= _fit(node, use);
     }
 
     if (paint.visible) {
@@ -775,18 +823,47 @@ final class _DocumentReader {
     }
   }
 
+  /// Fits the box of a `<symbol>` or a nested `<svg>` into the place it is given,
+  /// by itself or by the element that uses it.
+  SvgTransform _fit(_Node node, _Node? use) {
+    double? length(String key, double whole) {
+      final value = use?.attributes[key] ?? node.attributes[key];
+      return value == null ? null : _length(value, whole, whole);
+    }
+
+    final own = node.attributes;
+    final x = use == null ? _length(own['x'], 0, _boxWidth) : 0.0;
+    final y = use == null ? _length(own['y'], 0, _boxHeight) : 0.0;
+    final box = _numbers(own['viewBox'] ?? '');
+    if (box.length < 4 || box[2] <= 0 || box[3] <= 0) {
+      return SvgTransform(1, 0, 0, 1, x, y);
+    }
+    final width = length('width', _boxWidth) ?? _boxWidth;
+    final height = length('height', _boxHeight) ?? _boxHeight;
+    final k = math.min(width / box[2], height / box[3]);
+    return SvgTransform(
+      k,
+      0,
+      0,
+      k,
+      x + (width - box[2] * k) / 2 - box[0] * k,
+      y + (height - box[3] * k) / 2 - box[1] * k,
+    );
+  }
+
   void _add(String data, _Paint paint, SvgTransform transform, double alpha) {
     final undeclared = paint.fill == null && paint.stroke == null;
-    final fillAlpha = alpha * paint.fillOpacity;
-    final strokeAlpha = alpha * paint.strokeOpacity;
-    // A stroke with no word about the fill is a line drawing that forgot
-    // `fill="none"`: nobody hand-writes one expecting a black blob behind it.
-    final fills = undeclared || (_inks(paint.fill) && fillAlpha >= _invisible);
-    final strokes =
-        !undeclared &&
-        _inks(paint.stroke) &&
-        paint.width != 0 &&
-        strokeAlpha >= _invisible;
+    final strokeAlpha =
+        alpha * paint.strokeOpacity * _alphaOf(paint.stroke ?? 'none');
+    final strokes = paint.width != 0 && strokeAlpha >= _invisible;
+    // A shape is black unless told otherwise. But one that names a stroke and
+    // says nothing of a fill is a line drawing that forgot `fill="none"`: nobody
+    // writes that by hand expecting a black blob behind the line.
+    final fillAlpha =
+        alpha *
+        paint.fillOpacity *
+        _alphaOf(paint.fill ?? (_alphaOf(paint.stroke) > 0 ? 'none' : 'black'));
+    final fills = fillAlpha >= _invisible;
     // A line drawing whose stroke was left to a page's CSS, or never written
     // down. Whatever is said about the pen holds; the rest is house style.
     final drawing = SvgShape(
@@ -796,9 +873,12 @@ final class _DocumentReader {
       cap: paint.cap ?? SvgCap.round,
       join: paint.join ?? SvgJoin.round,
     );
-    if (undeclared) _undeclared.add(drawing);
+    if (undeclared) {
+      _undeclared.add(drawing);
+      _hintsAtStroke = _hintsAtStroke || paint.hintsAtStroke;
+    }
     if (!fills && !strokes) {
-      if (paint.stroke == null && strokeAlpha >= _invisible) {
+      if (paint.stroke == null && alpha * paint.strokeOpacity >= _invisible) {
         _unstroked.add(drawing);
       }
       return;
@@ -921,10 +1001,28 @@ final class _DocumentReader {
 
   static String _f(double v) => '${SvgIcon._tidy(v)}';
 
-  /// Whether a paint value leaves ink. A colour is a colour here: the engine
-  /// tints the whole glyph, so only "nothing" matters.
-  static bool _inks(String? paint) =>
-      paint != null && paint != 'none' && paint != 'transparent';
+  /// How opaque a paint value is. The colour itself does not matter, since the
+  /// engine tints the whole glyph.
+  static double _alphaOf(String? paint) {
+    if (paint == null || paint == 'none' || paint == 'transparent') return 0;
+    if (paint.startsWith('#')) {
+      final digits = switch (paint.length) {
+        5 => paint[4] * 2, // #rgba
+        9 => paint.substring(7), // #rrggbbaa
+        _ => 'ff',
+      };
+      return (int.tryParse(digits, radix: 16) ?? 255) / 255;
+    }
+    // rgba(r, g, b, a) or rgb(r g b / a), and the same for hsl.
+    final parts = _colorFunction.firstMatch(paint)?.group(1);
+    final alpha = parts?.split(RegExp(r'[\s,/]+')).elementAtOrNull(3);
+    return _fraction(alpha, 1);
+  }
+
+  static final RegExp _colorFunction = RegExp(
+    r'^(?:rgb|hsl)a?\(\s*([^)]*?)\s*\)$',
+    caseSensitive: false,
+  );
 
   static double _fraction(String? value, double otherwise) {
     if (value == null) return otherwise;

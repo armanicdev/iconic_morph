@@ -84,13 +84,14 @@ class IconInboxRiffle extends IconEffect with IconEffectEquality {
     final n = sheets.length;
     final tray = (n - holdTray).clamp(0, n);
     final reach = paint.strokeWidth;
+    final cover = _covers[geom] ??= _coversOf(sheets);
 
     for (var i = 0; i < n; i++) {
       final (dy, alpha) = _pose(i, tray, t);
       if (alpha <= 0) continue;
       final moving = sheets[i].bounds.shift(Offset(0, dy)).inflate(reach);
       canvas.save();
-      for (var j = i + 1; j < n; j++) {
+      for (final j in cover[i]) {
         final (fy, shown) = _pose(j, tray, t);
         if (shown <= 0) continue; // a sheet that has gone hides nothing
         if (!sheets[j].bounds.shift(Offset(0, fy)).overlaps(moving)) continue;
@@ -128,6 +129,39 @@ class IconInboxRiffle extends IconEffect with IconEffectEquality {
   (double, double) _returning(double local) {
     final e = IconicEase.arrive.transform(local.clamp(0.0, 1.0));
     return (rise * (1 - e), e);
+  }
+
+  /// For each piece of an icon, which of the nearer ones hide it as it passes
+  /// behind them.
+  ///
+  /// Not one it already lies over at rest. Whatever the two are, the icon shows
+  /// them together, and hiding either would take part of it away.
+  static final Expando<List<List<int>>> _covers = Expando<List<List<int>>>(
+    'IconInboxRiffle',
+  );
+
+  static List<List<int>> _coversOf(List<IconPiece> sheets) {
+    bool hides(IconPiece near, IconPiece far) {
+      if (!near.bounds.overlaps(far.bounds)) return true;
+      const probes = 32;
+      var over = 0;
+      for (final c in far.contours) {
+        final xy = c.curve.roughSample(probes);
+        for (var i = 0; i < probes; i++) {
+          if (near.outline.curve.encloses(xy[2 * i], xy[2 * i + 1])) over++;
+        }
+      }
+      // The end of a line may well rest on the edge of the tray.
+      return over <= 0.05 * probes * far.contours.length;
+    }
+
+    return <List<int>>[
+      for (var i = 0; i < sheets.length; i++)
+        <int>[
+          for (var j = i + 1; j < sheets.length; j++)
+            if (hides(sheets[j], sheets[i])) j,
+        ],
+    ];
   }
 
   /// For each piece, a mask of everything around its silhouette. Clipping to one

@@ -127,7 +127,8 @@ class IconicMorph extends StatefulWidget {
   /// [IconTheme] or the [DefaultTextStyle], whichever is closer.
   final Color? color;
 
-  /// Plays the morph from outside. Stopping returns to the icon it starts from.
+  /// Plays the morph from outside. Stopping plays it back to the icon it starts
+  /// from.
   final IconicAnimatedIconController? controller;
 
   /// Whether to morph as soon as both icons are ready. Otherwise the first one
@@ -149,6 +150,9 @@ class IconicMorph extends StatefulWidget {
 
   /// Holds the morph at this point, 0..1, instead of playing it: for a slider,
   /// a scroll position or a drag.
+  ///
+  /// Set back to null it carries on from there: to its end, or without
+  /// [autoplay] back to the icon it waits on.
   final double? scrub;
 
   /// Stroke width on a 24-unit box. Null takes the width each SVG was drawn
@@ -166,7 +170,8 @@ class IconicMorph extends StatefulWidget {
   final bool motionBlur;
 
   /// Called each time a play reaches its end, though not one that was stopped
-  /// or started over. Under reduced motion it is called straight away.
+  /// or started over. Under reduced motion it is called when the play would have
+  /// ended.
   final VoidCallback? onEnd;
 
   @override
@@ -177,13 +182,18 @@ class _IconicMorphState extends State<IconicMorph>
     with
         SingleTickerProviderStateMixin<IconicMorph>,
         IconRequests<IconicMorph>,
+        MotionPreference<IconicMorph>,
         IconPlayback<IconicMorph>,
         TwoWayPlayback<IconicMorph> {
   List<IconGeometry>? _icons;
+
+  /// The morph on screen and the plan it was made with. New ones wait for their
+  /// icons.
   MorphGeometry? _geometry;
+  late IconMorphPlan _plan = widget.plan;
 
   @override
-  Duration get clockDuration => widget.plan.duration * widget.timeScale;
+  Duration get clockDuration => _plan.duration * widget.timeScale;
   @override
   bool get playsAtOnce => widget.autoplay;
   @override
@@ -193,12 +203,14 @@ class _IconicMorphState extends State<IconicMorph>
   @override
   bool get isToggle => widget._isToggle;
   @override
-  bool get isScrubbed => widget.scrub != null;
-  @override
-  void ended() => widget.onEnd?.call();
+  double? get scrub => widget.scrub;
   @override
   IconicAnimatedIconController? remoteOf(IconicMorph widget) =>
       widget.controller;
+  @override
+  void ended() {
+    if (isSettled) widget.onEnd?.call();
+  }
 
   @override
   void initState() {
@@ -219,7 +231,14 @@ class _IconicMorphState extends State<IconicMorph>
 
   void _take(List<IconGeometry> icons) {
     _icons = icons;
-    _geometry = MorphGeometry.build(icons[0], icons[1], widget.plan);
+    _plan = widget.plan;
+    clock.duration = clockDuration;
+    try {
+      _geometry = MorphGeometry.build(icons[0], icons[1], _plan);
+    } on ArgumentError catch (error, stack) {
+      _geometry = null;
+      IconRequests.reportIcons(<String>[widget.from, widget.to], error, stack);
+    }
   }
 
   @override
@@ -230,9 +249,9 @@ class _IconicMorphState extends State<IconicMorph>
       reloadIcons();
       return;
     }
-    final icons = _icons;
-    if (icons == null) return;
-    if (old.plan != widget.plan) _take(icons);
+    if (!isSettled) return;
+    if (old.plan != widget.plan) _take(_icons!);
+    if (old.scrub != widget.scrub) scrubbed(old.scrub);
     if (old.reverse != widget.reverse) turnRound();
   }
 
@@ -257,7 +276,7 @@ class _IconicMorphState extends State<IconicMorph>
       label: widget.semanticLabel,
       painter: IconicMorphPainter(
         geom: geometry,
-        plan: widget.plan,
+        plan: _plan,
         color: color,
         reverse: mirrored,
         strokeWidth: widget.strokeWidth,
@@ -363,44 +382,60 @@ class IconicMorphPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final t = progress.value.clamp(0.0, 1.0);
-    final width = strokeWidth;
-    _pen.strokeWidth =
-        width ??
-        geom.from.strokeWidth +
-            (geom.to.strokeWidth - geom.from.strokeWidth) * t;
-
+    final box = geom.viewBox;
     canvas.save();
-    layOnBox(canvas, size, geom.viewBox);
-    _paintLeaving(canvas, t);
-    _paintTraveller(canvas, t, size.shortestSide / geom.viewBox);
-    _paintArriving(canvas, t);
+    layOnBox(canvas, size, box);
+    if (t <= 0 || t >= 1) {
+      // At either end it is simply that icon, drawn as that icon is.
+      final icon = t <= 0 ? geom.from : geom.to;
+      icon.paint(canvas, icon.pen(color, strokeWidth));
+    } else {
+      _pen.strokeWidth =
+          strokeWidth ??
+          geom.from.strokeWidth +
+              (geom.to.strokeWidth - geom.from.strokeWidth) * t;
+      final scale = size.shortestSide / box;
+      if (color.a < 1) {
+        drawAsOne(canvas, box, color, (solid) {
+          _pen.color = solid;
+          _paintFlight(canvas, t, scale);
+        });
+      } else {
+        _paintFlight(canvas, t, scale);
+      }
+    }
     if (debugTangents) _paintHeadings(canvas, t);
     canvas.restore();
+  }
+
+  void _paintFlight(Canvas canvas, double t, double scale) {
+    _paintLeaving(canvas, t);
+    _paintTraveller(canvas, t, scale);
+    _paintArriving(canvas, t);
   }
 
   // ── the line that travels ─────────────────────────────────────────────────
 
   void _paintTraveller(Canvas canvas, double t, double scale) {
     final source = geom.sourceHero, target = geom.targetHero;
-    // At either end it is simply a piece of that icon, drawn as that icon
-    // draws it: closed if it is a ring, filled if it is a shape.
-    if (t <= 0) return source.paint(canvas, _pen);
-    if (t >= 1) return target.paint(canvas, _pen);
-
-    // A shape has no line to send, so its fill drains to an outline, the
-    // outline flies, and the other end's fill floods in where it lands.
+    // A solid drains to an outline, the outline flies, and the other end's
+    // solid floods in where it lands. One with no line of its own to send draws
+    // it as it drains, and loses it again as it floods.
     final drained =
-        source.isFill ? MorphGeometry.smooth01(t / _drainedBy) : 1.0;
+        source.ink.fill ? MorphGeometry.smooth01(t / _drainedBy) : 1.0;
     final flooded =
-        target.isFill
+        target.ink.fill
             ? MorphGeometry.smooth01((t - _floodsFrom) / (1 - _floodsFrom))
             : 0.0;
     if (drained < 1) source.paint(canvas, _pen, alpha: 1 - drained);
     if (flooded > 0) target.paint(canvas, _pen, alpha: flooded);
 
     double weightOf(IconPiece p) => p.isFill ? 1 : p.ink.weight;
-    final weight = weightOf(source) + (weightOf(target) - weightOf(source)) * t;
-    final width = _pen.strokeWidth * weight * drained * (1 - flooded);
+    var width =
+        _pen.strokeWidth *
+        (weightOf(source) + (weightOf(target) - weightOf(source)) * t);
+    if (source.isFill) width *= drained;
+    if (target.isFill) width *= 1 - flooded;
     if (width < 0.05) return;
 
     if (motionBlur) {
@@ -497,13 +532,8 @@ class IconicMorphPainter extends CustomPainter {
     for (var i = 0; i < n; i++) {
       final piece = pieces[i];
       final start = plan.flipStart + step * i;
-      final span = 1 - start;
-      final local = span <= 0 ? 1.0 : ((t - start) / span).clamp(0.0, 1.0);
-      if (local <= 0) continue;
-      if (local >= 1) {
-        piece.paint(canvas, _pen);
-        continue;
-      }
+      if (t <= start) continue;
+      final local = (t - start) / (1 - start);
       final e = Curves.easeOutCubic.transform(local);
       switch (plan.assemble) {
         case MorphAssemble.trim:

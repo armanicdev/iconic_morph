@@ -312,6 +312,37 @@ void main() {
       }
     });
 
+    testWidgets('and shows no dot before it does', (tester) async {
+      // From a line to a solid with two slots in it. The line is still at its
+      // full weight, and slots not yet open must not be drawn in it.
+      final bar = lines('M4 12h16');
+      final slotted = solid('M2 2h20v20H2ZM8 8h8v2H8ZM8 14h8v2H8Z');
+      final before = (await inkOf(tester, still(bar))).amount;
+      final first = (await inkOf(tester, shape(bar, slotted, 0.001))).amount;
+      expect(first / before, closeTo(1, 0.03));
+    });
+
+    testWidgets('of several outlines stay solid where they overlap', (
+      tester,
+    ) async {
+      for (final rule in ['nonzero', 'evenodd']) {
+        final discs = IconGeometry.parse(
+          '<svg viewBox="0 0 24 24"><path fill="red" fill-rule="$rule" '
+          'd="M9 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10ZM15 7a5 5 0 1 0 0 10a5 5 0 1 0 '
+          '0-10Z"/></svg>',
+        );
+        final whole = await inkOf(tester, still(discs));
+        final to = icons['heartSolid']!;
+        for (final painter in [
+          shape(discs, to, 0.001),
+          shape(to, discs, 0.999),
+        ]) {
+          final ink = await inkOf(tester, painter);
+          expect(ink.differenceFrom(whole), lessThan(0.02), reason: rule);
+        }
+      }
+    });
+
     testWidgets('one with no counterpart grows out of its own middle', (
       tester,
     ) async {
@@ -327,6 +358,22 @@ void main() {
       expect(back.at(72, 72), greaterThan(0.3));
       expect(back.at(61, 61), 0);
     });
+  });
+
+  testWidgets('icons that differ in nothing but the pen still change', (
+    tester,
+  ) async {
+    IconGeometry chevron(String cap, String join) => IconGeometry.parse(
+      '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="red" '
+      'stroke-width="4" stroke-linecap="$cap" stroke-linejoin="$join"/></svg>',
+    );
+    final soft = chevron('round', 'round'), sharp = chevron('square', 'miter');
+    final g = ShapeMorphGeometry.build(soft, sharp, const ShapeMorphSpec());
+    expect(g.still, isEmpty);
+    for (final (t, icon) in [(0.0, soft), (1.0, sharp)]) {
+      final ink = await inkOf(tester, shape(soft, sharp, t));
+      expect(ink.differenceFrom(await inkOf(tester, still(icon))), 0);
+    }
   });
 
   test('every setting counts when specs are compared', () {
@@ -470,6 +517,51 @@ void main() {
       final open = await inkOf(tester, shape(ring, arc, 0.999));
       final done = await inkOf(tester, still(arc));
       expect(open.differenceFrom(done), lessThan(0.01));
+    });
+
+    testWidgets('sets off whole, wherever its rings were started', (
+      tester,
+    ) async {
+      // Lucide's eye and its crossed-out form. The pupil starts at three o'clock
+      // and keeps a stretch on either side of that.
+      final eye = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2" '
+        'stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 '
+        '1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 '
+        '0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>',
+      );
+      final off = lines(
+        'M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 '
+        '10.8 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242M17.479 17.499a'
+        '10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-'
+        '5.143M2 2l20 20',
+      );
+      final g = ShapeMorphGeometry.build(eye, off, const ShapeMorphSpec());
+      expect(g.gaps, hasLength(2));
+      final first = await inkOf(tester, shape(eye, off, 0.001));
+      final last = await inkOf(tester, shape(eye, off, 0.999));
+      final from = await inkOf(tester, still(eye));
+      final to = await inkOf(tester, still(off));
+      expect(first.differenceFrom(from), lessThan(0.02));
+      expect(last.differenceFrom(to), lessThan(0.06));
+    });
+
+    testWidgets('may keep a line right up to its end', (tester) async {
+      // Tabler's trophy. What is left of its rim ends where the rim does, and by
+      // the last decimal a hair beyond.
+      final cup = lines('M7 4l10 0M17 4v8a5 5 0 0 1 -10 0v-8');
+      final left = lines(
+        'M8 4h9M17 4v8c0 .31 -.028 .612 -.082 .905m-1.384 2.632a5 5 0 0 1 -8.534 '
+        '-3.537v-5',
+      );
+      final g = ShapeMorphGeometry.build(cup, left, const ShapeMorphSpec());
+      expect(g.gaps, hasLength(2));
+      for (final (a, b) in [(cup, left), (left, cup)]) {
+        for (var i = 0; i <= 20; i++) {
+          await inkOf(tester, shape(a, b, i / 20));
+          expect(tester.takeException(), isNull);
+        }
+      }
     });
 
     test('a line that merely crosses another is not a part of it', () {

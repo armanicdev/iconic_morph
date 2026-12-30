@@ -98,6 +98,10 @@ int bake(List<String> args, {StringSink? out, StringSink? err}) {
     } on FormatException catch (e) {
       err.writeln('bake: $name: $e');
       broken++;
+    } on FileSystemException catch (e) {
+      // Not text, or not ours to read.
+      err.writeln('bake: $name: ${e.message}');
+      broken++;
     }
   }
 

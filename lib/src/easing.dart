@@ -7,8 +7,8 @@ import 'dart:math' as math;
 import 'package:flutter/animation.dart';
 import 'package:flutter/foundation.dart' show immutable;
 
-/// Four ways to move, named for how they feel. Every animation in the package
-/// defaults to one of them, and takes any [Curve] in its place.
+/// Four ways to move, named for how they feel. The package's own motion is built
+/// on them, and wherever it has a curve to set, any other [Curve] will do.
 abstract final class IconicEase {
   /// Speeds up, slows down, evenly. Calm: for a change nobody asked for just
   /// now.

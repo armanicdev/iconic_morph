@@ -78,6 +78,16 @@ void main() {
     expect(File('${folder.path}/out/icons.json').existsSync(), isFalse);
   });
 
+  test('so does a file that is not text', () {
+    File('${folder.path}/icons/photo.svg').writeAsBytesSync([0xFF, 0xD8, 0xFF]);
+    final (code, _, err) = run([
+      '${folder.path}/icons',
+      '${folder.path}/out/icons.json',
+    ]);
+    expect(code, 65);
+    expect(err, contains('photo.svg'));
+  });
+
   test('an icon that draws nothing is worth a word', () {
     File('${folder.path}/icons/empty.svg').writeAsStringSync('<svg/>');
     final (code, _, err) = run([

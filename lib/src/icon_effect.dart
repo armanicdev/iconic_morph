@@ -1,12 +1,15 @@
 /// @docImport 'animated_icon.dart';
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'icon_canvas.dart';
 import 'icon_contour.dart';
 import 'icon_geometry.dart';
+import 'ink.dart';
 
 /// The stroke width most icon sets are drawn at: 2 on a 24-unit box.
 ///
@@ -46,9 +49,12 @@ abstract class IconEffect {
   /// Whether a looping effect runs forward and back rather than starting over.
   bool get autoReverse => false;
 
-  /// The progress that shows the settled icon: before the first play, when
-  /// autoplay is off, and under reduced motion. 1 for a draw-on, which rests
-  /// complete; 0 for a spin, which rests facing forward.
+  /// The progress at which the icon simply looks like itself: 1 for a draw-on,
+  /// which rests complete, and 0 for a spin, which rests facing forward.
+  ///
+  /// It is where the icon waits to be played, where it returns when it is
+  /// stopped, and where a loop sets off from and stays under reduced motion. A
+  /// play that has run its course ends at 1, whatever this is.
   double get restValue => 0;
 
   /// The progress from which a cycle holds still until the next one begins, or
@@ -170,19 +176,24 @@ class IconEffectPainter extends CustomPainter {
 
   // The painter outlives the frames it paints, so the pen is made once.
   late final Paint _pen = geom.pen(color, strokeWidth);
+  late final bool _asOne =
+      color.a < 1 &&
+      // An effect may go over the edge of a solid with a line.
+      (geom.showsThrough || geom.pieces.any((p) => p.ink.fill));
 
   @override
   void paint(Canvas canvas, Size size) {
     final box = geom.viewBox;
+    final t = progress.value.clamp(0.0, 1.0);
     canvas.save();
     layOnBox(canvas, size, box);
-    effect.paint(
-      canvas,
-      Size.square(box),
-      geom,
-      progress.value.clamp(0.0, 1.0),
-      _pen,
-    );
+    if (_asOne) {
+      drawAsOne(canvas, box, color, (solid) {
+        effect.paint(canvas, Size.square(box), geom, t, _pen..color = solid);
+      });
+    } else {
+      effect.paint(canvas, Size.square(box), geom, t, _pen);
+    }
     canvas.restore();
   }
 
@@ -235,8 +246,9 @@ class IconStep {
 /// ], duration: Duration(milliseconds: 1400))
 /// ```
 ///
-/// Steps whose windows overlap cross-fade through the overlap. A finished step
-/// hands over to the next, and the last one holds its final frame.
+/// Steps are given in the order they start. Two whose windows overlap cross-fade
+/// through the overlap. A finished step hands over to the next, and the last one
+/// holds its final frame.
 class IconSequence extends IconEffect with IconEffectEquality {
   /// Plays [steps] over [duration].
   const IconSequence(
@@ -285,12 +297,29 @@ class IconSequence extends IconEffect with IconEffectEquality {
     for (var i = 0; i < steps.length; i++) {
       if (t >= steps[i].start) latest = i;
     }
+    final ink = paint.color;
     for (var i = 0; i < steps.length; i++) {
       final step = steps[i];
       if (t < step.start || (t >= step.end && i != latest)) continue;
       final span = step.end - step.start;
       final local = span <= 0 ? 1.0 : (t - step.start) / span;
+      // The two sides of a cross-fade add up to about one icon's worth of ink
+      // all the way through.
+      var share = 1.0;
+      if (i > 0) share *= math.sin(_through(steps[i - 1], step, t));
+      if (i < latest) share *= math.cos(_through(step, steps[i + 1], t));
+      if (share < 1) paint.color = ink.withValues(alpha: ink.a * share);
       step.effect.paint(canvas, size, geom, local.clamp(0.0, 1.0), paint);
+      paint.color = ink;
     }
+  }
+
+  /// How far [t] is through the overlap of two steps, as an angle from 0 to a
+  /// quarter turn.
+  static double _through(IconStep one, IconStep next, double t) {
+    final overlap = one.end - next.start;
+    return overlap <= 0
+        ? math.pi / 2
+        : ((t - next.start) / overlap).clamp(0.0, 1.0) * math.pi / 2;
   }
 }

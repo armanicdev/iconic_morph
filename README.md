@@ -171,8 +171,8 @@ altogether, set `IconGeometry.resolver`.
 
 ## Feel
 
-Every animation moves on one of four curves, named for how they feel. Each takes
-any `Curve` of yours instead.
+Motion here is built on four curves, named for how they feel. Wherever there is a
+`curve` to set, any `Curve` of yours will do.
 
 | Curve | How it moves | What for |
 | --- | --- | --- |
@@ -201,7 +201,7 @@ dot, so anything that draws itself on or off fades while it is still a line.
 `StrokeTaper` has the timing, for effects of your own.
 
 When the system asks for reduced motion, every widget here shows where the motion
-would have ended.
+would have ended, and says that it has when it would have.
 
 ## An effect of your own
 

@@ -66,6 +66,7 @@ class IconDetailSpin extends IconEffect with IconEffectEquality {
     double t,
     Paint paint,
   ) {
+    if (t <= 0 || t >= 1) return geom.paint(canvas, paint);
     final chosen = accentIndices;
     // An icon of a single piece has no detail to spare: it just turns.
     final shortest =

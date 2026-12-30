@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import '../icon_animation_profile.dart';
 import '../icon_canvas.dart';
 import '../icon_effect.dart';
+import '../playback.dart';
 import 'morph_hero.dart';
 import 'morph_plan.dart';
 
@@ -80,7 +82,14 @@ class IconicMorphSequence extends StatefulWidget {
   State<IconicMorphSequence> createState() => _IconicMorphSequenceState();
 }
 
-class _IconicMorphSequenceState extends State<IconicMorphSequence> {
+class _IconicMorphSequenceState extends State<IconicMorphSequence>
+    with IconRequests<IconicMorphSequence> {
+  /// A copy, so that a list changed in place is noticed too.
+  late List<String> _icons = List<String>.of(widget.icons);
+
+  /// Icons that would not load, to be passed over from then on.
+  final Set<String> _broken = <String>{};
+
   int _index = 0;
   bool _resting = false;
   Timer? _dwell;
@@ -88,34 +97,78 @@ class _IconicMorphSequenceState extends State<IconicMorphSequence> {
   @override
   void didUpdateWidget(IconicMorphSequence old) {
     super.didUpdateWidget(old);
-    if (!listEquals(old.icons, widget.icons)) {
+    final changed = !listEquals(_icons, widget.icons);
+    if (changed) {
       // Stay on the icon that is showing if the new list still has it.
-      final kept =
-          _index < old.icons.length
-              ? widget.icons.indexOf(old.icons[_index])
-              : -1;
-      if (kept < 0) _resting = false; // the hero is about to go somewhere
-      _index = kept < 0 ? 0 : kept;
+      final kept = _icons.isEmpty ? -1 : widget.icons.indexOf(_icons[_index]);
+      _icons = List<String>.of(widget.icons);
+      _index = math.max(kept, 0);
+      if (kept < 0) {
+        // The hero is off to the first of the new ones, and will say when it is
+        // there.
+        _resting = false;
+        _hold();
+      }
     }
-    // Whatever changed may have been what was holding it, or moving it on.
-    if (_resting) _schedule();
+    // A rebuild that changes nothing must not start the wait over.
+    if (_resting &&
+        (changed ||
+            old.dwell != widget.dwell ||
+            old.loop != widget.loop ||
+            old.autoplay != widget.autoplay)) {
+      _schedule();
+    }
   }
+
+  @override
+  void reloadIcons() => _broken.clear();
 
   void _onSettled() {
     _resting = true;
     _schedule();
   }
 
-  void _schedule() {
+  void _hold() {
     _dwell?.cancel();
-    if (!widget.autoplay || widget.icons.length < 2) return;
-    if (!widget.loop && _index >= widget.icons.length - 1) return;
-    _dwell = Timer(widget.dwell, () {
-      setState(() {
-        _resting = false;
-        _index = (_index + 1) % widget.icons.length;
-      });
-    });
+    dropRequest();
+  }
+
+  void _schedule() {
+    _hold();
+    if (widget.autoplay && _icons.length > 1) {
+      _dwell = Timer(widget.dwell, () => _advance(_index));
+    }
+  }
+
+  /// Moves to the icon that follows the one at [index], once it is there to be
+  /// shown. One that cannot be is reported, and the one after it is next.
+  void _advance(int index) {
+    var next = index;
+    do {
+      if (++next == _icons.length) {
+        if (!widget.loop) return;
+        next = 0;
+      }
+      if (next == _index) return; // all the way round, and nothing to show
+    } while (_broken.contains(_icons[next]));
+
+    final ready = requestIcons(
+      <String>[_icons[next]],
+      (_) => _moveTo(next),
+      whenBroken: () {
+        _broken.add(_icons[next]);
+        _advance(next);
+      },
+    );
+    if (ready != null) _moveTo(next);
+  }
+
+  void _moveTo(int next) {
+    final same = _icons[next] == _icons[_index];
+    setState(() => _index = next);
+    // Given the same icon again, the hero has nowhere to go and nothing to say.
+    _resting = same;
+    if (same) _schedule();
   }
 
   @override
@@ -126,10 +179,10 @@ class _IconicMorphSequenceState extends State<IconicMorphSequence> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.icons.isEmpty) {
+    if (_icons.isEmpty) {
       return SizedBox.square(dimension: widget.size ?? ambientSize(context));
     }
-    final icon = widget.icons[_index];
+    final icon = _icons[_index];
     return IconicMorphHero(
       icon,
       size: widget.size,

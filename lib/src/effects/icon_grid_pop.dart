@@ -59,6 +59,7 @@ class IconGridPop extends IconEffect with IconEffectEquality {
     double t,
     Paint paint,
   ) {
+    if (t <= 0 || t >= 1) return geom.paint(canvas, paint);
     final grid = _grids[geom] ??= _Grid(geom);
     if (grid.circle != null) {
       _swell(canvas, grid.circle!, _hump(t, 0, 0.42), paint);

@@ -122,10 +122,15 @@ class IconPiece {
   /// Total arc length of [contours].
   late final double length = contours.fold(0, (sum, c) => sum + c.length);
 
-  /// The longest line, which for a filled figure is its outer edge.
-  late final IconContour outline = contours.reduce(
-    (a, b) => b.length > a.length ? b : a,
-  );
+  /// The one line of a stroke, or the outer edge of a filled figure: whichever of
+  /// its contours goes round the most.
+  late final IconContour outline =
+      contours.length == 1
+          ? contours.single
+          : contours.reduce((a, b) {
+            final area = a.curve.doubleArea.abs();
+            return b.curve.doubleArea.abs() > area ? b : a;
+          });
 
   /// The balance point the piece turns and scales about.
   Offset get centroid => outline.centroid;
@@ -166,9 +171,10 @@ class IconPiece {
   /// its length: a pen part way through drawing it, or lifting off it.
   ///
   /// A line simply shows that stretch. A filled figure has no line to show, so
-  /// the pen traces its outline and the interior floods in behind it as the
-  /// trace completes. By the time the whole of it is covered the tracing line
-  /// has thinned away and what is left is exactly [paint].
+  /// the pen traces its outline, from the start if [from] is 0 and from the end
+  /// otherwise, and the interior floods in behind it as the trace completes. By
+  /// the time the whole of it is covered the tracing line has thinned away and
+  /// what is left is exactly [paint].
   ///
   /// [weight] scales the line's width.
   void paintRange(

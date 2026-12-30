@@ -70,11 +70,9 @@ class IconLockEngage extends IconEffect with IconEffectEquality {
     canvas.translate(cx, cy + dy);
     canvas.scale(scale);
     canvas.translate(-cx, -cy);
+    geom.paintWithout(canvas, paint, _isKeyhole);
     for (final piece in geom.pieces) {
-      if (!_isKeyhole(piece)) {
-        piece.paint(canvas, paint);
-        continue;
-      }
+      if (!_isKeyhole(piece)) continue;
       final c = piece.centroid;
       canvas.save();
       canvas.translate(c.dx, c.dy);

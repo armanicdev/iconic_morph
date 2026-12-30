@@ -10,7 +10,6 @@ import '../icon_controller.dart';
 import '../icon_effect.dart';
 import '../icon_geometry.dart';
 import '../icon_image.dart';
-import '../motion.dart';
 import '../playback.dart';
 import 'icon_morph.dart';
 import 'morph_geometry.dart';
@@ -93,13 +92,15 @@ class IconicMorphHero extends StatefulWidget {
 
   /// Called each time the hero comes to rest on [icon]: after its first
   /// appearance, and after each morph. Not for an icon it only passed through.
+  /// Under reduced motion it is called when the motion would have ended.
   final VoidCallback? onSettled;
 
   /// Played on the resting icon when [actionController] says so, without
   /// changing it: a lock that engages, say.
   final IconEffect? actionEffect;
 
-  /// Plays [actionEffect].
+  /// Plays and stops [actionEffect]. Asked to play while the hero is busy making
+  /// its entrance or a morph, it does so as soon as it comes to rest.
   final IconicAnimatedIconController? actionController;
 
   /// Replaces the resting icon with a widget of your own. A morph still lands
@@ -129,46 +130,82 @@ final class _Trip {
   double get end => back ? 0 : 1;
 }
 
+/// What a hero is doing.
+enum _Phase {
+  /// Waiting for its first icon.
+  waiting,
+
+  /// Making its entrance.
+  intro,
+
+  /// Still, or idling.
+  resting,
+
+  /// Reacting to its controller.
+  action,
+
+  /// Bringing whatever it was doing to a close, to do something else.
+  leaving,
+
+  /// On its way to another icon.
+  flying,
+}
+
 class _IconicMorphHeroState extends State<IconicMorphHero>
     with
         SingleTickerProviderStateMixin<IconicMorphHero>,
-        IconRequests<IconicMorphHero> {
+        IconRequests<IconicMorphHero>,
+        MotionPreference<IconicMorphHero> {
   late final AnimationController _clock;
   late final EffectPlayer _player;
-  bool _reduced = false;
+
+  _Phase _phase = _Phase.waiting;
 
   /// The icon at rest, or the one a morph set off from. Null until the first
   /// has loaded.
   IconGeometry? _geometry;
-  late String _shown;
+  late String _shown = widget.icon;
 
-  /// The morph under way, if there is one.
+  /// The effect playing on it, if there is one.
+  IconEffect? _effect;
+
+  /// The morph under way, while [_Phase.flying].
   _Trip? _trip;
 
-  /// The effect playing on the icon, and whether it is one that must end before
-  /// the icon counts as resting.
-  IconEffect? _effect;
-  bool _busy = false;
+  /// Whether the action was asked for at a moment it could not be played.
+  bool _called = false;
+
+  /// Runs out when a motion that reduced motion skipped would have ended.
+  Timer? _skipped;
 
   @override
   void initState() {
     super.initState();
-    _clock = AnimationController(vsync: this);
+    _clock = iconClock(this);
     _player = EffectPlayer(_clock);
-    _shown = widget.icon;
-    widget.actionController?.addListener(_onAction);
+    widget.actionController?.addListener(_onRemote);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final was = _reduced;
-    _reduced = IconMotion.reduced(context);
-    if (_geometry == null) {
-      reloadIcons();
-    } else if (was != _reduced) {
-      final trip = _trip;
-      trip != null && _reduced ? _land(trip) : _rest(signal: false);
+    if (_phase == _Phase.waiting) reloadIcons();
+  }
+
+  @override
+  void motionPreferenceChanged() {
+    switch (_phase) {
+      case _Phase.waiting:
+        break;
+      case _Phase.resting:
+        _rest();
+      case _Phase.intro || _Phase.action:
+        // What was cut short counts as over, for whoever waits for it.
+        if (reducedMotion) _rest(signal: _phase == _Phase.intro);
+      case _Phase.leaving:
+        if (reducedMotion) _go();
+      case _Phase.flying:
+        if (reducedMotion) _land();
     }
   }
 
@@ -180,12 +217,11 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
       final first = _geometry == null;
       _geometry = geometry;
       _shown = icon;
+      if (!first) return _rest();
       final intro = widget.intro;
-      if (first && intro != null && !_reduced) {
-        _act(intro, then: () => _rest(signal: true));
-      } else {
-        _rest(signal: first);
-      }
+      if (intro == null) return _rest(signal: true);
+      if (reducedMotion) return _rest(signal: true, after: intro.duration);
+      _perform(intro, _Phase.intro, then: () => _rest(signal: true));
     }
 
     final ready = requestIcons(<String>[icon], (loaded) => show(loaded.single));
@@ -196,115 +232,179 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
   void didUpdateWidget(IconicMorphHero old) {
     super.didUpdateWidget(old);
     if (old.actionController != widget.actionController) {
-      old.actionController?.removeListener(_onAction);
-      widget.actionController?.addListener(_onAction);
-    }
-    if (_geometry == null) {
-      if (old.icon != widget.icon) reloadIcons();
-      return;
+      old.actionController?.removeListener(_onRemote);
+      widget.actionController?.addListener(_onRemote);
     }
     if (old.icon != widget.icon) {
-      _trip == null ? _go() : _reroute(_trip!);
-    } else if (_trip == null && !_busy && _idle != _effect) {
-      _rest(signal: false);
+      switch (_phase) {
+        case _Phase.waiting:
+          reloadIcons();
+        case _Phase.flying:
+          _reroute(_trip!);
+        case _:
+          _go();
+      }
+    } else if (_phase == _Phase.resting && _idle != _effect) {
+      _leave(then: _rest);
     }
   }
 
+  /// What the icon shown should be doing at rest. Nothing, where a widget of the
+  /// user's own hides it.
   IconEffect? get _idle =>
-      _reduced ? null : widget.idleBuilder?.call(_shown) ?? widget.idle;
+      reducedMotion || widget.restBuilder?.call(_shown) != null
+          ? null
+          : widget.idleBuilder?.call(_shown) ?? widget.idle;
 
-  /// Comes to rest on the icon shown.
-  void _rest({required bool signal}) {
+  // ── at rest ───────────────────────────────────────────────────────────────
+
+  /// Comes to rest on the icon shown. With [signal] whoever is waiting for that
+  /// is told, once the time [after] has gone by, unless another icon has been
+  /// asked for meanwhile.
+  void _rest({bool signal = false, Duration after = Duration.zero}) {
     setState(() {
+      _phase = _Phase.resting;
       _trip = null;
-      _busy = false;
       _effect = _idle;
     });
     final effect = _effect;
     effect == null ? _player.cancel() : _player.play(effect);
-    if (!signal) return;
+    if (widget.icon != _shown) return;
+    if (signal) _signal(after);
+    if (_called) _act();
+  }
+
+  void _signal(Duration after) {
+    _skipped?.cancel();
+    _skipped = null;
+    void tell() => widget.onSettled?.call();
+    if (after > Duration.zero) {
+      _skipped = Timer(after, tell);
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Told after the frame, so the listener is free to rebuild its parent.
-      if (mounted) widget.onSettled?.call();
+      if (mounted) tell();
     });
   }
 
   /// Plays [effect] once on the icon shown, and [then] whatever follows.
-  void _act(IconEffect effect, {required VoidCallback then}) {
+  void _perform(IconEffect effect, _Phase phase, {required VoidCallback then}) {
     setState(() {
+      _phase = phase;
       _effect = effect;
-      _busy = true;
     });
-    if (effect.loops) {
-      // Never ends by itself; give it the one cycle it was asked for.
-      _clock.duration = effect.duration;
-      unawaited(_clock.forward(from: 0).then<void>((_) => then()));
-    } else {
-      _player.play(effect, onEnd: then);
+    _player.play(effect, once: true, onEnd: then);
+  }
+
+  /// Brings whatever the icon is doing to a close, and [then] goes on.
+  void _leave({required VoidCallback then}) {
+    final effect = _effect;
+    if (effect == null) return then();
+    _phase = _Phase.leaving;
+    _player.windDown(effect, then);
+  }
+
+  // ── reacting ──────────────────────────────────────────────────────────────
+
+  void _onRemote() {
+    if (!mounted) return;
+    _called = !widget.actionController!.stopRequested;
+    switch (_phase) {
+      case _Phase.resting || _Phase.action when _called:
+        _act();
+      case _Phase.action || _Phase.leaving
+          when !_called && widget.icon == _shown:
+        _leave(then: _rest);
+      case _:
+        break; // It will be seen to when the hero comes to rest.
     }
   }
 
-  void _onAction() {
+  void _act() {
     final action = widget.actionEffect;
-    if (!mounted ||
-        action == null ||
-        _reduced ||
-        _busy ||
-        _trip != null ||
-        _geometry == null ||
-        widget.actionController!.stopRequested) {
+    if (action == null || reducedMotion) {
+      _called = false;
       return;
     }
-    // Not an arrival, so nobody waiting for one is told.
-    _act(action, then: () => _rest(signal: false));
+    void perform() {
+      _called = false;
+      // Not an arrival, so nobody waiting for one is told when it is over.
+      _perform(action, _Phase.action, then: _rest);
+    }
+
+    _phase == _Phase.action ? perform() : _leave(then: perform);
   }
+
+  // ── going somewhere ───────────────────────────────────────────────────────
 
   /// Sets off for [IconicMorphHero.icon].
   void _go() {
+    _skipped?.cancel();
     final icon = widget.icon;
-    final plan = widget.plan;
-    final back = widget.reverse;
-    if (icon == _shown) return; // changed back before the other had loaded
-    void leave(IconGeometry geometry) {
-      if (icon != widget.icon) return;
-      if (_reduced) {
-        _geometry = geometry;
-        _shown = icon;
-        return _rest(signal: true);
-      }
-      final here = _geometry!;
-      final trip = _Trip(
+    if (icon == _shown) {
+      dropRequest(); // changed back before it had left
+    } else {
+      final ready = requestIcons(<String>[
         icon,
-        geometry,
-        back
-            ? MorphGeometry.build(geometry, here, plan)
-            : MorphGeometry.build(here, geometry, plan),
-        plan,
-        back: back,
-      );
-      _player.cancel();
-      setState(() {
-        _trip = trip;
-        _busy = false;
-        _effect = null;
-      });
-      _clock.duration = plan.duration;
-      final play = back ? _clock.reverse(from: 1) : _clock.forward(from: 0);
-      unawaited(play.then<void>((_) => _land(trip)));
+      ], (loaded) => _goTo(icon, loaded.single));
+      if (ready != null) return _goTo(icon, ready.single);
     }
-
     // The icon on screen carries on as it was until the next one is ready.
-    final ready = requestIcons(<String>[
-      icon,
-    ], (loaded) => leave(loaded.single));
-    if (ready != null) leave(ready.single);
+    if (_phase == _Phase.leaving) _leave(then: _rest);
   }
 
-  void _land(_Trip trip) {
+  void _goTo(String icon, IconGeometry geometry) {
+    final plan = widget.plan;
+    final back = widget.reverse;
+    void appear({Duration after = Duration.zero}) {
+      _geometry = geometry;
+      _shown = icon;
+      _rest(signal: true, after: after);
+    }
+
+    if (reducedMotion) return appear(after: plan.duration);
+    final here = _geometry!;
+    final MorphGeometry route;
+    try {
+      route =
+          back
+              ? MorphGeometry.build(geometry, here, plan)
+              : MorphGeometry.build(here, geometry, plan);
+    } on ArgumentError catch (error, stack) {
+      IconRequests.reportIcons(<String>[_shown, icon], error, stack);
+      return appear();
+    }
+    final trip = _Trip(icon, geometry, route, plan, back: back);
+    _leave(
+      then: () {
+        _player.cancel();
+        setState(() {
+          _phase = _Phase.flying;
+          _trip = trip;
+          _effect = null;
+        });
+        _clock
+          ..duration = plan.duration
+          ..value = trip.start;
+        _fly(back ? _clock.reverse() : _clock.forward(), _land);
+      },
+    );
+  }
+
+  void _fly(TickerFuture flight, VoidCallback then) =>
+      unawaited(flight.then<void>((_) => then()));
+
+  void _land() {
+    final trip = _trip!;
     _geometry = trip.geometry;
     _shown = trip.icon;
-    _trip = null;
-    widget.icon == _shown ? _rest(signal: true) : _go();
+    _arrive();
+  }
+
+  void _arrive() {
+    _rest(signal: true);
+    if (widget.icon != _shown) _go();
   }
 
   /// The icon changed in mid-air. Back where it came from, or on again after
@@ -315,22 +415,20 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
     final back =
         widget.icon == _shown || (widget.icon != trip.icon && barelyLeft);
     final target = back ? trip.start : trip.end;
-    final play = _clock.animateTo(
-      target,
-      duration: trip.plan.duration * (_clock.value - target).abs(),
-      curve: Curves.easeOut,
+    _fly(
+      _clock.animateTo(
+        target,
+        duration: trip.plan.duration * (_clock.value - target).abs(),
+        curve: Curves.easeOut,
+      ),
+      back ? _arrive : _land,
     );
-    unawaited(play.then<void>((_) => back ? _return() : _land(trip)));
-  }
-
-  void _return() {
-    _trip = null;
-    widget.icon == _shown ? _rest(signal: true) : _go();
   }
 
   @override
   void dispose() {
-    widget.actionController?.removeListener(_onAction);
+    widget.actionController?.removeListener(_onRemote);
+    _skipped?.cancel();
     _player.cancel();
     _clock.dispose();
     super.dispose();
@@ -341,7 +439,7 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
     final geometry = _geometry;
     final trip = _trip;
     final effect = _effect;
-    if (geometry != null && trip == null && !_busy) {
+    if (_phase == _Phase.resting) {
       final own = widget.restBuilder?.call(_shown);
       if (own != null) return own;
     }

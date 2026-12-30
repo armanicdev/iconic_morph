@@ -30,6 +30,24 @@ const Map<String, IconEffect> effects = <String, IconEffect>{
   'heartbeat': IconWeightPulse.heartbeat(),
 };
 
+/// Paints the icon and nothing else.
+class _Plain extends IconEffect with IconEffectEquality {
+  const _Plain();
+
+  @override
+  Duration get duration => const Duration(seconds: 1);
+  @override
+  List<Object?> get props => const <Object?>[];
+  @override
+  void paint(
+    Canvas canvas,
+    Size size,
+    IconGeometry geom,
+    double t,
+    Paint paint,
+  ) => geom.paint(canvas, paint);
+}
+
 void main() {
   final icons = <String, IconGeometry>{
     for (final e in Icons.all.entries) e.key: IconGeometry.parse(e.value),
@@ -37,7 +55,6 @@ void main() {
 
   testWidgets('every effect rests as the icon itself', (tester) async {
     for (final MapEntry(key: name, value: effect) in effects.entries) {
-      if (name == 'erase') continue; // rests with the icon gone, as it should
       for (final MapEntry(key: icon, value: geometry) in icons.entries) {
         final rest = await inkOf(
           tester,
@@ -49,6 +66,21 @@ void main() {
           lessThan(0.002),
           reason: '$name on $icon',
         );
+      }
+    }
+  });
+
+  testWidgets('no effect jumps as it sets off or arrives', (tester) async {
+    const soon = 1e-4;
+    for (final MapEntry(key: name, value: effect) in effects.entries) {
+      for (final MapEntry(key: icon, value: geometry) in icons.entries) {
+        final full = (await inkOf(tester, still(geometry))).amount;
+        for (final (a, b) in const [(0.0, soon), (1 - soon, 1.0)]) {
+          final x = await inkOf(tester, effectAt(effect, geometry, a));
+          final y = await inkOf(tester, effectAt(effect, geometry, b));
+          final change = x.differenceFrom(y) * math.max(x.amount, y.amount);
+          expect(change / full, lessThan(0.03), reason: '$name on $icon at $a');
+        }
       }
     }
   });
@@ -374,6 +406,24 @@ void main() {
     });
   });
 
+  group('IconLineShrink', () {
+    testWidgets('shortens a slanting line along its slant', (tester) async {
+      final slash = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24"><path fill="none" stroke="red" '
+        'stroke-linecap="round" d="M4 4 20 20"/></svg>',
+      );
+      final short = await inkOf(
+        tester,
+        effectAt(const IconLineShrink(span: 1), slash, 0.5),
+      );
+      expect(short.bounds.width, closeTo(short.bounds.height, 1));
+      // Ten shorter along the line is seven each way, on a line one unit wide.
+      final each = 16 - 10 / math.sqrt2 + 1;
+      expect(short.bounds.width / 4, closeTo(each, 0.5));
+      expect(short.bounds.center.dx, closeTo(48, 1));
+    });
+  });
+
   group('IconInboxRiffle', () {
     // A lid over a tray, as an inbox is drawn.
     final inbox = IconGeometry.parse(
@@ -402,6 +452,20 @@ void main() {
       expect(await top(0.85), greaterThan(rest));
       expect(await top(0.95), greaterThanOrEqualTo(rest));
       expect(await top(1), rest);
+    });
+
+    testWidgets('hides nothing the icon shows at rest', (tester) async {
+      // Papers drawn on the tray and not behind it.
+      final icon = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2">'
+        '<path d="M8 8h8M8 12h8"/><path d="M3 4h18v16H3Z"/></svg>',
+      );
+      final whole = await inkOf(tester, still(icon));
+      final first = await inkOf(
+        tester,
+        effectAt(const IconInboxRiffle(), icon, 1e-4),
+      );
+      expect(first.differenceFrom(whole), lessThan(0.01));
     });
 
     testWidgets('a sheet behind the tray does not show through it', (
@@ -482,6 +546,27 @@ void main() {
         effectAt(const IconSpin3D(), heart, 0.4),
       );
       expect(turning.differenceFrom(spin), lessThan(1e-6));
+    });
+
+    testWidgets('cross-fades steps that overlap', (tester) async {
+      final heart = icons['heart']!;
+      const both = IconSequence([
+        IconStep(_Plain(), start: 0, end: 0.6),
+        IconStep(_Plain(), start: 0.4, end: 1),
+      ], duration: Duration(seconds: 1));
+      final alone = (await inkOf(tester, still(heart))).amount;
+      // The same picture on either side: it holds steady all the way through.
+      for (var i = 0; i <= 20; i++) {
+        final ink = await inkOf(tester, effectAt(both, heart, i / 20));
+        expect(ink.amount / alone, closeTo(1, 0.1), reason: 'at ${i / 20}');
+      }
+      const next = IconSequence([
+        IconStep(_Plain(), start: 0, end: 0.6),
+        IconStep(IconTrimDraw(reversed: true), start: 0.4, end: 1),
+      ], duration: Duration(seconds: 1));
+      final before = await inkOf(tester, effectAt(next, heart, 0.3999));
+      final after = await inkOf(tester, effectAt(next, heart, 0.4001));
+      expect(after.differenceFrom(before), lessThan(0.01));
     });
 
     test('is equal to another with the same steps at the same times', () {

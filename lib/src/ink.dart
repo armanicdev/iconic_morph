@@ -80,6 +80,27 @@ final class Ink {
       Object.hash(fill, stroke, evenOdd, weight, opacity, cap, join);
 }
 
+/// Draws on a square of [box] units whatever [draw] does with an opaque version
+/// of [color], and fades that to [color] as a whole.
+///
+/// Drawn straight in translucent ink, lines would show through each other where
+/// they cross, and an outline through the shape it goes round.
+void drawAsOne(
+  Canvas canvas,
+  double box,
+  Color color,
+  void Function(Color solid) draw,
+) {
+  canvas.saveLayer(
+    // Room for whatever moves beyond the box, and no more: a layer costs by its
+    // area.
+    Rect.fromLTWH(0, 0, box, box).inflate(box / 2),
+    Paint()..color = Color.from(alpha: color.a, red: 0, green: 0, blue: 0),
+  );
+  draw(color.withValues(alpha: 1));
+  canvas.restore();
+}
+
 /// A blur of [sigma] on a canvas drawn at [scale] pixels to the unit, or null
 /// when it comes to less than half a pixel.
 ///

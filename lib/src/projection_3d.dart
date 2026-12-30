@@ -20,13 +20,14 @@ enum Spin3DAxis {
 /// stretched, about a centre.
 ///
 /// A flat glyph needs none of a 4×4 matrix's third dimension. The turn and the
-/// perspective divide collapse to five numbers, worked out once per frame.
+/// perspective divide collapse to six numbers, worked out once per frame.
 final class PlaneView {
   const PlaneView._(
     this._cx,
     this._cy,
     this._xx,
     this._xy,
+    this._yx,
     this._yy,
     this._wx,
     this._wy,
@@ -49,19 +50,31 @@ final class PlaneView {
       center.dy,
       cosY,
       sinX * sinY,
+      0,
       cosX,
       perspective * sinY,
       -perspective * sinX * cosY,
     );
   }
 
-  /// The plane scaled about [center] by [scaleX] and [scaleY]. Drawing through
-  /// this, rather than scaling the canvas, squeezes the shape and leaves the
-  /// line at its true weight.
-  factory PlaneView.scaled(Offset center, double scaleX, double scaleY) =>
-      PlaneView._(center.dx, center.dy, scaleX, 0, scaleY, 0, 0);
+  /// The plane stretched by [scale] about [center], along the unit vector [way]
+  /// and no other. Drawing through this, rather than scaling the canvas,
+  /// squeezes the shape and leaves the line at its true weight.
+  factory PlaneView.stretched(Offset center, Offset way, double scale) {
+    final k = scale - 1, x = way.dx, y = way.dy;
+    return PlaneView._(
+      center.dx,
+      center.dy,
+      1 + k * x * x,
+      k * x * y,
+      k * x * y,
+      1 + k * y * y,
+      0,
+      0,
+    );
+  }
 
-  final double _cx, _cy, _xx, _xy, _yy, _wx, _wy;
+  final double _cx, _cy, _xx, _xy, _yx, _yy, _wx, _wy;
 
   /// How far ([x], [y]) sits from the eye, 1 being the plane's own distance.
   /// Held above zero: a perspective strong enough to put part of a glyph
@@ -76,7 +89,8 @@ final class PlaneView {
       _cx + ((x - _cx) * _xx + (y - _cy) * _xy) / depth;
 
   /// Where ([x], [y]) lands down the view, given its [depth].
-  double y(double x, double y, double depth) => _cy + (y - _cy) * _yy / depth;
+  double y(double x, double y, double depth) =>
+      _cy + ((x - _cx) * _yx + (y - _cy) * _yy) / depth;
 }
 
 /// Projects an icon's lines through a turn in depth, to be stroked **after**

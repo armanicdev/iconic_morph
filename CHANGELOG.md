@@ -29,6 +29,9 @@ Most code compiles and runs as it is. What to look at:
   said. A negative `rise` drops them from above, as before.
 - **Broken path data throws a `FormatException`** that says where, not a
   `StateError`. An icon in a widget is reported the way a missing image is.
+- **Under reduced motion, `onSettled` comes when the morph would have ended**, not
+  at once. A flow that waits for it keeps its pace, and one that answers with the
+  next icon does not flash through them.
 - **Flutter 3.29 or newer.** The last release asked for Dart 3.10 and so, in
   effect, for Flutter 3.38.
 
@@ -86,24 +89,36 @@ Manifests baked by an earlier release still load, though a new bake carries more
   looks best, unless the plan says which.
 - `IconTrace` is one even comet where it was a string of beads, and dims the icon a
   little when there is no brighter colour for it to turn.
-- `IconLineShrink` shortens a line without thinning it.
+- `IconLineShrink` shortens a line along its own slant, and without thinning it.
 - Changing an `IconicMorphHero` again during a morph turns it round, or carries on
   from the nearer end. It used to jump.
+- A loop sets off from the pose the icon rests in, and is brought back to it before
+  the icon does anything else. Stopping an effect or a morph does the same. They
+  all used to snap.
 
 ### Fixed
 
+- **Reduce Motion on an iPhone or iPad was ignored.** iOS has a setting of its own
+  for it, which Flutter reports apart from Android's. It is heeded now, also when it
+  is switched while the app is open.
 - Two morphs in a row, or a slow asset, could leave an `IconicMorphHero` on the
   wrong icon, cut a morph short, or throw.
 - `play()` before an icon had loaded was lost.
 - Rebuilding a parent restarted an animation whose effect was not `const`.
 - Some plays from a controller ignored reduced motion.
 - `strokeWidth` was dropped while an icon loaded, and when a hero came to rest.
-- `IconicMorphSequence` did not notice `autoplay` or `loop` changing.
+- `IconicMorphSequence` did not notice `autoplay` or `loop` changing, and stopped
+  for good at the same icon twice in a row or one that would not load.
 - `IconicBlurSwap` popped when it was changed half way, and flickered on the web.
 - Closed outlines wrung through themselves in a shape morph, and icons from sets of
   different sizes came out at the wrong one.
 - The travelling line of a morph could swing out of the icon's box.
-- `IconDetailSpin` made an icon of a single part disappear.
+- Lines showed darker where they cross in a translucent colour, such as that of a
+  disabled button. It now fades the icon as a whole.
+- `IconDetailSpin` made an icon of a single part disappear, `IconInboxRiffle` hid
+  whatever is drawn over the tray, and `IconTrimDraw(reversed: true)` showed nothing
+  until it was played.
+- Overlapping steps of an `IconSequence` did not cross-fade.
 - Icons were cut off at the edges of their box, and sat to one side in a box that
   was not square.
 - Many widgets asking for one icon at once each parsed it.
@@ -124,6 +139,7 @@ on a 2.1 GHz Xeon. The effects left out cost about what they did.
 | `IconTrimDraw` | 3.4 | 1.7 |
 | `IconDetailSpin` | 7.4 | 2.6 |
 | `IconGridPop` | 7.2 | 3.9 |
+| `IconLineShrink` | 4.3 | 2.2 |
 | `IconBlink` | 2.3 | 1.0 |
 | `IconInboxRiffle` | 184 | 3.2 |
 | reading an SVG, once | 53 | 12 |

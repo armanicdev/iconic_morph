@@ -94,8 +94,9 @@ class IconGeometry {
   /// Whether the icon is a filled silhouette with no stroked line in it.
   final bool isFill;
 
-  /// The stroke width the SVG was drawn with, on the box of [viewBox]. 2 when
-  /// it named none.
+  /// The stroke width the SVG was drawn with, on the box of [viewBox]. Where it
+  /// names a stroke but no width that is 1, as SVG has it, and where it names
+  /// neither it is 2.
   final double strokeWidth;
 
   /// How the SVG ends its lines.
@@ -137,19 +138,49 @@ class IconGeometry {
         ..strokeJoin = strokeJoin;
 
   /// Paints the settled icon with [pen], faded to [alpha]: fills filled,
-  /// strokes stroked, each at its authored weight and opacity.
+  /// strokes stroked, each at its authored weight and opacity. A translucent
+  /// pen fades the icon as a whole.
   ///
   /// The pen is borrowed and handed back as it was.
   void paint(Canvas canvas, Paint pen, {double alpha = 1}) {
     final layers = _layers;
     if (layers == null) {
-      drawInk(canvas, path, pen, style: _style, alpha: alpha);
-    } else {
+      return drawInk(canvas, path, pen, style: _style, alpha: alpha);
+    }
+    final color = pen.color;
+    if (alpha <= 0 || color.a <= 0) return;
+    void paintLayers() {
       for (final layer in layers) {
-        layer.paint(canvas, pen, alpha);
+        layer.paint(canvas, pen);
       }
     }
+
+    if (color.a * alpha >= 1) return paintLayers();
+    if (!showsThrough) {
+      pen.color = color.withValues(alpha: color.a * alpha);
+      paintLayers();
+    } else {
+      drawAsOne(canvas, viewBox, color.withValues(alpha: color.a * alpha), (
+        solid,
+      ) {
+        pen.color = solid;
+        paintLayers();
+      });
+    }
+    pen.color = color;
   }
+
+  /// Whether translucent ink would show one part of the icon through another.
+  late final bool _showsThrough = () {
+    for (var i = 0; i < pieces.length; i++) {
+      if (pieces[i].ink.fill && pieces[i].ink.stroke) return true;
+      final reach = pieces[i].bounds.inflate(strokeWidth);
+      for (var j = i + 1; j < pieces.length; j++) {
+        if (reach.overlaps(pieces[j].bounds)) return true;
+      }
+    }
+    return false;
+  }();
 
   PaintingStyle get _style =>
       isFill ? PaintingStyle.fill : PaintingStyle.stroke;
@@ -232,8 +263,12 @@ class IconGeometry {
   /// one time. A failure is not remembered, so the next request tries again.
   static Future<IconGeometry> load(String icon, {double sampleStep = 0.6}) {
     final key = (icon, sampleStep);
-    final hit = peek(icon, sampleStep: sampleStep);
-    if (hit != null) return Future<IconGeometry>.value(hit);
+    try {
+      final hit = peek(icon, sampleStep: sampleStep);
+      if (hit != null) return Future<IconGeometry>.value(hit);
+    } on FormatException catch (error, stack) {
+      return Future<IconGeometry>.error(error, stack);
+    }
     final pending = _loading[key];
     if (pending != null) return pending;
 
@@ -282,7 +317,14 @@ class IconGeometry {
     }
     final asset = _manifestAsset;
     if (asset != null) {
-      final manifest = await (_manifest ??= _readManifest(asset));
+      final reading = _manifest ??= _readManifest(asset);
+      final Map<String, Object?> manifest;
+      try {
+        manifest = await reading;
+      } on Object {
+        if (identical(_manifest, reading)) _manifest = null;
+        rethrow;
+      }
       final entry = manifest[icon];
       if (entry != null) {
         if (entry is! Map<String, Object?>) {
@@ -348,6 +390,9 @@ class IconGeometry {
           contourAlong(curve, sampleStep: sampleStep),
       ];
       if (contours.isEmpty) continue;
+      if (contours.any((c) => !c.length.isFinite)) {
+        throw FormatException('An icon cannot be infinitely large', shape.data);
+      }
 
       final ink = Ink(
         fill: shape.fill,
@@ -504,8 +549,7 @@ final class _Shape {
     return path;
   }();
 
-  void paint(Canvas canvas, Paint pen, double alpha) =>
-      ink.paint(canvas, _path, pen, alpha: alpha);
+  void paint(Canvas canvas, Paint pen) => ink.paint(canvas, _path, pen);
 }
 
 /// The workings of an icon, for the rest of the package. Not exported.
@@ -539,6 +583,28 @@ extension GeometryInternals on IconGeometry {
     drawInk(canvas, shape, pen, style: PaintingStyle.stroke, alpha: alpha);
   }
 
+  /// Paints the settled icon without the pieces [skip] names, for the caller to
+  /// draw some other way.
+  void paintWithout(
+    Canvas canvas,
+    Paint pen,
+    bool Function(IconPiece piece) skip,
+  ) {
+    // Lines of a single ink go down in one draw.
+    final together = isPlainLines ? scratchPath() : null;
+    for (final piece in pieces) {
+      if (skip(piece)) continue;
+      if (together == null) {
+        piece.paint(canvas, pen);
+      } else {
+        piece.outline.curve.appendTo(together);
+      }
+    }
+    if (together != null) {
+      drawInk(canvas, together, pen, style: PaintingStyle.stroke);
+    }
+  }
+
   /// Paints the settled icon with its line heavier by [swell], a share of the
   /// pen's width. A silhouette swells by as much around its edge.
   void paintSwollen(Canvas canvas, Paint pen, double swell) {
@@ -561,6 +627,10 @@ extension GeometryInternals on IconGeometry {
       );
     }
   }
+
+  /// Whether translucent ink would show one part of the icon through another, so
+  /// that it had better be drawn as one; see [drawAsOne].
+  bool get showsThrough => _showsThrough;
 
   /// Whether every piece is a line of the icon's own single ink, so that any
   /// number of them can share one draw call.

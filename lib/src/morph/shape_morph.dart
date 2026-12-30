@@ -1,7 +1,6 @@
 /// @docImport 'icon_morph.dart';
 library;
 
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -130,57 +129,95 @@ class ShapeMorphSpec {
 
 /// A part of the first icon and the part of the second it becomes.
 class ShapeMorphPair {
-  ShapeMorphPair._(this.source, this.target, this._lines, this._samples);
+  ShapeMorphPair._(
+    this.source,
+    this.target,
+    this._samples,
+    this._lines, {
+    List<LineBlend> closing = const <LineBlend>[],
+    List<LineBlend> opening = const <LineBlend>[],
+    PathFillType rule = PathFillType.nonZero,
+  }) : _closing = closing,
+       _opening = opening,
+       _rule = rule;
 
   factory ShapeMorphPair._between(IconPiece a, IconPiece b, int samples) {
     if (!a.ink.fill && !b.ink.fill) {
-      return ShapeMorphPair._(a, b, <LineBlend>[
+      return ShapeMorphPair._(a, b, samples, <LineBlend>[
         LineBlend.between(a.outline.curve, b.outline.curve),
-      ], samples);
+      ]);
     }
-    // Shapes: edge to edge, then hole to hole. Which way each runs is what
-    // makes a hole a hole, so they are all set running the same way first and
-    // never turned round.
+    // Shapes: edge to edge, then hole to hole, and then whatever else adds to
+    // the shape. Which way each runs is what makes a hole a hole, so they are all
+    // set running the right way first and never turned round.
     Polybezier facing(IconContour c, {required bool hole}) =>
         (c.curve.doubleArea < 0) == hole ? c.curve : c.curve.reversed();
-    final lines = <LineBlend>[
-      LineBlend.between(
-        facing(a.outline, hole: false),
-        facing(b.outline, hole: false),
-        keepDirection: true,
-      ),
-    ];
-    final left = <IconContour>[
-      for (final c in b.contours)
-        if (!identical(c, b.outline)) c,
-    ];
-    for (final c in a.contours) {
-      if (identical(c, a.outline)) continue;
-      final hole = facing(c, hole: true);
-      if (left.isEmpty) {
-        lines.add(LineBlend.toPoint(hole));
-        continue;
-      }
-      final partner = left.reduce(
-        (x, y) =>
-            (y.centroid - c.centroid).distanceSquared <
-                    (x.centroid - c.centroid).distanceSquared
-                ? y
-                : x,
-      );
-      left.remove(partner);
-      lines.add(
+    LineBlend between(IconContour c, IconContour d, {required bool hole}) =>
         LineBlend.between(
-          hole,
-          facing(partner, hole: true),
+          facing(c, hole: hole),
+          facing(d, hole: hole),
           keepDirection: true,
-        ),
-      );
+        );
+    final lines = <LineBlend>[between(a.outline, b.outline, hole: false)];
+    final closing = <LineBlend>[], opening = <LineBlend>[];
+    for (final hole in const <bool>[true, false]) {
+      final left = _inside(b, holes: hole);
+      for (final c in _inside(a, holes: hole)) {
+        if (left.isEmpty) {
+          closing.add(LineBlend.toPoint(facing(c, hole: hole)));
+          continue;
+        }
+        final partner = left.reduce(
+          (x, y) =>
+              (y.centroid - c.centroid).distanceSquared <
+                      (x.centroid - c.centroid).distanceSquared
+                  ? y
+                  : x,
+        );
+        left.remove(partner);
+        lines.add(between(c, partner, hole: hole));
+      }
+      for (final c in left) {
+        opening.add(LineBlend.toPoint(facing(c, hole: hole)).reversed);
+      }
     }
-    for (final c in left) {
-      lines.add(LineBlend.toPoint(facing(c, hole: true)).reversed);
+    // Set running the right way, contours look the same under either rule, but
+    // for those that cross the edge. There the rule is part of the drawing.
+    bool crosses(IconPiece piece, {required bool evenOdd}) =>
+        piece.ink.evenOdd == evenOdd && _inside(piece, holes: false).isNotEmpty;
+    final cut = crosses(a, evenOdd: true) || crosses(b, evenOdd: true);
+    final join = crosses(a, evenOdd: false) || crosses(b, evenOdd: false);
+    return ShapeMorphPair._(
+      a,
+      b,
+      samples,
+      lines,
+      closing: closing,
+      opening: opening,
+      rule: cut && !join ? PathFillType.evenOdd : PathFillType.nonZero,
+    );
+  }
+
+  /// The contours of [piece] but for its outline: those that are [holes] in it,
+  /// or those that are not and overlap it instead.
+  static List<IconContour> _inside(IconPiece piece, {required bool holes}) {
+    final edge = piece.outline;
+    bool isHole(IconContour c) {
+      if (!piece.ink.evenOdd) {
+        return (c.curve.doubleArea < 0) != (edge.curve.doubleArea < 0);
+      }
+      const probes = 8;
+      final xy = c.curve.roughSample(probes + 1);
+      for (var i = 0; i < probes; i++) {
+        if (!edge.curve.encloses(xy[2 * i], xy[2 * i + 1])) return false;
+      }
+      return true;
     }
-    return ShapeMorphPair._(a, b, lines, samples);
+
+    return <IconContour>[
+      for (final c in piece.contours)
+        if (!identical(c, edge) && isHole(c) == holes) c,
+    ];
   }
 
   /// The part as the first icon draws it.
@@ -189,7 +226,15 @@ class ShapeMorphPair {
   /// The part as the second icon draws it.
   final IconPiece target;
 
+  /// The contours both have, the outline first.
   final List<LineBlend> _lines;
+
+  /// Those only [source] has, which close to a point, and those only [target]
+  /// has, which open from one.
+  final List<LineBlend> _closing, _opening;
+
+  /// How the inside is told from the outside on the way.
+  final PathFillType _rule;
   final int _samples;
 
   /// Points along the outline of [source], each the partner of the one at the
@@ -208,10 +253,6 @@ class ShapeMorphPair {
   );
 
   void _paint(Canvas canvas, Paint pen, double t) {
-    final shape = scratchPath();
-    for (final line in _lines) {
-      line.appendAt(shape, t);
-    }
     final a = source.ink, b = target.ink;
     final u = t.clamp(0.0, 1.0);
     double mix(double from, double to) => from + (to - from) * u;
@@ -220,21 +261,36 @@ class ShapeMorphPair {
     // stroke it no longer needs thins away.
     final solid = mix(a.fill ? a.opacity : 0, b.fill ? b.opacity : 0);
     if (solid > 0) {
+      final shape = scratchPath()..fillType = _rule;
+      for (final line in _lines.followedBy(_closing).followedBy(_opening)) {
+        line.appendAt(shape, t);
+      }
       drawInk(canvas, shape, pen, style: PaintingStyle.fill, alpha: solid);
     }
-    final width =
-        pen.strokeWidth * mix(a.stroke ? a.weight : 0, b.stroke ? b.weight : 0);
-    if (width < 0.05) return;
-    drawInk(
-      canvas,
-      shape,
-      pen,
-      style: PaintingStyle.stroke,
-      alpha: mix(a.opacity, b.opacity),
-      width: width,
-      cap: a.cap == b.cap ? a.cap : StrokeCap.round,
-      join: a.join == b.join ? a.join : StrokeJoin.round,
-    );
+    final before = a.stroke ? a.weight : 0.0, after = b.stroke ? b.weight : 0.0;
+    void stroke(List<LineBlend> lines, double weight) {
+      final width = pen.strokeWidth * weight;
+      if (lines.isEmpty || width < 0.05) return;
+      final shape = scratchPath();
+      for (final line in lines) {
+        line.appendAt(shape, t);
+      }
+      drawInk(
+        canvas,
+        shape,
+        pen,
+        style: PaintingStyle.stroke,
+        alpha: mix(a.opacity, b.opacity),
+        width: width,
+        cap: a.cap == b.cap ? a.cap : StrokeCap.round,
+        join: a.join == b.join ? a.join : StrokeJoin.round,
+      );
+    }
+
+    stroke(_lines, mix(before, after));
+    // Drawn at full weight, what is still no more than a point would be a dot.
+    stroke(_closing, mix(before, 0));
+    stroke(_opening, mix(0, after));
   }
 }
 
@@ -391,11 +447,7 @@ class ShapeMorphGeometry {
 
   /// Whether two pieces are the same drawing, give or take [tolerance].
   static bool _same(IconPiece a, IconPiece b, double tolerance) {
-    if (a.contours.length != b.contours.length ||
-        a.ink.fill != b.ink.fill ||
-        a.ink.stroke != b.ink.stroke ||
-        a.ink.opacity != b.ink.opacity ||
-        (a.ink.weight - b.ink.weight).abs() > 0.05) {
+    if (a.contours.length != b.contours.length || !_sameInk(a.ink, b.ink)) {
       return false;
     }
     final left = List<IconContour>.of(b.contours);
@@ -406,6 +458,16 @@ class ShapeMorphGeometry {
       return true;
     });
   }
+
+  static bool _sameInk(Ink a, Ink b) =>
+      a.fill == b.fill &&
+      a.stroke == b.stroke &&
+      a.opacity == b.opacity &&
+      (!a.fill || a.evenOdd == b.evenOdd) &&
+      (!a.stroke ||
+          a.cap == b.cap &&
+              a.join == b.join &&
+              (a.weight - b.weight).abs() <= 0.05);
 
   static bool _sameLine(IconContour a, IconContour b, double tolerance) {
     final p = a.bounds, q = b.bounds;
@@ -498,18 +560,53 @@ class ShapeMorphPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final t = animation.value.clamp(0.0, 1.0);
+    final box = geometry.viewBox;
+    canvas.save();
+    layOnBox(canvas, size, box);
+    if (t <= 0 && color == chromeColor) {
+      // At either end it is simply that icon, drawn as that icon is.
+      _paintWhole(canvas, geometry.from, color);
+    } else if (t >= 1 && colorEnd == chromeColorEnd) {
+      _paintWhole(canvas, geometry.to, colorEnd);
+    } else {
+      final colors = _along(spec.colorCurve ?? spec.curve, t).clamp(0.0, 1.0);
+      final alpha = color.a + (colorEnd.a - color.a) * colors;
+      if (alpha < 1 &&
+          chromeColor.a == color.a &&
+          chromeColorEnd.a == colorEnd.a) {
+        drawAsOne(canvas, box, color.withValues(alpha: alpha), (_) {
+          _paintParts(canvas, t, colors, solid: true);
+        });
+      } else {
+        _paintParts(canvas, t, colors);
+      }
+    }
+    canvas.restore();
+  }
+
+  void _paintWhole(Canvas canvas, IconGeometry icon, Color color) =>
+      icon.paint(canvas, icon.pen(color, strokeWidth));
+
+  /// Paints the moment [t], with the colours [colors] of the way across. Asked
+  /// for [solid] ones, it leaves their translucency to the caller.
+  void _paintParts(
+    Canvas canvas,
+    double t,
+    double colors, {
+    bool solid = false,
+  }) {
     // One clock for everything that moves. Two for the same distance argue; a
     // colour that runs ahead of it is another matter, and up to the spec.
     final move = _along(spec.curve, t);
-    final ink = spec.colorCurve == null ? move : _along(spec.colorCurve!, t);
-    final u = ink.clamp(0.0, 1.0);
     final own = geometry.from.strokeWidth;
-    _pen.strokeWidth = strokeWidth ?? own + (geometry.to.strokeWidth - own) * u;
+    _pen.strokeWidth =
+        strokeWidth ?? own + (geometry.to.strokeWidth - own) * colors;
+    void dip(Color from, Color to, double u) {
+      final ink = Color.lerp(from, to, u)!;
+      _pen.color = solid ? ink.withValues(alpha: 1) : ink;
+    }
 
-    canvas.save();
-    layOnBox(canvas, size, geometry.viewBox);
-
-    _pen.color = Color.lerp(chromeColor, chromeColorEnd, u)!;
+    dip(chromeColor, chromeColorEnd, colors);
     for (final piece in geometry.still) {
       piece.paint(canvas, _pen);
     }
@@ -517,7 +614,7 @@ class ShapeMorphPainter extends CustomPainter {
       gap._paint(canvas, _pen, t, move);
     }
 
-    _pen.color = Color.lerp(color, colorEnd, u)!;
+    dip(color, colorEnd, colors);
     for (final pair in geometry.pairs) {
       // At either end, the part as its own icon draws it.
       if (t <= 0) {
@@ -532,7 +629,7 @@ class ShapeMorphPainter extends CustomPainter {
     final out = (move / spec.outShare).clamp(0.0, 1.0);
     final n = geometry.exits.length;
     if (out < 1 && n > 0) {
-      _pen.color = color;
+      dip(color, colorEnd, 0);
       for (var i = 0; i < n; i++) {
         _paintExit(canvas, geometry.exits[i], _cascade(out, i, n));
       }
@@ -540,12 +637,11 @@ class ShapeMorphPainter extends CustomPainter {
     final into = ((move - spec.inStart) / (1 - spec.inStart)).clamp(0.0, 1.0);
     final m = geometry.enters.length;
     if (into > 0 && m > 0) {
-      _pen.color = colorEnd;
+      dip(color, colorEnd, 1);
       for (var i = 0; i < m; i++) {
         _paintEntry(canvas, geometry.enters[i], _cascade(into, i, m));
       }
     }
-    canvas.restore();
   }
 
   void _paintExit(Canvas canvas, IconPiece piece, double gone) {
@@ -720,6 +816,9 @@ class IconicShapeMorph extends StatefulWidget {
   final bool _isToggle;
 
   /// Holds the morph at this point, 0..1, instead of playing it.
+  ///
+  /// Set back to null it carries on from there: to its end, or without
+  /// [autoplay] back to the icon it waits on.
   final double? scrub;
 
   /// Plays the morph from outside. Stopping plays it back to the icon it starts
@@ -734,7 +833,8 @@ class IconicShapeMorph extends StatefulWidget {
   final String? semanticLabel;
 
   /// Called each time a play reaches its end, though not one that was stopped
-  /// or started over. Under reduced motion it is called straight away.
+  /// or started over. Under reduced motion it is called when the play would have
+  /// ended.
   final VoidCallback? onEnd;
 
   @override
@@ -745,10 +845,15 @@ class _IconicShapeMorphState extends State<IconicShapeMorph>
     with
         SingleTickerProviderStateMixin<IconicShapeMorph>,
         IconRequests<IconicShapeMorph>,
+        MotionPreference<IconicShapeMorph>,
         IconPlayback<IconicShapeMorph>,
         TwoWayPlayback<IconicShapeMorph> {
   List<IconGeometry>? _icons;
+
+  /// The morph on screen and the spec it was made with. New ones wait for their
+  /// icons.
   ShapeMorphGeometry? _geometry;
+  late ShapeMorphSpec _spec = widget.spec;
 
   @override
   Duration get clockDuration => widget.duration;
@@ -761,15 +866,14 @@ class _IconicShapeMorphState extends State<IconicShapeMorph>
   @override
   bool get isToggle => widget._isToggle;
   @override
-  bool get isScrubbed => widget.scrub != null;
-  @override
-  void ended() => widget.onEnd?.call();
+  double? get scrub => widget.scrub;
   @override
   IconicAnimatedIconController? remoteOf(IconicShapeMorph widget) =>
       widget.controller;
-
   @override
-  void halt() => reducedMotion ? rest() : unawaited(turnTo(widget.reverse));
+  void ended() {
+    if (isSettled) widget.onEnd?.call();
+  }
 
   @override
   void initState() {
@@ -790,7 +894,8 @@ class _IconicShapeMorphState extends State<IconicShapeMorph>
 
   void _take(List<IconGeometry> icons) {
     _icons = icons;
-    _geometry = ShapeMorphGeometry.build(icons[0], icons[1], widget.spec);
+    _spec = widget.spec;
+    _geometry = ShapeMorphGeometry.build(icons[0], icons[1], _spec);
   }
 
   @override
@@ -801,9 +906,9 @@ class _IconicShapeMorphState extends State<IconicShapeMorph>
       reloadIcons();
       return;
     }
-    final icons = _icons;
-    if (icons == null) return;
-    if (old.spec != widget.spec) _take(icons);
+    if (!isSettled) return;
+    if (old.spec != widget.spec) _take(_icons!);
+    if (old.scrub != widget.scrub) scrubbed(old.scrub);
     if (old.reverse != widget.reverse) turnRound();
   }
 
@@ -835,7 +940,7 @@ class _IconicShapeMorphState extends State<IconicShapeMorph>
         colorEnd: widget.colorEnd,
         chromeColor: widget.chromeColor,
         chromeColorEnd: widget.chromeColorEnd,
-        spec: widget.spec,
+        spec: _spec,
         strokeWidth: widget.strokeWidth,
         reverse: mirrored,
       ),

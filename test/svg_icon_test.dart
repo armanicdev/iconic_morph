@@ -123,6 +123,44 @@ void main() {
       expect((s.fill, s.stroke), (false, true));
     });
 
+    test('no stroke, and no word about a fill, is a black shape', () {
+      final s = parse('<path d="M4 4h16v16H4z" stroke="none"/>').shapes.single;
+      expect((s.fill, s.stroke, s.opacity), (true, false, 1));
+    });
+
+    test('a colour brings its own opacity, however it is spelled', () {
+      double? alpha(String color) =>
+          parse(
+            '<path d="M1 1h9v9z" fill="$color"/>',
+          ).shapes.where((s) => s.fill).map((s) => s.opacity).firstOrNull;
+      for (final solid in [
+        'red',
+        '#f00',
+        '#ff0000',
+        '#ff0000ff',
+        'rgb(1, 2, 3)',
+        'rgb(1 2 3)',
+        'hsl(120, 50%, 50%)',
+        'url(#gradient)',
+        'currentColor',
+      ]) {
+        expect(alpha(solid), 1, reason: solid);
+      }
+      for (final half in [
+        '#ff000080',
+        'rgba(1, 2, 3, .5)',
+        'rgb(1 2 3 / 50%)',
+        'RGBA(1,2,3,0.5)',
+        'hsla(120, 50%, 50%, 0.5)',
+      ]) {
+        expect(alpha(half), closeTo(0.5, 0.01), reason: half);
+      }
+      expect(alpha('#f008'), closeTo(8 / 15, 1e-9));
+      for (final none in ['none', 'transparent', '#0000', 'rgba(0,0,0,0)']) {
+        expect(alpha(none), isNull, reason: none);
+      }
+    });
+
     test('the pen: width, caps and joins, with the defaults SVG gives them', () {
       final s = one(
         'fill="none" stroke="red" stroke-width="1.5px" stroke-linecap="square" '
@@ -168,6 +206,15 @@ void main() {
       expect(parse('<path d="M4 4h16v16H4z"/>').isFill, isTrue);
       // Optimizers strip the z: ending where it started is enough.
       expect(parse('<path d="M4 4h16v16H4V4"/>').isFill, isTrue);
+    });
+
+    test('so is a logo that leaves its last short edge to the fill', () {
+      const open = 'M4 20L12 4l8 16-5.5-.5L8 19.5';
+      expect(parse('<path d="$open"/>').isFill, isTrue);
+      // But not where anything about it speaks of a line.
+      for (final hint in ['stroke-width="2"', 'class="line"']) {
+        expect(parse('<path $hint d="$open"/>').isFill, isFalse, reason: hint);
+      }
     });
 
     test('is a line drawing if they do not, in the house style', () {
@@ -356,6 +403,29 @@ void main() {
       );
     });
 
+    test('a symbol has paint of its own, and a box that is fitted in', () {
+      final s =
+          parse(
+            '<symbol id="s" viewBox="10 10 48 24" fill="none" stroke="red" '
+            'stroke-width="4"><path d="M10 10h48"/></symbol>'
+            '<use href="#s" x="2" y="2" width="12" height="12"/>',
+          ).shapes.single;
+      expect((s.fill, s.stroke, s.strokeWidth), (false, true, 1));
+      // 48 by 24 goes into 12 by 12 at a quarter of the size, half way down.
+      final m = s.transform!;
+      expect((m.a, m.d), (0.25, 0.25));
+      expect((m.a * 10 + m.e, m.d * 10 + m.f), (2, 5));
+    });
+
+    test('so does an svg within the svg', () {
+      final s =
+          parse(
+            '<svg x="12" width="12" height="12" viewBox="0 0 24 24">'
+            '<path d="M0 0h24" stroke="red"/></svg>',
+          ).shapes.single;
+      expect((s.transform!.a, s.transform!.e, s.transform!.f), (0.5, 12, 0));
+    });
+
     test('a reference to itself ends', () {
       expect(paths('<g id="a"><use href="#a"/></g>'), isEmpty);
     });
@@ -397,6 +467,24 @@ void main() {
 </svg>''');
       expect(icon.shapes.single.data, 'M1 1h1');
       expect(icon.shapes.single.stroke, isTrue);
+    });
+
+    test('a doctype that takes its time to end', () {
+      final icon = SvgIcon.parse(
+        '<!DOCTYPE svg [ <!ENTITY a "b"> ] >'
+        '<svg viewBox="0 0 24 24"><path d="M1 1h9v9z"/></svg>',
+      );
+      expect(icon.shapes, hasLength(1));
+    });
+
+    test('an import or a charset does not take the next rule with it', () {
+      final s =
+          parse(
+            '<style>@charset "utf-8"; @import url("x.css");\n'
+            '.a { fill: none; stroke: red } @media print { .a { stroke: none } }'
+            '</style><path class="a" d="M1 1h9v9z"/>',
+          ).shapes.single;
+      expect((s.fill, s.stroke), (false, true));
     });
 
     test('single quotes, no quotes, loose spacing, prefixes', () {
@@ -509,6 +597,19 @@ void main() {
       );
       final s = outline.shapes.single;
       expect((s.stroke, s.strokeWidth, s.cap), (true, null, SvgCap.round));
+    });
+
+    test('a box without a size is refused', () {
+      for (final box in <double>[0, -24, double.infinity, double.nan]) {
+        expect(
+          () => SvgIcon.fromManifest({
+            'vb': box,
+            'd': <Object?>['M1 1h1'],
+          }),
+          throwsFormatException,
+          reason: '$box',
+        );
+      }
     });
 
     test('an entry that is not one says so', () {

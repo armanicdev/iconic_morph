@@ -64,6 +64,39 @@ void main() {
       }
     });
 
+    testWidgets('a solid with an outline of its own drains and floods too', (
+      tester,
+    ) async {
+      // How a Lucide icon is filled in: the same path, with a fill as well.
+      final filled = IconGeometry.parse(
+        Icons.heart.replaceFirst('fill="none"', 'fill="currentColor"'),
+      );
+      final whole = (await inkOf(tester, still(filled))).amount;
+      final menu = icons['menu']!;
+      for (final (from, to) in [(filled, menu), (menu, filled)]) {
+        var before = await inkOf(tester, worm(from, to, 0));
+        for (var i = 1; i <= 40; i++) {
+          final now = await inkOf(tester, worm(from, to, i / 40));
+          expect(
+            (now.amount - before.amount).abs() / whole,
+            lessThan(0.2),
+            reason: 'in frame $i of 40',
+          );
+          before = now;
+        }
+      }
+    });
+
+    testWidgets('what arrives at the very end is not there before', (
+      tester,
+    ) async {
+      const plan = IconMorphPlan(flipStart: 1);
+      final menu = icons['menu']!, close = icons['close']!;
+      final start = await inkOf(tester, worm(menu, close, 0.001, plan: plan));
+      final whole = await inkOf(tester, still(menu));
+      expect(start.differenceFrom(whole), lessThan(0.05));
+    });
+
     test('the route is one unbroken line', () {
       final g = MorphGeometry.build(
         icons['menu']!,

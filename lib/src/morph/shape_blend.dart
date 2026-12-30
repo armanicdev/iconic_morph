@@ -304,27 +304,24 @@ final class LineGaps {
     }
   }
 
-  /// Adds a stretch that may run across the seam of a ring, as one line.
+  /// Where to open a ring so that nothing left of it runs over the opening: the
+  /// middle of a gap.
+  late final double _cut =
+      _whole.isClosed
+          ? (_kept.last.$2 + _kept.first.$1 + _whole.length) / 2 % _whole.length
+          : 0;
+  late final Polybezier _line = _cut == 0 ? _whole : _whole.startingAt(_cut);
+
   void _append(Path out, double from, double to) {
     final total = _whole.length;
-    if (from < 0) {
-      from += total;
-      to += total;
+    var start = from;
+    if (_whole.isClosed) {
+      start = (from - _cut) % total;
+      // A hair short of the opening is on it.
+      if (total - start < 1e-6) start = 0;
     }
-    if (to <= total) {
-      _whole.appendRange(out, from, to);
-    } else if (from >= total) {
-      _whole.appendRange(out, from - total, to - total);
-    } else {
-      (_acrossSeam ??= _whole.startingAt(total / 2)).appendRange(
-        out,
-        from - total / 2,
-        to - total / 2,
-      );
-    }
+    _line.appendRange(out, start, start + to - from);
   }
-
-  Polybezier? _acrossSeam;
 
   /// Where along [whole] the line [part] lies, or null if it strays from it.
   static (double, double)? _spanOf(
@@ -368,6 +365,7 @@ final class LineGaps {
     }
 
     const probes = 12;
+    final pace = part.length / probes;
     double? first, previous;
     var travelled = 0.0;
     for (var i = 0; i <= probes; i++) {
@@ -379,6 +377,9 @@ final class LineGaps {
           if (step > total / 2) step -= total;
           if (step < -total / 2) step += total;
         }
+        // Where a line crosses itself, the nearest place on it may be on the
+        // other branch. Then there is no telling which one this is.
+        if ((step.abs() - pace).abs() > 0.8 * pace + 0.5) return null;
         travelled += step;
       }
       first ??= at;
@@ -512,10 +513,14 @@ final class PieceMatcher {
     // Like should become like: a frame a frame and a dot a dot, even when a
     // smaller part happens to lie closer.
     final size = (math.log(p.length + 1) - math.log(q.length + 1)).abs();
-    return math.sqrt(best / (n + 1)) +
+    final cost =
+        math.sqrt(best / (n + 1)) +
         2.5 * size +
         (p.isClosed == q.isClosed ? 0 : 1.5) +
         (a.isFill == b.isFill ? 0 : 1);
+    // Geometry made by hand may hold anything, and there is no choosing the
+    // least of what cannot be compared.
+    return cost.isFinite ? cost : 1e6;
   }
 
   static final Expando<Float64List> _samples = Expando<Float64List>(

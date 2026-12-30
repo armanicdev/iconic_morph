@@ -32,7 +32,8 @@ class IconTrimDraw extends IconEffect with IconEffectEquality {
   /// itself at once, and the icon blooms.
   final bool continuous;
 
-  /// Whether to erase the icon rather than draw it.
+  /// Whether to erase the icon rather than draw it. It then waits complete, and
+  /// ends with nothing left.
   final bool reversed;
 
   /// Share of the timeline the ink takes to fade in as the pen sets off, or out
@@ -56,7 +57,7 @@ class IconTrimDraw extends IconEffect with IconEffectEquality {
   ];
 
   @override
-  double get restValue => 1;
+  double get restValue => reversed ? 0 : 1;
 
   @override
   void paint(

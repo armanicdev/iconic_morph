@@ -71,11 +71,9 @@ class IconBlink extends IconEffect with IconEffectEquality {
     if (open > 0.999) return geom.paint(canvas, paint);
 
     final below = size.height * eyeRegion;
+    geom.paintWithout(canvas, paint, (piece) => _isEye(piece, below));
     for (final piece in geom.pieces) {
-      if (!_isEye(piece, below)) {
-        piece.paint(canvas, paint);
-        continue;
-      }
+      if (!_isEye(piece, below)) continue;
       final y = piece.centroid.dy;
       canvas.save();
       canvas.translate(0, y);

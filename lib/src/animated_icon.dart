@@ -66,8 +66,8 @@ class IconicAnimatedIcon extends StatefulWidget {
   final String? semanticLabel;
 
   /// Called each time a play reaches its end. Never for a looping effect, nor
-  /// for a play that was stopped or started over. Under reduced motion there is
-  /// nothing to wait for, so it is called straight away.
+  /// for a play that was stopped or started over. Under reduced motion it is
+  /// called when the play would have ended.
   final VoidCallback? onEnd;
 
   @override
@@ -78,14 +78,22 @@ class _IconicAnimatedIconState extends State<IconicAnimatedIcon>
     with
         SingleTickerProviderStateMixin<IconicAnimatedIcon>,
         IconRequests<IconicAnimatedIcon>,
+        MotionPreference<IconicAnimatedIcon>,
         IconPlayback<IconicAnimatedIcon> {
   IconGeometry? _geometry;
+
+  /// What the icon on screen does. An effect that comes with a new icon waits
+  /// for it, and leaves this one to the old.
+  late IconEffect _effect = widget.effect;
+
   late final EffectPlayer _player = EffectPlayer(clock);
 
   @override
-  Duration get clockDuration => widget.effect.duration * widget.timeScale;
+  Duration get clockDuration => _effect.duration * widget.timeScale;
   @override
   bool get playsAtOnce => widget.autoplay;
+  @override
+  bool get playsOn => _effect.loops;
   @override
   bool get isReady => _geometry != null;
   @override
@@ -93,21 +101,19 @@ class _IconicAnimatedIconState extends State<IconicAnimatedIcon>
       widget.controller;
 
   @override
-  void start() => _player.play(
-    widget.effect,
-    timeScale: widget.timeScale,
-    onEnd: () => widget.onEnd?.call(),
-  );
-
+  void start() =>
+      _player.play(_effect, timeScale: widget.timeScale, onEnd: ended);
   @override
-  void rest() => _player.rest(widget.effect);
-
+  void rest() => _player.rest(_effect);
   @override
-  void finish() {
-    rest();
-    if (!widget.effect.loops && widget.onEnd != null) {
-      afterFrame(() => widget.onEnd?.call());
-    }
+  void finish() => _player.finish(_effect);
+  @override
+  void windDown() => _player.windDown(_effect, () {});
+  @override
+  bool get isMoving => _player.isPlaying;
+  @override
+  void ended() {
+    if (isSettled) widget.onEnd?.call();
   }
 
   @override
@@ -119,32 +125,34 @@ class _IconicAnimatedIconState extends State<IconicAnimatedIcon>
   @override
   void reloadIcons() {
     final ready = requestIcons(<String>[widget.asset], (loaded) {
-      setState(() => _geometry = loaded.single);
+      setState(() => _take(loaded.single));
       settle();
     });
     if (ready == null) return;
-    _geometry = ready.single;
+    _take(ready.single);
     settle();
+  }
+
+  void _take(IconGeometry geometry) {
+    _geometry = geometry;
+    _effect = widget.effect;
   }
 
   @override
   void didUpdateWidget(IconicAnimatedIcon old) {
-    final wasPlaying = _player.isPlaying;
     super.didUpdateWidget(old);
     if (old.asset != widget.asset) {
       unsettle();
       reloadIcons();
-    } else if (old.effect != widget.effect) {
-      if (!isReady) return;
-      if (reducedMotion) {
-        rest();
-      } else {
-        wasPlaying || widget.autoplay ? start() : rest();
-      }
-    } else if (old.timeScale != widget.timeScale &&
-        widget.effect.loops &&
-        wasPlaying) {
-      start(); // a loop never comes round to pick the new speed up by itself
+      return;
+    }
+    if (!isSettled) return;
+    if (old.effect != widget.effect) {
+      _effect = widget.effect;
+      playInstead();
+    } else if (old.timeScale != widget.timeScale && playsOn && isPlaying) {
+      // It never comes round to pick the new speed up by itself.
+      _player.retime(_effect, widget.timeScale);
     }
   }
 
@@ -165,7 +173,7 @@ class _IconicAnimatedIconState extends State<IconicAnimatedIcon>
           geometry == null
               ? null
               : IconEffectPainter(
-                effect: widget.effect,
+                effect: _effect,
                 geom: geometry,
                 color: widget.color ?? ambientInk(context),
                 progress: clock,

@@ -282,8 +282,14 @@ final class Polybezier {
       );
       final d = v.distance;
       if (d > 1e-9) return v / d;
+      // A handle sitting on its own end point. The other one gives the way.
+      final w =
+          t < 0.5
+              ? Offset(xy[i + 4] - xy[i], xy[i + 5] - xy[i + 1])
+              : Offset(xy[i + 6] - xy[i + 2], xy[i + 7] - xy[i + 3]);
+      final e = w.distance;
+      if (e > 1e-9) return w / e;
     }
-    // Straight, or a handle sitting on its own end point: the chord will do.
     final v = Offset(xy[i + 6] - xy[i], xy[i + 7] - xy[i + 1]);
     final d = v.distance;
     return d > 1e-9 ? v / d : const Offset(1, 0);

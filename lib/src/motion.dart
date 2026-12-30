@@ -66,5 +66,8 @@ abstract final class IconMotion {
   /// Read it in `didChangeDependencies` or `build`, not in a listener or after an
   /// await, where the widget may have left the tree.
   static bool reduced(BuildContext context) =>
-      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
+      // What iOS calls Reduce Motion is a flag of its own, and the one above
+      // says nothing about it.
+      WidgetsBinding.instance.accessibilityFeatures.reduceMotion;
 }

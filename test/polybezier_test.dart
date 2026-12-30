@@ -263,6 +263,17 @@ void main() {
       }
     });
 
+    test('a handle on its own end leaves the other to give the way', () {
+      // Both ends of this one have theirs folded away.
+      final c = _curves('M4 4C4 4 4 14 20 20').single;
+      expect((c.tangentAt(0) - const Offset(0, 1)).distance, lessThan(1e-9));
+      final back = _curves('M20 20C4 14 4 4 4 4').single;
+      expect(
+        (back.tangentAt(back.length) - const Offset(0, -1)).distance,
+        lessThan(1e-9),
+      );
+    });
+
     test('a polyline is itself', () {
       final c = Polybezier.through(const [
         Offset(0, 0),

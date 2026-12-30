@@ -84,6 +84,21 @@ void main() {
       expect(g.pen(black, 3).strokeWidth, 3);
     });
 
+    test('a stroke that names no width is as wide as SVG has it', () {
+      IconGeometry icon(String attributes) => IconGeometry.parse(
+        '<svg viewBox="0 0 24 24"><path d="M4 12h16" $attributes/></svg>',
+      );
+      expect(icon('stroke="red"').strokeWidth, 1);
+      expect(icon('').strokeWidth, 2, reason: 'nothing said at all');
+    });
+
+    test('an icon that runs off to infinity is refused', () {
+      expect(
+        () => svg('<g transform="scale(1e308)"><path d="M9 9h99"/></g>'),
+        throwsFormatException,
+      );
+    });
+
     test('malformed path data is an error that names the place', () {
       expect(() => svg('<path d="M1 1L"/>'), throwsFormatException);
     });
@@ -121,6 +136,22 @@ void main() {
         'd="M2 2h14v14h-14zM8 8h14v14h-14z"/></svg>',
       );
       expect(g.pieces, hasLength(1));
+    });
+
+    test('the outline is what goes round the rest, not what is longest', () {
+      // A comb inside a square: much the longer line of the two.
+      final comb =
+          <String>[
+            for (var i = 0; i < 8; i++)
+              'V${i.isEven ? 19 : 5}H${6.0 + 1.5 * i}',
+          ].join();
+      final icon = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24"><path fill-rule="evenodd" '
+        'd="M2 2h20v20H2ZM5 5$comb V20H5Z"/></svg>',
+      );
+      final piece = icon.pieces.single;
+      expect(piece.contours[1].length, greaterThan(piece.outline.length));
+      expect(piece.outline, same(piece.contours[0]));
     });
 
     test('are ranked from the top down, ties in drawing order', () {
@@ -215,6 +246,82 @@ void main() {
     });
   });
 
+  group('a translucent colour', () {
+    Future<double> darkest(WidgetTester tester, CustomPainter painter) async {
+      final ink = await inkOf(tester, painter);
+      var most = 0.0;
+      for (var y = 0; y < ink.height; y++) {
+        for (var x = 0; x < ink.width; x++) {
+          most = math.max(most, ink.at(x, y));
+        }
+      }
+      return most;
+    }
+
+    const faded = Color(0x66000000);
+
+    testWidgets('fades the icon as one, crossings and all', (tester) async {
+      for (final MapEntry(key: name, value: markup) in Icons.all.entries) {
+        final icon = IconGeometry.parse(markup);
+        final most = await darkest(
+          tester,
+          _Draw((canvas) => icon.paint(canvas, icon.pen(faded))),
+        );
+        expect(most, closeTo(faded.a, 0.01), reason: name);
+      }
+    });
+
+    testWidgets('and stays that way while it moves', (tester) async {
+      final close = IconGeometry.parse(Icons.close);
+      final heart = IconGeometry.parse(Icons.heart);
+      final solid = IconGeometry.parse(Icons.heartSolid);
+      const spec = ShapeMorphSpec();
+      const plan = IconMorphPlan();
+      for (final t in const <double>[0, 0.001, 0.3, 0.6, 0.999, 1]) {
+        final clock = AlwaysStoppedAnimation<double>(t);
+        for (final MapEntry(key: name, value: painter)
+            in <String, CustomPainter>{
+              for (final effect in const <IconEffect>[
+                IconConverge(),
+                IconShuffle(),
+                IconLineShrink(),
+                IconDetailSpin(),
+                IconGridPop(),
+              ])
+                '${effect.runtimeType}': IconEffectPainter(
+                  effect: effect,
+                  geom: close,
+                  color: faded,
+                  progress: clock,
+                ),
+              'swelling solid': IconEffectPainter(
+                effect: const IconWeightPulse(),
+                geom: solid,
+                color: faded,
+                progress: clock,
+              ),
+              'morph': IconicMorphPainter(
+                geom: MorphGeometry.build(heart, close, plan),
+                plan: plan,
+                color: faded,
+                progress: clock,
+              ),
+              'shape morph': ShapeMorphPainter(
+                geometry: ShapeMorphGeometry.build(heart, solid, spec),
+                color: faded,
+                animation: clock,
+              ),
+            }.entries) {
+          expect(
+            await darkest(tester, painter),
+            lessThan(faded.a + 0.01),
+            reason: '$name at $t',
+          );
+        }
+      }
+    });
+  });
+
   group('loading', () {
     /// Serves [files] in place of the asset bundle and counts the reads.
     Map<String, int> serve(Map<String, String> files) {
@@ -271,6 +378,11 @@ void main() {
       await expectLater(IconGeometry.load('late.svg'), throwsFlutterError);
       files['late.svg'] = Icons.menu;
       expect((await IconGeometry.load('late.svg')).pieces, hasLength(3));
+    });
+
+    test('markup that cannot be read fails the load, and does not throw', () {
+      final load = IconGeometry.load('<svg><path fill="red" d="M1 1L"/></svg>');
+      expect(load, throwsFormatException);
     });
 
     test('evicting mid-load keeps the old answer out of the cache', () async {
@@ -343,6 +455,14 @@ void main() {
           expect((await IconGeometry.load('x')).pieces, hasLength(2));
         },
       );
+
+      test('one that did not load is tried again', () async {
+        serve({});
+        IconGeometry.useManifest('icons.json');
+        await expectLater(IconGeometry.load('x'), throwsA(anything));
+        serve({'icons.json': '{"x":{"vb":24,"fill":false,"d":["M1 1h1"]}}'});
+        expect((await IconGeometry.load('x')).pieces, hasLength(1));
+      });
 
       test('something that is not a manifest says so', () async {
         serve({'icons.json': '[1,2]'});
