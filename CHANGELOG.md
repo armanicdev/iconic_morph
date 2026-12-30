@@ -99,8 +99,9 @@ And below the widgets:
 - **A shape morph knows a thing when it sees it again.** An outline fills in where it
   is when the other icon is its solid form. Where a solid has only been cut or opened,
   or has got a detail more, no more than that fades, and if the rest has moved over to
-  make room for it, it slides. And a heart that comes back in a circle changes its
-  size, and nothing else about it, while the circle draws itself around it.
+  make room for it, it slides. A heart that comes back in a circle changes its size, and
+  nothing else about it, while the circle draws itself around it. And a tile comes up
+  behind the sign that is then cut out of it.
 - SVG markup wherever an icon is asked for, and `IconicMorph.svg`, which the README
   had been promising.
 - `onEnd` on `IconicAnimatedIcon`, `IconicMorph`, `IconicShapeMorph` and

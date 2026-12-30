@@ -69,7 +69,8 @@ class ShapeMorphSpec {
   /// An outline fills in, or empties, where it is. One that is only interrupted in the
   /// other icon, to let a slash through, opens a gap. And where one solid is another
   /// with a piece cut out of it, or a detail more, only that fades, while the rest
-  /// slides over if it is a little to the side.
+  /// slides over if it is a little to the side. A tile comes up behind the sign that is
+  /// then cut out of it.
   final bool autoPair;
 
   /// How many points [ShapeMorphPair.from] and [ShapeMorphPair.to] report. The
@@ -748,6 +749,7 @@ final class _Planner {
       // Better a line that is not all accounted for than none.
       _findGaps(spec.stillTolerance, 1 / 8, inFull: false);
       _findCopy(1);
+      _findKin(0.3, isLast: true);
       final a = List<IconPiece>.of(sources), b = List<IconPiece>.of(targets);
       for (final (i, j) in PieceMatcher(a, b).match()) {
         _pair(a[i], b[j]);
@@ -879,7 +881,10 @@ final class _Planner {
 
   /// Finds what has most of its ink in the same place in both. A solid is taken for a
   /// part of it that has [least] of the edges in common with another.
-  void _findKin(double least) {
+  ///
+  /// If this [isLast], for there is nothing better to be found, a tile comes up behind
+  /// the sign that is then cut out of it, rather than grow out of a part of that.
+  void _findKin(double least, {bool isLast = false}) {
     for (final kin in Kin.among(
       sources,
       targets,
@@ -887,9 +892,13 @@ final class _Planner {
       least: least,
       belong: _belong,
     )) {
-      _canBend(kin)
-          ? _matchUp(kin.goes, kin.comes).forEach(_take)
-          : _dissolve(kin);
+      // A single line bends into whatever solid it lies on, and fills in as it does.
+      if (!kin.isClose && (!isLast || kin.isMixed && kin.isPair)) continue;
+      if (!_canBend(kin)) {
+        _dissolve(kin);
+      } else if (kin.isClose) {
+        _matchUp(kin.goes, kin.comes).forEach(_take);
+      }
     }
   }
 

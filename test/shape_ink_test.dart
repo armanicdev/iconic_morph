@@ -148,14 +148,17 @@ void main() {
     }) => Kin.among(from, to, (2, 2), least: least, belong: belong);
 
     /// How many of each icon are kin of each other, family by family, and that it is
-    /// the same the other way round.
+    /// the same the other way round. Those are left out that are no closer than that
+    /// one is a tile and has room for the other, or looked for if [isTile].
     void expectKin(
       List<IconPiece> from,
       List<IconPiece> to,
       List<(int, int)> families, {
+      bool isTile = false,
       String? reason,
     }) {
-      final there = among(from, to), back = among(to, from);
+      final there = among(from, to).where((kin) => kin.isClose != isTile);
+      final back = among(to, from).where((kin) => kin.isClose != isTile);
       expect(
         there.map((kin) => (kin.goes.length, kin.comes.length)),
         unorderedEquals(families),
@@ -179,6 +182,32 @@ void main() {
       // As much ink, but not an edge, is something else.
       expectKin(solids([circle(8)]), solids(['M12 6l6 6l-6 6l-6-6z']), []);
       expectKin(solids(['M2 4h8v16h-8z']), solids(['M14 4h8v16h-8z']), []);
+    });
+
+    test('may have mostly the same ink, only bolder', () {
+      expectKin(solids([circle(8.5)]), solids([circle(10)]), [(1, 1)]);
+      expectKin(solids([circle(6)]), solids([circle(10)]), []);
+      // Lines are never far from each other. This is three quarters of a short one.
+      expectKin(lines(['M3 12h18']), lines(['M4 12h3v1']), []);
+    });
+
+    test('may at least be a tile and what there is room for on it', () {
+      const whole = 'M2 2h20v20h-20z';
+      final tile = solids(['${whole}M6 7h12v2h-12zM6 15h12v2h-12z']);
+      const bar = 'M3 5h18v2h-18z';
+      expectKin(solids([bar]), tile, [(1, 1)], isTile: true);
+      expectKin(lines(['M4 6h16']), tile, [(1, 1)], isTile: true);
+      // For this one there is not, for it sticks out, nor for this one, which is large.
+      expectKin(solids(['M12 5h14v2h-14z']), tile, [], isTile: true);
+      expectKin(solids(['M4 4h16v13h-16z']), tile, [], isTile: true);
+      // And with nothing cut out of it, it is not one.
+      expectKin(solids([bar]), solids([whole]), [], isTile: true);
+    });
+
+    test('are not what only fills a hole, or lies on an edge', () {
+      final plate = solids(['M2 2h20v20h-20z${circle(1.5)}']);
+      expectKin(plate, solids([circle(1.5)]), []);
+      expectKin(plate, solids(['M22 10h1.5v4h-1.5z']), []);
     });
 
     test('are as strong as each other', () {
@@ -207,6 +236,7 @@ void main() {
     test('are a line and what lies on it, or on several', () {
       const bar = 'M3 12h18';
       expectKin(lines([bar]), lines(['M3 12h8', 'M13 12h8']), [(1, 2)]);
+      expectKin(lines([bar]), lines(['M3 12h3.5']), [(1, 1)]);
       // Of either of these, no more than half does.
       expectKin(lines([bar]), lines(['M3 12h9v9', 'M21 12h-9v-9']), [(1, 2)]);
       // These have most of it, and it has most of them, but no more. That could be
@@ -253,6 +283,15 @@ void main() {
       expectKin(lines([circle(9), 'M14 14l8 8']), solids([circle(10)]), [
         (2, 1),
       ]);
+      // Even if much of the edge is that of something else.
+      final pierced = solids(['${circle(10)}${circle(3)}']);
+      expectKin(lines([circle(9), 'M4 12h2.5']), pierced, [(2, 1)]);
+      // What a line covers goes along with it.
+      expectKin(
+        lines([circle(9), 'M6 12h17.5']),
+        solids([circle(10), 'M22.3 11.5h1v1h-1z']),
+        [(2, 2)],
+      );
       // But not a line that has more to do with the outside, nor another mark.
       expectKin(lines([circle(9), 'M18 18l5 5']), solids([circle(10)]), [
         (1, 1),

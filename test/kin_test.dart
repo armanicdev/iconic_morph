@@ -30,6 +30,34 @@ void main() {
         color: black,
       );
 
+  /// Holds one of two icons to becoming the other without a thing moving. What both
+  /// have stays, and what only one has is as faint in one place as it is [there].
+  Future<void> expectInPlace(
+    WidgetTester tester,
+    IconGeometry one,
+    IconGeometry other,
+    (int, int) there, {
+    List<double> at = const [0.4, 0.5, 0.6],
+  }) async {
+    for (final (a, b, isBack) in [(one, other, false), (other, one, true)]) {
+      final first = await inkOf(tester, still(a));
+      final last = await inkOf(tester, still(b));
+      for (final u in at) {
+        final t = isBack ? 1 - u : u;
+        final ink = await inkOf(tester, shape(a, b, t));
+        final faint = ink.at(there.$1, there.$2);
+        expect(faint, inExclusiveRange(0.1, 0.9));
+        for (var y = 2; y < 96; y += 4) {
+          for (var x = 2; x < 96; x += 4) {
+            final p = first.at(x, y), q = last.at(x, y);
+            final due = p == q ? p : faint;
+            expect(ink.at(x, y), closeTo(due, 0.02), reason: '$x $y $t');
+          }
+        }
+      }
+    }
+  }
+
   const ring = 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z';
 
   group('an outline becomes the same path, filled', () {
@@ -155,13 +183,19 @@ void main() {
         'M$x ${12 - r}a$r $r 0 1 0 0 ${2 * r}a$r $r 0 1 0 0-${2 * r}z';
 
     testWidgets('however large it is', (tester) async {
-      final ink = await inkOf(
-        tester,
-        shape(solid(track(7, 5)), solid(track(17, 5)), 0.5),
-      );
-      expect(ink.at(48, 48), 0);
-      expect(ink.at(5 * 4, 48), 1);
-      expect(ink.at(19 * 4, 48), 1);
+      // One that leaves hardly any room to its track.
+      String tight(num x) =>
+          'M7 7h10a5 5 0 0 1 0 10h-10a5 5 0 0 1 0-10z'
+          'M$x 7.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9z';
+      for (final (a, b) in [
+        (track(7, 5), track(17, 5)),
+        (tight(7), tight(17)),
+      ]) {
+        final ink = await inkOf(tester, shape(solid(a), solid(b), 0.5));
+        expect(ink.at(48, 48), 0);
+        expect(ink.at(5 * 4, 48), 1);
+        expect(ink.at(19 * 4, 48), 1);
+      }
     });
 
     testWidgets('and if its track has an outline as well', (tester) async {
@@ -320,6 +354,31 @@ void main() {
     });
   });
 
+  test('what is put together from more parts in one icon is all there', () {
+    // Three bars, each with its ends drawn on their own.
+    String bar(double y) => 'M7 ${y}h10v2h-10z';
+    String end(double x, double y) => 'M${x + 1} ${y + 0.4}v1.6h-2v-2h2z';
+    final whole = solid(
+      [
+        for (final y in const [4.0, 11.0, 18.0]) 'M5 ${y}h14v2h-14z',
+      ].join(),
+    );
+    final parts = solid(
+      [
+        for (final y in const [4.0, 11.0, 18.0]) ...[
+          bar(y),
+          end(6, y),
+          end(18, y),
+        ],
+      ].join(),
+    );
+    expect(parts.pieces, hasLength(9));
+    for (final (a, b) in [(whole, parts), (parts, whole)]) {
+      final g = plan(a, b);
+      expect((g.exits.length, g.enters.length), (0, 0));
+    }
+  });
+
   test('a line that is smaller all along has lost nothing', () {
     // A page, and two of them. Only the second is where the first was, or nearly.
     final page = lines('M4 3h16v18h-16zM8 8h8M8 12h8');
@@ -336,8 +395,8 @@ void main() {
     final bar = lines('M4 12h16');
 
     test('may be all that can be told of it', () {
-      // The other end goes on round a corner, and comes as a line of its own.
-      final cut = lines('M4 12h2.5M14 12h4v7');
+      // At the other end there hangs a box, one side of which lies on it.
+      final cut = lines('M4 12h2.2M13.5 12h6v2h-6z');
       for (final (a, b) in [(bar, cut), (cut, bar)]) {
         final g = plan(a, b);
         expect(g.gaps.single.parts, [cut.pieces.first]);
@@ -346,12 +405,12 @@ void main() {
     });
 
     testWidgets('stays, though it goes on as something else', (tester) async {
-      final cut = lines('M4 12h5M15 12h5v5');
+      final cut = lines('M4 12h4M16 12h4v4');
       for (final (a, b) in [(bar, cut), (cut, bar)]) {
         for (final t in const [0.2, 0.5, 0.8]) {
           final ink = await inkOf(tester, shape(a, b, t));
-          expect(ink.at(26, 48), greaterThan(0.99), reason: 'left at $t');
-          expect(ink.at(70, 48), greaterThan(0.99), reason: 'right at $t');
+          expect(ink.at(24, 48), greaterThan(0.99), reason: 'left at $t');
+          expect(ink.at(74, 48), greaterThan(0.99), reason: 'right at $t');
         }
       }
     });
@@ -412,22 +471,65 @@ void main() {
       '${wall}M6 4v16h4v-2h-1v-2h2v-1h-2v-2h2v-1h-2v-2h2v-1h2v1h2v2h-2v1h2v2h-2v1h2v2'
       'h-1v2h4v-16z',
     );
-    for (final (a, b) in [(sheet, zipped), (zipped, sheet)]) {
-      final first = await inkOf(tester, still(a)),
-          last = await inkOf(tester, still(b));
-      for (final t in const [0.4, 0.5, 0.6]) {
-        final ink = await inkOf(tester, shape(a, b, t));
-        // The zip is as faint in one place as in another, and nothing else changes.
-        final zip = ink.at(48, 60);
-        expect(zip, inExclusiveRange(0.1, 0.9));
-        for (var y = 2; y < 96; y += 4) {
-          for (var x = 2; x < 96; x += 4) {
-            final p = first.at(x, y), q = last.at(x, y);
-            final due = p == q ? p : zip;
-            expect(ink.at(x, y), closeTo(due, 0.02), reason: '$x $y $t');
-          }
+    // The zip is as faint in one place as in another, and nothing else changes.
+    await expectInPlace(tester, sheet, zipped, (48, 60));
+  });
+
+  testWidgets('what is cut out of a shape is gone from where it was', (
+    tester,
+  ) async {
+    final block = solid('M3 4h18v16h-18z');
+    final slotted = solid('M3 4h8v12h2v-12h8v16h-18z');
+    await expectInPlace(tester, block, slotted, (48, 30));
+  });
+
+  testWidgets('what is open at a corner fills in where it is', (tester) async {
+    // To make room for a badge, say. As a solid that has no more of a hole than what
+    // it turns into.
+    final open = solid('M3 3h18v11h-2v-9h-14v14h9v2h-11z');
+    final filled = solid('M3 3h18v11h-7v7h-11z');
+    await expectInPlace(tester, open, filled, (40, 40), at: const [0.3, 0.4]);
+  });
+
+  testWidgets('a tile comes up behind the sign that is cut out of it', (
+    tester,
+  ) async {
+    const tile = 'M2 2h20v20h-20z';
+    // Neither the bars nor the lines are where they are cut out.
+    final cut = solid('${tile}M6 7h12v2h-12zM6 11h12v2h-12zM6 15h12v2h-12z');
+    for (final bars in [
+      solid('M3 5h18v2h-18zM3 11h18v2h-18zM3 17h18v2h-18z'),
+      lines('M4 6h16M4 12h16M4 18h16'),
+    ]) {
+      for (final (a, b) in [(bars, cut), (cut, bars)]) {
+        final g = plan(a, b);
+        expect((g.exits.length, g.enters.length), (0, 0));
+        for (final u in const [0.2, 0.4]) {
+          final ink = await inkOf(tester, shape(a, b, a == bars ? u : 1 - u));
+          final faint = ink.at(12, 14);
+          expect(faint, inExclusiveRange(0.1, 0.9));
+          expect(ink.at(84, 84), closeTo(faint, 0.01));
+          expect(ink.at(18, 48), closeTo(1, 0.01), reason: 'a bar on the tile');
+          expect(ink.at(48, 48), closeTo(1 - faint, 0.01), reason: 'cut out');
         }
       }
+    }
+    // A sign that is there again only gets smaller.
+    const arrow = 'M4 10h8v-4l6 6l-6 6v-4h-8z';
+    const small = 'M8 11h4v-2l3 3l-3 3v-2h-4z';
+    final framed = solid('${tile}M4 4h16v16h-16z$small');
+    final g = plan(solid(arrow), framed);
+    expect(g.pairs.single.target, framed.pieces.last);
+  });
+
+  testWidgets('a divider slides to the other side', (tester) async {
+    IconGeometry window(int x) => solid(
+      'M2 3h20v18h-20zM3 4h${x - 3}v16h-${x - 3}z'
+      'M${x + 1} 4h${20 - x}v16h-${20 - x}z',
+    );
+    final ink = await inkOf(tester, shape(window(15), window(8), 0.5), px: 240);
+    for (var x = 40; x < 205; x += 10) {
+      expect(ink.at(x, 120), x == 120 ? 1 : 0, reason: '$x');
     }
   });
 
@@ -444,10 +546,15 @@ void main() {
       'a3 3 0 0 1 3-3h1v-3a6 6 0 0 1 12 0z'
       'M18 12h-12a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6a1 1 0 0 0-1-1z',
     );
-    for (final t in const [0.25, 0.5, 0.75]) {
-      final there = await inkOf(tester, shape(locked, open, t));
-      final back = await inkOf(tester, shape(open, locked, 1 - t));
-      expect(back.differenceFrom(there), lessThan(0.02), reason: '$t');
+    // And a block with a slot near its end, and one without.
+    final slotted = solid('M4 4h2v13h1v-13h13v18h-16z');
+    final block = solid('M4 4h15v18h-15z');
+    for (final (a, b) in [(locked, open), (slotted, block)]) {
+      for (final t in const [0.25, 0.5, 0.75]) {
+        final there = await inkOf(tester, shape(a, b, t));
+        final back = await inkOf(tester, shape(b, a, 1 - t));
+        expect(back.differenceFrom(there), lessThan(0.02), reason: '$t');
+      }
     }
   });
 

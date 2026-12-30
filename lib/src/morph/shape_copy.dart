@@ -132,34 +132,29 @@ final class IconCopy {
     if (here < whole * all(_from) && there < whole * all(_to)) {
       return _Trail.none;
     }
-    final together = _Fit.ofAll(<_Fit>[
-      for (final (i, j) in found) _fits[i * m + j]!,
-    ]);
-    return _Trail(found, together.rest, travel / found.length);
+    return _Trail(found, travel / found.length);
   }
 }
 
-/// Which parts go the same way to become which, how far off they are when they arrive,
-/// and how far they go, both squared and for each of them.
+/// Which parts go the same way to become which, and the square of how far each of them
+/// goes.
 final class _Trail {
-  const _Trail(this.pairs, this._off, this._travel);
+  const _Trail(this.pairs, this._travel);
 
-  static const _Trail none = _Trail(<(int, int)>[], 0, 0);
+  static const _Trail none = _Trail(<(int, int)>[], 0);
 
   final List<(int, int)> pairs;
-  final double _off, _travel;
+  final double _travel;
 
-  /// More of them are better, then closer ones, and then nearer ones.
+  /// More of them are better, and then nearer ones.
   bool isBetterThan(_Trail other) {
     final more = pairs.length - other.pairs.length;
-    if (more != 0) return more > 0;
-    if ((_off - other._off).abs() > 0.2) return _off < other._off;
-    return _travel < 0.95 * other._travel;
+    return more != 0 ? more > 0 : _travel < 0.95 * other._travel;
   }
 }
 
 /// How a part of one icon would become one of another by nothing but moving and
-/// changing its size, or how several would.
+/// changing its size.
 final class _Fit {
   _Fit._(
     this.fromX,
@@ -261,27 +256,6 @@ final class _Fit {
     return _Fit._(px, py, qx, qy, size / n, other / n, both / n);
   }
 
-  /// How they would all go the same way.
-  factory _Fit.ofAll(List<_Fit> fits) {
-    final n = fits.length;
-    var px = 0.0, py = 0.0, qx = 0.0, qy = 0.0;
-    for (final fit in fits) {
-      px += fit.fromX / n;
-      py += fit.fromY / n;
-      qx += fit.toX / n;
-      qy += fit.toY / n;
-    }
-    var size = 0.0, other = 0.0, both = 0.0;
-    for (final fit in fits) {
-      final ax = fit.fromX - px, ay = fit.fromY - py;
-      final bx = fit.toX - qx, by = fit.toY - qy;
-      size += (fit._size + ax * ax + ay * ay) / n;
-      other += (fit._other + bx * bx + by * by) / n;
-      both += (fit._both + ax * bx + ay * by) / n;
-    }
-    return _Fit._(px, py, qx, qy, size, other, both);
-  }
-
   /// How many steps along a line two are compared, and how many small ones each of these
   /// is made up of. Powers of two.
   static const int _around = 16, _fine = 4;
@@ -336,10 +310,6 @@ final class _Fit {
   /// What is left of the difference if they are as large as each other, from none to
   /// all of it.
   double get _unlike => 1 - _both * _both / (_size * _other);
-
-  /// The square of how far off they still are when one has become the other as well as
-  /// it can, by the measure of the smaller one.
-  double get rest => math.min(_size, _other) * _unlike;
 
   /// The square of how far off the second is from where the first would be at [scale]
   /// and moved by [dx] and [dy], by the measure of the smaller one.

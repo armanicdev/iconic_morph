@@ -1076,15 +1076,10 @@ void main() {
       tester,
     ) async {
       final sheet = solid('M2 2h20v20H2Z');
-      final menu = icons['menu']!;
-      final g = ShapeMorphGeometry.build(menu, sheet, linear);
-      expect((g.pairs.length, g.exits.length), (1, 2));
-      // One ring follows some of the edge, but is another shape.
+      // A ring follows some of the edge, but is another shape.
       final ring = lines('M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z');
-      for (final (icon, t) in [(menu, 0.5), (ring, 0.3)]) {
-        final ink = await inkOf(tester, shape(icon, sheet, t));
-        expect(ink.at(10, 10), 0, reason: 'its corner is not there yet');
-      }
+      final ink = await inkOf(tester, shape(ring, sheet, 0.3));
+      expect(ink.at(10, 10), 0, reason: 'its corner is not there yet');
       // And a shade of the whole is not the whole.
       final tinted = IconGeometry.parse(
         '<svg viewBox="0 0 24 24"><path fill="red" opacity=".3" '

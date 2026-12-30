@@ -82,13 +82,13 @@ final class _Way {
       }
     }
     return ways
-      ..removeWhere((way) => way.share < 0.1 || way._isNear(0, 0))
+      ..removeWhere((way) => way._isNear(0, 0))
       ..sort((a, b) => b.share.compareTo(a.share));
   }
 
   /// A quarter of the icon.
   static const double _far = 6;
-  static const int _multitude = 100000;
+  static const int _multitude = 10000;
 
   bool _isNear(double x, double y) =>
       (this.x - x).abs() < 0.1 && (this.y - y).abs() < 0.1;

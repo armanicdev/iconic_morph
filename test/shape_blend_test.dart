@@ -93,7 +93,7 @@ void main() {
         gaps(
           ring,
           'M${12 - slant} ${12 - slant}a9 9 0 0 1 ${2 * slant} 0'
-          'M12 3a9 9 0 0 1 9 9',
+          'M3 12a9 9 0 0 1 9-9',
         ),
         isNull,
       );
@@ -101,12 +101,14 @@ void main() {
 
     test('may lie across the rest of the line', () {
       // The middle of it is where the line crosses itself.
-      expectGaps(
-        'M4 4L20 20H4L20 4',
-        'M6 18L18 6',
-        (math.sqrt(512) + 16 + math.sqrt(8)) / 4,
-        1,
-      );
+      for (final part in const ['M6 18L18 6', 'M6 6L18 18']) {
+        expectGaps(
+          'M4 4L20 20H4L20 4',
+          part,
+          (math.sqrt(512) + 16 + math.sqrt(8)) / 4,
+          1,
+        );
+      }
       // An end of it touches another stretch.
       expectGaps('M18 4v16h-12v-8h12', 'M18 12h-12v8', 28 / 4, 1);
       expectGaps('M18 4v16h-12v-8h12', 'M6 20v-8h12', 28 / 4, 1);
@@ -137,7 +139,7 @@ void main() {
         expect(
           partners(
             _lines(circle(7, 12, 4)),
-            _lines(circle(16, 12, 4) + circle(10, 12, 4, from: from)),
+            _lines(circle(13, 12, 4) + circle(10, 12, 4, from: from)),
           ),
           {(0, 1)},
           reason: 'started at $i',
@@ -145,8 +147,8 @@ void main() {
         // A line that becomes a ring opens into it from wherever is best.
         expect(
           partners(
-            _lines('M3 9q8 6 0 6'),
-            _lines(circle(19, 12, 4) + circle(9, 12, 4, from: from)),
+            _lines('M10.449 8.272A4 4 0 1 1 6.835 8.636'),
+            _lines(circle(13, 12, 4) + circle(9, 12, 4, from: from)),
           ),
           {(0, 1)},
           reason: 'started at $i',

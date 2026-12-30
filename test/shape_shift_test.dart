@@ -27,8 +27,8 @@ void main() {
       expect(shift(arrow, d), isAt(2, 3), reason: d);
       expect(shift(d, arrow), isAt(-2, -3), reason: d);
     }
-    // One that is upright, and has nothing that is not.
-    expect(shift('M4 4v9h3v-9z', 'M9 5h-3v9h3z'), isAt(2, 1));
+    // And one that has next to nothing but upright ones.
+    expect(shift('M4 3h1v18h-1z', 'M7 3h-1v18h1z'), isAt(2, 0));
   });
 
   test('it is the one that is just like it', () {

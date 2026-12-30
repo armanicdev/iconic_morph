@@ -30,7 +30,7 @@ final class Kin {
   ///
   /// Two solids have to have [least] of their edges in common, one's part and the
   /// other's taken together. Two lines that [belong] together are kin however little
-  /// they have.
+  /// they have. Not all of them are close, see [isClose].
   static List<Kin> among(
     List<IconPiece> sources,
     List<IconPiece> targets,
@@ -90,7 +90,7 @@ final class Kin {
       for (final kin in found.values)
         if (kin.goes.isNotEmpty &&
             kin.comes.isNotEmpty &&
-            kin._isClose &&
+            (kin.isClose || kin._isTile) &&
             !kin._isDash(sources, targets))
           kin,
     ];
@@ -100,8 +100,6 @@ final class Kin {
   /// takes next to nothing to tell.
   static bool _mayBeKin(IconPiece a, IconPiece b, (double, double) pens) =>
       a.opacity == b.opacity &&
-      a.bounds.isFinite &&
-      b.bounds.isFinite &&
       a.bounds.inflate(pens.$1).overlaps(b.bounds.inflate(pens.$2)) &&
       (a.ink.fill || b.ink.fill || _runsAlong(a, b) || _runsAlong(b, a));
 
@@ -165,14 +163,32 @@ final class Kin {
   /// half.
   late final double _edges = _edgesOfEach.$1 + _edgesOfEach.$2;
 
-  /// Whether they have enough in common for one to be a state of the other.
-  bool get _isClose {
+  /// Whether they have enough in common for one to be a state of the other. If not, all
+  /// there is to it is that one is a tile with room for the other on it.
+  bool get isClose {
     if (_edges > 1) return true;
     if (!goes.followedBy(comes).any((part) => part.ink.fill)) return false;
     final a = _before.area, b = _after.area, both = _both.area;
     // What has other edges may yet be the same, only bolder or sharper.
     return both > 0.6 * math.min(a, b) &&
         (_edges > 0.7 || both > 0.6 * (a + b - both));
+  }
+
+  /// Whether one of them is a tile with something cut out of it, and so much larger that
+  /// there is room on it for the other.
+  bool get _isTile {
+    final isFirst = _before.area > _after.area;
+    final (tile, sign) = isFirst ? (_before, _after) : (_after, _before);
+    if (tile.area < 2 * sign.area || _both.area < 0.6 * sign.area) return false;
+    final figures = <Figure>[
+      for (final part in isFirst ? goes : comes)
+        if (part.ink.fill) Figure.of(part),
+    ];
+    if (figures.every((figure) => figure.holes.isEmpty)) return false;
+    final whole = InkMap.within(
+      figures.map((figure) => figure.edge.flattened(0.1)),
+    );
+    return sign.sharedWith(whole) > 0.9 * sign.area;
   }
 
   /// Whether one is but a dash to the other, which has nothing to do with it. That is so
@@ -204,10 +220,13 @@ final class Kin {
     return parts.any((p) => p.ink.fill) && !parts.every((p) => p.ink.fill);
   }
 
+  /// Whether they are one part each.
+  bool get isPair => goes.length == 1 && comes.length == 1;
+
   /// Whether they are one part each, put together in the same way, and so could well
   /// be one thing that has moved or changed its shape.
-  late final bool isOne = () {
-    if (isMixed || goes.length > 1 || comes.length > 1) return false;
+  late final bool _isOne = () {
+    if (isMixed || !isPair) return false;
     final a = goes.single, b = comes.single;
     return a.ink.fill
         ? Figure.of(a).isBuiltLike(Figure.of(b))
@@ -223,13 +242,11 @@ final class Kin {
   bool isMessy(InkMap half) {
     final both = _both.area, apart = _before.area + _after.area - 2 * both;
     final lost = (_both - half).area, stray = (half - (_before | _after)).area;
-    if (isOne) {
+    if (_isOne) {
       // A knob that slides takes a bite out of what it slides on, but no more than
-      // half of what it changes there. And without a hole, there is no knob.
-      final slides = Figure.of(goes.single).holes.isNotEmpty;
+      // half of what it changes there.
       if (lost > 0.1 * both && lost > 0.6 * apart) return true;
-      if (_edges <= 1) return false;
-      if (lost > 0.3 * both && !slides) return true;
+      if (lost > 0.3 * both && !_hasKnob) return true;
       // Nothing slides where one has all that the other has.
       final isMore = both > 0.95 * math.min(_before.area, _after.area);
       return stray > math.max((isMore ? 0.2 : 0.35) * both, 0.65 * apart);
@@ -240,6 +257,14 @@ final class Kin {
         : lost > 0.2 * both ||
             lost + stray > math.max(0.15 * both, 0.5 * apart);
   }
+
+  /// Whether there may be a knob in it, that is, a hole as large as one in the other.
+  bool get _hasKnob => Figure.of(goes.single).holes.any(
+    (hole) => Figure.of(comes.single).holes.any((other) {
+      final a = hole.doubleArea.abs(), b = other.doubleArea.abs();
+      return math.min(a, b) > 0.8 * math.max(a, b);
+    }),
+  );
 
   /// Whether [part] is a line that is the edge of a solid in the other icon. All it
   /// has to do is to become a hair.

@@ -105,6 +105,11 @@ void main() {
     expectBothWays(icon, solids([bar, square(16 * 0.26)]), {});
     // Not the same shape, nor the same with another hole in it, or with none.
     expectBothWays(icon, solids([bar, 'M12 6l5 9h-10z']), {});
+    expectBothWays(
+      lines(['M4 20v-16h16']),
+      lines(['M1 1h22', 'M8 16c8 0 8 0 8-8']),
+      {},
+    );
     final ring = solids(['${square(16)}${square(12)}']);
     expectBothWays(ring, solids([bar, '${square(8)}${square(6)}']), {(0, 1)});
     expectBothWays(ring, solids([bar, '${square(8)}${square(1)}']), {});
@@ -149,17 +154,9 @@ void main() {
 
   group('if it is there twice,', () {
     const arrow = 'M4 10h8v-4l6 6l-6 6v-4h-8z';
-    String copy(double x, double y, [double stretch = 1]) =>
-        'M$x ${y}h${4 * stretch}v-2l3 3l-3 3v-2h${-4 * stretch}z';
+    String copy(double x, double y) => 'M$x ${y}h4v-2l3 3l-3 3v-2h-4z';
 
-    test('it is the closer copy', () {
-      // The one that is further off is the same, and the other a little longer.
-      expectBothWays(solids([arrow]), solids([copy(8, 11, 1.4), copy(16, 2)]), {
-        (0, 1),
-      });
-    });
-
-    test('of two as close, it is the nearer one', () {
+    test('it is the nearer one', () {
       expectBothWays(solids([arrow]), solids([copy(8, 11), copy(16, 2)]), {
         (0, 0),
       });
