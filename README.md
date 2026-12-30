@@ -261,8 +261,8 @@ direction at any distance along a curve. To paint with a clock of your own,
 ## What it costs
 
 On a 2.1 GHz server core, painting one animated icon takes the UI thread 1 to 8 µs
-of the 8,300 it has for a frame at 120 Hz. Reading an SVG takes about 13 µs, and
-working out a morph 5 to 100, once. Only the icon's own layer repaints, no widget
+of the 8,300 it has for a frame at 120 Hz. Reading an SVG takes about 11 µs, and
+working out a morph 5 to 200, once. Only the icon's own layer repaints, no widget
 rebuilds, and an idle blink asks for no frames at all until the next one.
 
 [`example/tool/benchmark.dart`](example/tool/benchmark.dart) measures it on your

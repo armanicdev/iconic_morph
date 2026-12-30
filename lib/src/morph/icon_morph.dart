@@ -389,7 +389,7 @@ class IconicMorphPainter extends CustomPainter {
               (geom.to.strokeWidth - geom.from.strokeWidth) * t;
       final scale = size.shortestSide / box;
       if (color.a < 1) {
-        drawAsOne(canvas, box, color, (solid) {
+        drawAsOne(canvas, box, color, mayBeBlurred: motionBlur, (solid) {
           _pen.color = solid;
           _paintFlight(canvas, t, scale);
         });

@@ -116,12 +116,14 @@ void main() {
         for (final t in const [0.0, 0.001, 0.3, 0.6, 0.999, 1.0]) {
           final clock = AlwaysStoppedAnimation<double>(t);
           for (final make in <CustomPainter Function(Color)>[
-            (color) => IconicMorphPainter(
-              geom: MorphGeometry.build(a, b, plan),
-              plan: plan,
-              color: color,
-              progress: clock,
-            ),
+            for (final blur in const [false, true])
+              (color) => IconicMorphPainter(
+                geom: MorphGeometry.build(a, b, plan),
+                plan: plan,
+                color: color,
+                progress: clock,
+                motionBlur: blur,
+              ),
             (color) => ShapeMorphPainter(
               geometry: ShapeMorphGeometry.build(a, b, spec),
               color: color,
@@ -138,6 +140,26 @@ void main() {
         }
       }
     });
+  });
+
+  test('something blurred is faded by a filter', () {
+    // With a mere colour, Impeller draws it at full strength where there is nothing
+    // else to see.
+    const plan = IconMorphPlan();
+    final painter = IconicMorphPainter(
+      geom: MorphGeometry.build(icons['menu']!, icons['close']!, plan),
+      plan: plan,
+      color: faded,
+      progress: const AlwaysStoppedAnimation<double>(0.4),
+      motionBlur: true,
+    );
+    expect(
+      (Canvas canvas) => painter.paint(canvas, const Size.square(24)),
+      paints..something(
+        (method, args) =>
+            method == #saveLayer && (args.last as Paint).colorFilter != null,
+      ),
+    );
   });
 
   group('on its way in', () {

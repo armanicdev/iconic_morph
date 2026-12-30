@@ -152,14 +152,20 @@ final class Ink {
 ///
 /// Drawn straight in translucent ink, lines would show through each other where
 /// they cross, and an outline through the shape it goes round.
+///
+/// If any of it [mayBeBlurred], that has to be said.
 void drawAsOne(
   Canvas canvas,
   double box,
   Color color,
-  void Function(Color solid) draw,
-) {
+  void Function(Color solid) draw, {
+  bool mayBeBlurred = false,
+}) {
   assert(!_together, 'lines that wait would miss the layer they belong in');
-  canvas.saveLayer(_roomFor(box), _fading(color.a));
+  canvas.saveLayer(
+    _roomFor(box),
+    mayBeBlurred ? _fadingBlur(color.a) : _fading(color.a),
+  );
   draw(color.withValues(alpha: 1));
   canvas.restore();
 }
@@ -193,6 +199,20 @@ Rect _roomFor(double box) => Rect.fromLTWH(0, 0, box, box).inflate(box / 2);
 /// What to put a layer down with for it to come out at [alpha].
 Paint _fading(double alpha) =>
     Paint()..color = Color.from(alpha: alpha, red: 0, green: 0, blue: 0);
+
+/// The same for a layer that may hold nothing but something blurred.
+///
+/// Impeller saves itself a layer with a single thing in it, and has that thing fade
+/// instead. It forgets that a blur cannot, which then comes out at full strength.
+/// It does no such thing where the fading is left to a filter.
+Paint _fadingBlur(double alpha) =>
+    Paint()
+      ..colorFilter = ColorFilter.matrix(<double>[
+        ...<double>[1, 0, 0, 0, 0],
+        ...<double>[0, 1, 0, 0, 0],
+        ...<double>[0, 0, 1, 0, 0],
+        ...<double>[0, 0, 0, alpha, 0],
+      ]);
 
 /// A blur of [sigma] on a canvas drawn at [scale] logical pixels to the unit, or
 /// null when it comes to less than half a pixel of the screen.

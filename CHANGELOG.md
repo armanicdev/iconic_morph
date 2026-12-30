@@ -178,21 +178,21 @@ on a 2.1 GHz Xeon. The effects left out cost about what they did.
 
 | | 1.10.0 | 2.0.0 |
 | --- | ---: | ---: |
-| `IconicMorph` | 13.5 | 3.0 |
-| `IconicShapeMorph` | 9.5 | 2.6 |
-| `IconSpin3D` | 6.4 | 2.5 |
-| `IconTrimDraw` | 3.2 | 1.9 |
-| `IconDetailSpin` | 7.3 | 2.9 |
-| `IconGridPop` | 6.9 | 2.5 |
-| `IconLineShrink` | 4.3 | 2.9 |
-| `IconBlink` | 2.3 | 1.0 |
-| `IconInboxRiffle` | 181 | 3.0 |
-| reading an SVG, once | 54 | 13 |
+| `IconicMorph` | 12.6 | 3.7 |
+| `IconicShapeMorph` | 8.7 | 3.0 |
+| `IconSpin3D` | 5.7 | 2.5 |
+| `IconTrimDraw` | 3.1 | 1.7 |
+| `IconDetailSpin` | 6.7 | 2.8 |
+| `IconGridPop` | 6.2 | 2.9 |
+| `IconLineShrink` | 4.0 | 2.5 |
+| `IconBlink` | 2.2 | 1.0 |
+| `IconInboxRiffle` | 175 | 3.6 |
+| reading an SVG, once | 51 | 11 |
 
 The raster thread gains as well: 144 morphs on one screen take a software renderer
-4.9 ms a frame, where they took 17.3. Working out a morph takes longer than it did,
-60 to 90 µs instead of 25, for the sake of a better one. It happens once for a pair
-of icons, though, and no longer for every widget that shows them.
+4.8 ms a frame, where they took 16.0. Working out a morph takes longer than it did,
+some 80 µs instead of 25, for the sake of a better one. It happens once for a pair of
+icons, though, and no longer for every widget that shows them.
 
 ## 1.10.0
 
