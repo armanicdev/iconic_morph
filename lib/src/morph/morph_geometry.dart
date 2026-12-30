@@ -212,7 +212,7 @@ class MorphGeometry {
     var least = double.infinity;
     for (final (cost, i, j, a, b) in rough) {
       // They come cheapest first and strain only adds, so this is the end.
-      if (cost >= least) break;
+      if (best != null && cost >= least) break;
       final flight = _Flight.between(
         a.point,
         a.heading,
@@ -221,7 +221,7 @@ class MorphGeometry {
         plan,
       );
       final total = cost + flight.strain;
-      if (total >= least) continue;
+      if (best != null && total >= least) continue;
       least = total;
       best = _Trip(
         i,

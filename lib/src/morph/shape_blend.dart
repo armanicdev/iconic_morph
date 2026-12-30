@@ -685,14 +685,10 @@ final class PieceMatcher {
         if (sum < best) best = sum;
       }
     }
-    final cost =
-        math.sqrt(best / (n + 1)) +
+    return math.sqrt(best / (n + 1)) +
         unlike(p.length, q.length) +
         (p.isClosed == q.isClosed ? 0 : 1.5) +
         (a.isFill == b.isFill ? 0 : 1);
-    // Geometry made by hand may hold anything, and there is no choosing the
-    // least of what cannot be compared.
-    return cost.isFinite ? cost : 1e6;
   }
 
   /// What it costs two lines to be of the lengths [a] and [b]. Like should become
@@ -729,6 +725,13 @@ final class PieceMatcher {
     if (n == 0 || cost.first.isEmpty) return List<int>.filled(n, -1);
     if (n * cost.first.length > crowd) {
       return List<int>.generate(n, (i) => i < cost.first.length ? i : -1);
+    }
+    // Geometry made by hand may hold anything, and there is no choosing the least of
+    // what cannot be compared.
+    for (final row in cost) {
+      for (var j = 0; j < row.length; j++) {
+        if (!row[j].isFinite) row[j] = 1e6;
+      }
     }
     return n <= cost.first.length
         ? _assign(cost)

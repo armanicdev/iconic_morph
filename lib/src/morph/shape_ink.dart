@@ -82,7 +82,6 @@ final class Kin {
   /// takes next to nothing to tell.
   static bool _mayBeKin(IconPiece a, IconPiece b, (double, double) pens) =>
       a.opacity == b.opacity &&
-      // Geometry made by hand may hold anything.
       a.bounds.isFinite &&
       b.bounds.isFinite &&
       a.bounds.inflate(pens.$1).overlaps(b.bounds.inflate(pens.$2)) &&
@@ -437,12 +436,13 @@ final class _Lines {
 
   /// The first of the lines that is not before [at].
   static int _after(double at) {
-    final line = (at / apart - 0.5).ceil();
-    return line < 0
-        ? 0
-        : line > count
-        ? count
-        : line;
+    final line = at / apart - 0.5;
+    // In this order, for there may be anything in geometry made by hand.
+    return line > 0
+        ? line < count
+            ? line.ceil()
+            : count
+        : 0;
   }
 
   /// Where on each line ink begins and ends, by turns.
@@ -535,7 +535,11 @@ final class _Ink {
   void add(double at) =>
       _n > _start && at - _at[_n - 1] < _nothing ? _n-- : _at[_n++] = at;
 
-  void finish(int line) => _first[line + 1] = _start = _n;
+  void finish(int line) {
+    // Whatever begins ends, unless it has no place on earth.
+    if ((_n - _start).isOdd) _n--;
+    _first[line + 1] = _start = _n;
+  }
 
   _Lines get lines => _Lines._(Float64List.sublistView(_at, 0, _n), _first);
 }
