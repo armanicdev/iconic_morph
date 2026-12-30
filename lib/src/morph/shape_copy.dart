@@ -51,7 +51,7 @@ final class IconCopy {
     var isTie = false;
     void look(int i, int j) {
       final fit = _fits[i * m + j];
-      if (fit == null || !fit.isAlike) return;
+      if (fit == null || !fit.isAlike(_from[i], _to[j])) return;
       final trail = _follow(fit);
       if (trail.pairs.length == 1 && _isFrame(i, j, fit.scale)) return;
       final isLike = trail.pairs.length == best.pairs.length;
@@ -109,8 +109,12 @@ final class IconCopy {
       var least = _near * _near;
       for (var j = 0; j < m; j++) {
         if (taken[j]) continue;
-        final apart = _fits[i * m + j]?.offBy(scale, dx, dy);
-        if (apart == null || apart >= least) continue;
+        final other = _fits[i * m + j];
+        if (other == null || other.offByAtLeast(scale, dx, dy) >= least) {
+          continue;
+        }
+        final apart = other.offBy(scale, dx, dy);
+        if (apart >= least) continue;
         least = apart;
         at = j;
       }
@@ -151,16 +155,25 @@ final class _Trail {
 /// How a part of one icon would become one of another by nothing but moving and
 /// changing its size.
 final class _Fit {
-  _Fit._(
-    this.fromX,
-    this.fromY,
-    this.toX,
-    this.toY,
-    this._size,
-    this._other,
-    this._both, {
-    this.isAlike = true,
-  });
+  /// Lines that go through [_p] and [_q], step by step, or rings if [_isRing].
+  _Fit._(this._p, this._q, {required bool isRing}) : _isRing = isRing {
+    // The last point of a ring is the first again.
+    final n = _n;
+    for (var i = 0; i < n; i++) {
+      final u = 2 * _fine * i;
+      fromX += _p[u] / n;
+      fromY += _p[u + 1] / n;
+      toX += _q[u] / n;
+      toY += _q[u + 1] / n;
+    }
+    for (var i = 0; i < n; i++) {
+      final u = 2 * _fine * i;
+      final ax = _p[u] - fromX, ay = _p[u + 1] - fromY;
+      final bx = _q[u] - toX, by = _q[u + 1] - toY;
+      _size += (ax * ax + ay * ay) / n;
+      _other += (bx * bx + by * by) / n;
+    }
+  }
 
   /// Null if they are not even the same kind of thing.
   static _Fit? of(IconPiece a, IconPiece b) {
@@ -174,81 +187,7 @@ final class _Fit {
         !Figure.of(a).isBuiltLike(Figure.of(b))) {
       return null;
     }
-    final fit = _Fit._between(_pointsOf(a), _pointsOf(b), isRing: isRing);
-    return _Fit._(
-      fit.fromX,
-      fit.fromY,
-      fit.toX,
-      fit.toY,
-      fit._size,
-      fit._other,
-      fit._both,
-      isAlike: fit._isAlike(a, b, isRing: isRing),
-    );
-  }
-
-  /// Lines that go through [p] and [q], step by step, or rings if [isRing].
-  factory _Fit._between(Float64List p, Float64List q, {required bool isRing}) {
-    // The last point of a ring is the first again.
-    final n = isRing ? _around : _around + 1;
-    var px = 0.0, py = 0.0, qx = 0.0, qy = 0.0;
-    for (var i = 0; i < n; i++) {
-      final u = 2 * _fine * i;
-      px += p[u];
-      py += p[u + 1];
-      qx += q[u];
-      qy += q[u + 1];
-    }
-    px /= n;
-    py /= n;
-    qx /= n;
-    qy /= n;
-    var size = 0.0, other = 0.0;
-    for (var i = 0; i < n; i++) {
-      final u = 2 * _fine * i;
-      final ax = p[u] - px, ay = p[u + 1] - py;
-      final bx = q[u] - qx, by = q[u + 1] - qy;
-      size += ax * ax + ay * ay;
-      other += bx * bx + by * by;
-    }
-
-    // How well they agree one after the other, or the other way round, if a ring is
-    // taken to start [k] small steps further on.
-    double agree(int way, int k) {
-      const all = _around * _fine;
-      var sum = 0.0;
-      for (var i = 0; i < n; i++) {
-        final at = _fine * (way > 0 ? i : n - 1 - i);
-        final u = 2 * _fine * i, v = 2 * (isRing ? (at + k) & (all - 1) : at);
-        sum += (p[u] - px) * (q[v] - qx) + (p[u + 1] - py) * (q[v + 1] - qy);
-      }
-      return sum;
-    }
-
-    var both = double.negativeInfinity;
-    for (var way = -1; way < 2; way += 2) {
-      var start = 0;
-      var most = agree(way, 0);
-      void look(int k) {
-        final sum = agree(way, k);
-        if (sum <= most) return;
-        most = sum;
-        start = k;
-      }
-
-      if (isRing) {
-        for (var k = 1; k < _around; k++) {
-          look(k * _fine);
-        }
-        // It may have been started anywhere between two of the points.
-        final near = start;
-        for (var k = 1 - _fine; k < _fine; k++) {
-          if (k != 0) look(near + k);
-        }
-      }
-      both = math.max(both, most);
-    }
-    return _Fit._(px, py, qx, qy, size / n, other / n, both / n);
+    return _Fit._(_pointsOf(a), _pointsOf(b), isRing: isRing);
   }
 
   /// How many steps along a line two are compared, and how many small ones each of these
@@ -260,6 +199,62 @@ final class _Fit {
 
   static final Expando<Float64List> _points = Expando<Float64List>('IconCopy');
 
+  final Float64List _p, _q;
+  final bool _isRing;
+
+  /// How many points of either count.
+  int get _n => _isRing ? _around : _around + 1;
+
+  /// The middle of the one, and of the other.
+  double fromX = 0, fromY = 0, toX = 0, toY = 0;
+
+  /// The square of how large either is.
+  double _size = 0, _other = 0;
+
+  /// How much they agree in that, at the best. That takes a while to find out.
+  late final double _both = () {
+    var both = double.negativeInfinity;
+    for (var way = -1; way < 2; way += 2) {
+      var start = 0;
+      var most = _agree(way, 0);
+      void look(int k) {
+        final sum = _agree(way, k);
+        if (sum <= most) return;
+        most = sum;
+        start = k;
+      }
+
+      if (_isRing) {
+        for (var k = 1; k < _around; k++) {
+          look(k * _fine);
+        }
+        // It may have been started anywhere between two of the points.
+        final near = start;
+        for (var k = 1 - _fine; k < _fine; k++) {
+          if (k != 0) look(near + k);
+        }
+      }
+      both = math.max(both, most);
+    }
+    return both / _n;
+  }();
+
+  /// How well they agree one after the other, or the other way round, if a ring is taken
+  /// to start [k] small steps further on.
+  double _agree(int way, int k) {
+    const all = _around * _fine;
+    final n = _n;
+    var sum = 0.0;
+    for (var i = 0; i < n; i++) {
+      final at = _fine * (way > 0 ? i : n - 1 - i);
+      final u = 2 * _fine * i, v = 2 * (_isRing ? (at + k) & (all - 1) : at);
+      sum +=
+          (_p[u] - fromX) * (_q[v] - toX) +
+          (_p[u + 1] - fromY) * (_q[v + 1] - toY);
+    }
+    return sum;
+  }
+
   static final Float64List _circle = Float64List.fromList(<double>[
     for (var i = 0; i <= _around * _fine; i++) ...<double>[
       math.cos(2 * math.pi * i / (_around * _fine)),
@@ -267,30 +262,21 @@ final class _Fit {
     ],
   ]);
 
-  /// How far a ring is from being a circle.
-  static double _oddityOf(IconPiece ring) =>
-      _oddities[ring] ??=
-          _Fit._between(_pointsOf(ring), _circle, isRing: true)._unlike;
+  /// How far the ring that goes through [points] is from being a circle.
+  static double _oddityOf(Float64List points) =>
+      _oddities[points] ??= _Fit._(points, _circle, isRing: true)._unlike;
 
   static final Expando<double> _oddities = Expando<double>('IconCopy');
 
-  /// The middle of the one, and of the other.
-  final double fromX, fromY, toX, toY;
-
-  /// The square of how large either is, and how much they agree in that.
-  final double _size, _other, _both;
-
-  /// Whether the two are of one shape, and that is one that tells.
-  final bool isAlike;
-
-  bool _isAlike(IconPiece a, IconPiece b, {required bool isRing}) {
+  /// Whether [a] and [b], which these are, are of one shape, and that is one that tells.
+  bool isAlike(IconPiece a, IconPiece b) {
     if (_size < 1 || _other < 1 || scale < 0.3 || scale > 1 / 0.3) return false;
     // An eighth of its size is all it may be off by.
     if (_unlike > 1 / 64) return false;
     // Whatever is more or less round is like anything else that is.
-    if (isRing &&
+    if (_isRing &&
         _unlike > 0.001 &&
-        _unlike > math.max(_oddityOf(a), _oddityOf(b)) / 2) {
+        _unlike > math.max(_oddityOf(_p), _oddityOf(_q)) / 2) {
       return false;
     }
     double lengthOf(IconPiece piece) =>
@@ -308,10 +294,17 @@ final class _Fit {
 
   /// The square of how far off the second is from where the first would be at [scale]
   /// and moved by [dx] and [dy], by the measure of the smaller one.
-  double offBy(double scale, double dx, double dy) {
+  double offBy(double scale, double dx, double dy) =>
+      _offBy(scale, dx, dy, _both);
+
+  /// The same if they were just alike, which is no more than it is.
+  double offByAtLeast(double scale, double dx, double dy) =>
+      _offBy(scale, dx, dy, math.sqrt(_size * _other));
+
+  double _offBy(double scale, double dx, double dy, double both) {
     final x = scale * fromX + dx - toX, y = scale * fromY + dy - toY;
     final off =
-        scale * scale * _size - 2 * scale * _both + _other + x * x + y * y;
+        scale * scale * _size - 2 * scale * both + _other + x * x + y * y;
     return scale > 1 ? off / (scale * scale) : off;
   }
 }

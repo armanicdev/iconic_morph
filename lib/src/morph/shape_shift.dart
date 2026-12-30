@@ -88,6 +88,8 @@ final class _Way {
 
   /// A quarter of the icon.
   static const double _far = 6;
+
+  /// More pairs of stretches than any icon comes to that is not a mosaic.
   static const int _multitude = 10000;
 
   bool _isNear(double x, double y) =>
