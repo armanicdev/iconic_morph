@@ -207,6 +207,127 @@ void main() {
     });
   });
 
+  group('told in one breath with being put on screen,', () {
+    // A tick in place of a label, or another icon under another key.
+    Map<String, Widget Function({required bool autoplay})> widgets() => {
+      'IconicAnimatedIcon':
+          ({required autoplay}) => IconicAnimatedIcon(
+            Icons.close,
+            effect: const IconTrimDraw(duration: ms200),
+            autoplay: autoplay,
+            controller: remote,
+            onEnd: () => ends++,
+          ),
+      'IconicMorph':
+          ({required autoplay}) => IconicMorph(
+            Icons.menu,
+            Icons.close,
+            plan: plan,
+            autoplay: autoplay,
+            controller: remote,
+            onEnd: () => ends++,
+          ),
+    };
+    for (final name in ['IconicAnimatedIcon', 'IconicMorph']) {
+      testWidgets('$name plays, or does not', (tester) async {
+        remote.play();
+        await tester.pumpWidget(host(widgets()[name]!(autoplay: false)));
+        await tester.pumpAndSettle();
+        expect(ends, 1);
+        await tester.pumpWidget(const SizedBox());
+        remote.stop();
+        await tester.pumpWidget(host(widgets()[name]!(autoplay: true)));
+        await tester.pumpAndSettle();
+        expect(ends, 1);
+        // What was said before that is of no interest any more.
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(host(widgets()[name]!(autoplay: true)));
+        await tester.pumpAndSettle();
+        expect(ends, 2);
+      });
+    }
+
+    testWidgets('a hero reacts once it is there', (tester) async {
+      final seen = <IconEffect>{};
+      remote.play();
+      await tester.pumpWidget(
+        host(
+          IconicMorphHero(
+            Icons.menu,
+            intro: const Still(),
+            actionEffect: const Still(id: 1),
+            actionController: remote,
+          ),
+        ),
+      );
+      for (var i = 0; i < 40; i++) {
+        final now = painter<CustomPainter>(tester);
+        if (now is IconEffectPainter) seen.add(now.effect);
+        await tester.pump(frame);
+      }
+      expect(seen, {const Still(), const Still(id: 1)});
+    });
+  });
+
+  testWidgets('a command from a remote control it has only just been given '
+      'counts', (tester) async {
+    final other = IconicAnimatedIconController();
+    addTearDown(other.dispose);
+    Widget icon(
+      IconicAnimatedIconController remote, {
+      String icon = Icons.menu,
+    }) => host(
+      IconicAnimatedIcon(
+        icon,
+        effect: const IconSpin3D(duration: ms200),
+        autoplay: false,
+        controller: remote,
+        onEnd: () => ends++,
+      ),
+    );
+    await tester.pumpWidget(icon(remote));
+    other.play();
+    await tester.pumpWidget(icon(other));
+    await tester.pumpAndSettle();
+    expect(ends, 1);
+    remote.play(); // which it does not listen to any more
+    await tester.pump();
+    await tester.pumpWidget(icon(remote));
+    await tester.pumpAndSettle();
+    expect(ends, 1);
+    // Nor does one that has nothing to say take back what the last one said.
+    final gate = Gate();
+    await tester.pumpWidget(icon(remote, icon: 'slow'));
+    remote.play();
+    await tester.pump();
+    await tester.pumpWidget(icon(other, icon: 'slow 2'));
+    gate.open('slow 2');
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(ends, 2);
+    // To stop counts as well.
+    other.play();
+    await tester.pump(ms100);
+    remote.stop();
+    await tester.pumpWidget(icon(remote, icon: 'slow 2'));
+    await tester.pumpAndSettle();
+    expect(ends, 2);
+
+    Widget hero(IconicAnimatedIconController remote) => host(
+      IconicMorphHero(
+        Icons.menu,
+        actionEffect: const Still(),
+        actionController: remote,
+      ),
+    );
+    await tester.pumpWidget(hero(remote));
+    other.play();
+    await tester.pumpWidget(hero(other));
+    await tester.pump();
+    expect(painter<IconEffectPainter>(tester).effect, const Still());
+    await tester.pumpAndSettle();
+  });
+
   group('told in the frame in which it gets there,', () {
     // Two icons side by side, and the end of the one is what tells the other.
     Widget pair({

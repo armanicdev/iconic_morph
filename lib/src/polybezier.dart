@@ -392,6 +392,47 @@ final class Polybezier {
   static const int _cuts = 6;
   static final Float64List _chords = Float64List(3 * _cuts + 3);
 
+  /// The joints of as many chords as it takes to stray from the curve by no more
+  /// than [give].
+  Float64List flattened(double give) {
+    final out = <double>[xy[0], xy[1]];
+    for (var k = 0; k < segments; k++) {
+      final i = 6 * k;
+      if (straight[k] == 1) {
+        out.addAll(<double>[xy[i + 6], xy[i + 7]]);
+        continue;
+      }
+      // How far each three handles in a row are from lying evenly on a line bounds
+      // how far the curve bends away from one.
+      double bend(int a) {
+        final x = xy[i + a] - 2 * xy[i + a + 2] + xy[i + a + 4];
+        final y = xy[i + a + 1] - 2 * xy[i + a + 3] + xy[i + a + 5];
+        return math.sqrt(x * x + y * y);
+      }
+
+      final n =
+          math
+              .sqrt(0.75 * math.max(bend(0), bend(2)) / give)
+              .clamp(1.0, 64.0)
+              .ceil();
+      for (var j = 1; j < n; j++) {
+        final t = j / n, u = 1 - t;
+        final a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t;
+        final d = t * t * t;
+        for (var axis = 0; axis < 2; axis++) {
+          out.add(
+            a * xy[i + axis] +
+                b * xy[i + 2 + axis] +
+                c * xy[i + 4 + axis] +
+                d * xy[i + 6 + axis],
+          );
+        }
+      }
+      out.addAll(<double>[xy[i + 6], xy[i + 7]]);
+    }
+    return Float64List.fromList(out);
+  }
+
   // ── drawing ───────────────────────────────────────────────────────────────
 
   /// Adds the whole contour to [out].

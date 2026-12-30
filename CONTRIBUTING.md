@@ -24,8 +24,9 @@ What moves it:
 - **`morph/morph_geometry.dart`** plans the morph in which one line travels: which
   line, where to, and by what route. `morph/icon_morph.dart` paints it.
 - **`morph/shape_morph.dart`** plans and paints the morph in place: what holds
-  still, where a gap opens, what becomes what. The matching and the blending are in
-  `morph/shape_blend.dart`.
+  still, where a gap opens, what fills in, what becomes what. The matching and the
+  blending are in `morph/shape_blend.dart`, and what there is to know of a solid, its
+  holes and whatever it covers, in `morph/shape_figure.dart`.
 - **`playback.dart`** decides when anything starts, rests, turns round or stops,
   once, for every widget. The widgets only say what that looks like.
 
@@ -41,7 +42,8 @@ What moves it:
 - Painting allocates as little as it can: planning may take its time, a frame may
   not.
 - Whatever is translucent is faded as a whole (`drawAsOne` in `ink.dart`), and no
-  line shows through another.
+  line shows through another. Nor does anything jump: where there is nothing between
+  two things, one dissolves into the other (`dissolve`).
 - While painting, a curve is asked with `at`, and not with `transform`, whose answers
   go up in steps.
 - Tests measure how much ink lands where. There are no golden images to go stale

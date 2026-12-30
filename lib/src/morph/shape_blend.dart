@@ -137,7 +137,10 @@ final class LineBlend {
       final now = <Float64List>[for (final hole in holes) hole._at(step / 10)];
       final boxes = <Rect>[for (final xy in now) _boxOf(xy)];
       for (var i = 0; i < now.length; i++) {
-        stray = stray || !isIn(now[i], rim, edge, every: true);
+        stray =
+            stray ||
+            !isIn(now[i], rim, edge, every: true) ||
+            isIn(rim, now[i], holes[i], every: false);
         for (var j = 0; j < i; j++) {
           if (boxes[i].overlaps(boxes[j]) &&
               !apart[i].contains(j) &&
@@ -537,115 +540,6 @@ final class LineGaps {
   }
 
   static final Expando<Float64List> _tracks = Expando<Float64List>('LineGaps');
-}
-
-/// Tells which lines a solid is drawn over.
-///
-/// The solid form of an icon keeps to the edges of the one in outline, and what is
-/// a line in both is a thin shape in it. None of that has to move for the one to
-/// become the other.
-abstract final class LinesUnder {
-  /// How much of its edge a solid shares with the lines under it, at the least.
-  /// Any less, and it is another shape that they happen to lie in.
-  static const double _some = 0.25;
-
-  /// The same for a single ring, which could just as well turn into another shape.
-  static const double _most = 0.6;
-
-  /// Those of [lines], [pen] units wide, that lie under [solid] give or take
-  /// [tolerance]. There are none unless its edge follows them.
-  static List<IconPiece> of(
-    IconPiece solid,
-    List<IconPiece> lines, {
-    required double pen,
-    required double tolerance,
-  }) {
-    if (!solid.isFill || solid.opacity < 1) return const <IconPiece>[];
-    final box = solid.bounds.inflate(tolerance);
-    late final edges = <Float64List>[
-      for (final c in solid.contours) _trackOf(c.curve),
-    ];
-    final under = <IconPiece>[
-      for (final line in lines)
-        if (!line.ink.fill &&
-            line.opacity >= 1 &&
-            box.contains(line.bounds.topLeft) &&
-            box.contains(line.bounds.bottomRight) &&
-            _isUnder(solid, edges, line, pen * line.ink.weight / 2, tolerance))
-          line,
-    ];
-    if (under.isEmpty) return under;
-
-    final edge = _trackOf(solid.outline.curve);
-    final n = edge.length ~/ 2;
-    var shared = 0;
-    for (var i = 1; i < n; i++) {
-      final x = edge[2 * i], y = edge[2 * i + 1];
-      final isShared = under.any(
-        (line) =>
-            _distance(_trackOf(line.outline.curve), x, y) <=
-            pen * line.ink.weight / 2 + tolerance,
-      );
-      if (isShared) shared++;
-    }
-    final isRing = under.length == 1 && under.single.outline.isClosed;
-    final least = isRing ? _most : _some;
-    return shared < least * (n - 1) ? const <IconPiece>[] : under;
-  }
-
-  /// Whether [line], [half] of its width to either side, is covered by [solid].
-  static bool _isUnder(
-    IconPiece solid,
-    List<Float64List> edges,
-    IconPiece line,
-    double half,
-    double tolerance,
-  ) {
-    final curve = line.outline.curve;
-    final track = _trackOf(curve);
-    final n = track.length ~/ 2;
-    // A line that is cut off square ends at the edge, and not half a width inside.
-    final isCut = !curve.isClosed && line.ink.cap != StrokeCap.round;
-    final skip = isCut ? (half * (n - 1) / curve.length).ceil() : 0;
-    if (n <= 2 * skip) return false;
-    for (var i = skip; i < n - skip; i++) {
-      final x = track[2 * i], y = track[2 * i + 1];
-      var winding = 0;
-      for (final c in solid.contours) {
-        winding += c.curve.windingAt(x, y);
-      }
-      if (solid.ink.evenOdd ? winding.isEven : winding == 0) return false;
-      for (final edge in edges) {
-        if (_distance(edge, x, y) < half - tolerance) return false;
-      }
-    }
-    return true;
-  }
-
-  static double _distance(Float64List track, double x, double y) {
-    var best = double.infinity;
-    for (var i = 2; i < track.length; i += 2) {
-      final ax = track[i - 2], ay = track[i - 1];
-      final dx = track[i] - ax, dy = track[i + 1] - ay;
-      final l2 = dx * dx + dy * dy;
-      final t =
-          l2 > 0 ? (((x - ax) * dx + (y - ay) * dy) / l2).clamp(0.0, 1.0) : 0.0;
-      final ex = x - ax - dx * t, ey = y - ay - dy * t;
-      best = math.min(best, ex * ex + ey * ey);
-    }
-    return math.sqrt(best);
-  }
-
-  /// A point for about every unit of [curve], which at that is as good as the
-  /// curve itself.
-  static Float64List _trackOf(Polybezier curve) =>
-      _tracks[curve] ??= curve.roughSample(
-        curve.length.clamp(4, 100).ceil() + 1,
-      );
-
-  static final Expando<Float64List> _tracks = Expando<Float64List>(
-    'LinesUnder',
-  );
 }
 
 /// Decides which parts of one icon become which parts of another.

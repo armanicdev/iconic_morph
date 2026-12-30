@@ -222,9 +222,9 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
   /// Whether an action has been asked for that has not begun.
   bool _called = false;
 
-  /// Whether one was since the last frame, and so in one breath with a new icon to
-  /// play it on, or a new action to play, if there is one by the next.
-  bool _calledJustNow = false;
+  /// Whether one was in one breath with whatever is new about the widget: an icon
+  /// to play it on, or an action to play.
+  bool get _calledJustNow => widget.actionController?.justTold ?? false;
 
   /// Whether there may be a newer version of the icon a morph is bound for.
   bool _outdated = false;
@@ -238,6 +238,7 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
     _clock = iconClock(this);
     _player = EffectPlayer(_clock);
     widget.actionController?.addListener(_onRemote);
+    _called = _calledJustNow;
   }
 
   @override
@@ -251,14 +252,15 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
   @override
   void didUpdateWidget(IconicMorphHero old) {
     super.didUpdateWidget(old);
-    if (old.actionController != widget.actionController) {
+    final isRewired = old.actionController != widget.actionController;
+    if (isRewired) {
       old.actionController?.removeListener(_onRemote);
       widget.actionController?.addListener(_onRemote);
     }
     _asksIdle = true;
     final isOther = old.icon != widget.icon;
     if (_calledJustNow &&
-        (isOther || old.actionEffect != widget.actionEffect)) {
+        (isOther || isRewired || old.actionEffect != widget.actionEffect)) {
       _called = true; // for it was meant for that
     }
     if (!isOther) {
@@ -427,11 +429,7 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
 
   void _onRemote() {
     if (!mounted) return;
-    _calledJustNow = !widget.actionController!.stopRequested;
-    WidgetsBinding.instance
-      ..addPostFrameCallback((_) => _calledJustNow = false)
-      ..ensureVisualUpdate(); // or it would be remembered until there is one
-    _called = _calledJustNow && _phase != _Phase.blank;
+    _called = !widget.actionController!.stopRequested && _phase != _Phase.blank;
     if (_called) {
       if (_isFree) _act();
     } else if (_phase == _Phase.action) {

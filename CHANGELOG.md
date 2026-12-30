@@ -89,8 +89,8 @@ And below the widgets:
 - **Solid icons take part in everything.** They are drawn on as an outline that
   floods, turn in 3D without vanishing edge-on, and morph into outlines and back.
 - **Outlines that fill in.** When one icon is the solid form of the other, a shape
-  morph leaves every line where it is, and the solid comes up around it. What is a
-  line in both does not move at all, however the two files put it.
+  morph leaves the lines where they are, and the solid comes up around them. What is
+  a line in both stays put, too, even if one file has it as a thin shape.
 - **Gaps that open.** When one icon is the other with an interruption in it, as a
   crossed-out bell is, a shape morph leaves the outline where it is and opens the
   gap (`ShapeMorphGap`).

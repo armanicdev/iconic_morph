@@ -179,10 +179,8 @@ mixin IconPlayback<W extends StatefulWidget>
   /// Whether the icon on screen was last told to play.
   bool _wanted = false;
 
-  /// What it has been told since the last frame, and so in one breath with
-  /// whatever is new about the widget by the next. Of `setState` and `play()` in
-  /// one handler, it hears of the second first.
-  bool? _told;
+  /// What it has been told in one breath with whatever is new about the widget.
+  bool? get _told => remoteOf(widget)?.justTold;
 
   /// Whether it was told to play since the last frame, and so has not been seen to
   /// set off yet.
@@ -255,6 +253,7 @@ mixin IconPlayback<W extends StatefulWidget>
     super.initState();
     clock = iconClock(this, duration: clockDuration);
     remoteOf(widget)?.addListener(_onRemote);
+    _pending = _told;
     reloadIcons();
   }
 
@@ -272,21 +271,25 @@ mixin IconPlayback<W extends StatefulWidget>
     final pace = clock.duration;
     clock.duration = clockDuration;
     final before = remoteOf(oldWidget), now = remoteOf(widget);
-    if (!identical(before, now)) {
+    final isOther = !identical(before, now);
+    if (isOther) {
       before?.removeListener(_onRemote);
       now?.addListener(_onRemote);
     }
-    if (listEquals(iconsOf(oldWidget), iconsOf(widget))) {
-      // Anything else that has changed comes with the icons that are on their
-      // way, if there are any.
-      if (!_settled) return;
-      changed(oldWidget);
-      if (isFresh && _wanted && clockDuration != pace) play();
-    } else {
-      if (_settled) _pending = _told; // for that was meant for these
+    if (!listEquals(iconsOf(oldWidget), iconsOf(widget))) {
+      // What it has just been told was meant for these.
+      if (_settled || isOther && _told != null) _pending = _told;
       _settled = _arrived = false;
       _unskip();
-      reloadIcons();
+      return reloadIcons();
+    }
+    // Anything else that has changed comes with the icons that are on their way,
+    // if there are any.
+    if (_settled) changed(oldWidget);
+    if (isOther && _told != null) {
+      _onRemote(); // which it has not heard of yet
+    } else if (_settled && isFresh && _wanted && clockDuration != pace) {
+      play();
     }
   }
 
@@ -402,12 +405,10 @@ mixin IconPlayback<W extends StatefulWidget>
     if (!mounted) return;
     final wanted = !remoteOf(widget)!.stopRequested;
     if (!_settled) _pending = wanted;
-    if (wanted && !_settled) return; // it is meant for the icon on its way
-    _told = wanted;
-    WidgetsBinding.instance
-      ..addPostFrameCallback((_) => _told = null)
-      ..ensureVisualUpdate(); // or it would be remembered until there is one
-    if (wanted) return play();
+    if (wanted) {
+      if (_settled) play(); // or else it is meant for the icon on its way
+      return;
+    }
     _wanted = false;
     _unskip();
     if (isHeld) return;

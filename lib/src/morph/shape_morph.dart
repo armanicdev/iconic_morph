@@ -19,6 +19,7 @@ import '../polybezier.dart';
 import '../stroke_taper.dart';
 import 'morph_cache.dart';
 import 'shape_blend.dart';
+import 'shape_figure.dart';
 
 /// How a shape morph pairs up two icons, and how it is timed.
 ///
@@ -113,76 +114,6 @@ class ShapeMorphSpec {
   int get hashCode => Object.hashAll(_settings);
 }
 
-/// A part as a shape: its edge, the holes in it, and whatever else it has, each
-/// running the way that makes it what it is.
-final class _Figure {
-  const _Figure(this.edge, this.holes, this.others);
-
-  factory _Figure.of(IconPiece piece) {
-    final edge = piece.outline;
-    // Which way things run is what makes a hole a hole, so they are all set
-    // running the right way first and never turned round after that.
-    final turned = edge.curve.doubleArea < 0;
-    Polybezier facing(Polybezier c, {required bool back}) =>
-        back ? c.reversed() : c;
-    final holes = <Polybezier>[], others = <Polybezier>[];
-    for (final c in piece.contours) {
-      if (identical(c, edge)) continue;
-      final runsBack = c.curve.doubleArea < 0;
-      final isHole =
-          (piece.ink.evenOdd || runsBack != turned) && _isIn(c, edge);
-      if (isHole) {
-        holes.add(facing(c.curve, back: !runsBack));
-      } else {
-        // Under this rule it makes no difference which way it runs, until it
-        // meets a shape under the other one.
-        final back = piece.ink.evenOdd ? runsBack : turned;
-        others.add(facing(c.curve, back: back));
-      }
-    }
-    return _Figure(facing(edge.curve, back: turned), holes, others);
-  }
-
-  /// A line as the shape that goes there and back along it, which has nothing in
-  /// it. It takes the pen to show, and then it looks like the line.
-  factory _Figure.thread(IconPiece line) {
-    final curve = line.outline.curve;
-    if (!curve.isClosed) {
-      return _Figure(
-        curve.thereAndBack,
-        const <Polybezier>[],
-        const <Polybezier>[],
-      );
-    }
-    final back = curve.reversed();
-    final (edge, hole) = curve.doubleArea < 0 ? (back, curve) : (curve, back);
-    return _Figure(edge, <Polybezier>[hole], const <Polybezier>[]);
-  }
-
-  final Polybezier edge;
-  final List<Polybezier> holes, others;
-
-  static bool _isIn(IconContour inner, IconContour outer) {
-    const probes = 8;
-    final xy = inner.curve.roughSample(probes + 1);
-    for (var i = 0; i < probes; i++) {
-      if (!outer.curve.encloses(xy[2 * i], xy[2 * i + 1])) return false;
-    }
-    return true;
-  }
-
-  /// Where in [other] the place is that [at] is in this.
-  Offset carry(Offset at, _Figure other) {
-    final from = edge.bounds, to = other.edge.bounds;
-    double part(double at, double from, double width) =>
-        width > 0 ? (at - from) / width : 0.5;
-    return Offset(
-      to.left + to.width * part(at.dx, from.left, from.width),
-      to.top + to.height * part(at.dy, from.top, from.height),
-    );
-  }
-}
-
 /// A part of the first icon and the part of the second it becomes.
 class ShapeMorphPair {
   ShapeMorphPair._(
@@ -200,18 +131,22 @@ class ShapeMorphPair {
        _holes = holes,
        _rule = rule,
        _swells = swells,
-       _dissolves = false;
+       _over = null;
 
-  /// A line and a solid that is drawn over it, one of which dissolves into the
+  /// A solid and something that it is drawn over, one of which dissolves into the
   /// other where it is.
-  ShapeMorphPair._over(this.source, this.target, this._samples)
-    : _lines = const <LineBlend>[],
-      _closing = const <LineBlend>[],
-      _opening = const <LineBlend>[],
-      _holes = const <LineBlend>[],
-      _rule = PathFillType.nonZero,
-      _swells = false,
-      _dissolves = true;
+  ShapeMorphPair._dissolving(
+    this.source,
+    this.target,
+    this._samples, {
+    required IconPiece over,
+  }) : _over = over,
+       _lines = const <LineBlend>[],
+       _closing = const <LineBlend>[],
+       _opening = const <LineBlend>[],
+       _holes = const <LineBlend>[],
+       _rule = PathFillType.nonZero,
+       _swells = false;
 
   factory ShapeMorphPair._between(IconPiece a, IconPiece b, int samples) {
     if (!a.ink.fill && !b.ink.fill) {
@@ -219,10 +154,12 @@ class ShapeMorphPair {
         LineBlend.between(a.outline.curve, b.outline.curve),
       ]);
     }
-    var from = _Figure.of(a), to = _Figure.of(b);
-    final swells = _isThread(a, to) || _isThread(b, from);
+    var from = Figure.of(a), to = Figure.of(b);
+    // A line that becomes its own silhouette swells into it. There is nothing
+    // between its ends to flood.
+    final swells = to.isSilhouetteOf(a) || from.isSilhouetteOf(b);
     if (swells) {
-      a.ink.fill ? to = _Figure.thread(b) : from = _Figure.thread(a);
+      a.ink.fill ? to = Figure.thread(b) : from = Figure.thread(a);
     }
 
     // Edge to edge, then hole to hole, and then whatever else there is.
@@ -257,8 +194,8 @@ class ShapeMorphPair {
     match(from.others, to.others);
     // Set running the right way, contours look the same under either rule, but
     // for those that cross the edge. There the rule is part of the drawing.
-    bool crosses(IconPiece piece, _Figure figure, {required bool evenOdd}) =>
-        piece.ink.evenOdd == evenOdd && figure.others.isNotEmpty;
+    bool crosses(IconPiece piece, Figure figure, {required bool evenOdd}) =>
+        piece.ink.evenOdd == evenOdd && figure.isPatched;
     final cut =
         crosses(a, from, evenOdd: true) || crosses(b, to, evenOdd: true);
     final join =
@@ -274,22 +211,6 @@ class ShapeMorphPair {
       rule: cut && !join ? PathFillType.evenOdd : PathFillType.nonZero,
       swells: swells,
     );
-  }
-
-  /// Whether [line] is one, and [solid] no wider than a line, so that the one may
-  /// well be the silhouette of the other.
-  static bool _isThread(IconPiece line, _Figure solid) {
-    final ink = line.ink, ring = line.outline.isClosed;
-    if (ink.fill ||
-        ink.join != StrokeJoin.round ||
-        // Only then does the shape turn at its ends the way the line stops.
-        !ring && ink.cap != StrokeCap.round ||
-        solid.others.isNotEmpty ||
-        solid.holes.length != (ring ? 1 : 0)) {
-      return false;
-    }
-    final hole = ring ? solid.holes.single.doubleArea.abs() : 0.0;
-    return (solid.edge.doubleArea.abs() - hole) / 2 < 3 * line.length;
   }
 
   /// The part as the first icon draws it.
@@ -318,8 +239,9 @@ class ShapeMorphPair {
   /// Whether a line becomes a solid by swelling, rather than by flooding.
   final bool _swells;
 
-  /// Whether nothing moves. Then it is painted along with others like it.
-  final bool _dissolves;
+  /// Which of the two is drawn over the other, if nothing moves. Such a pair is
+  /// painted along with others like it.
+  final IconPiece? _over;
 
   /// Whether a single straight line becomes a solid, or the other way round.
   late final bool _isBar = () {
@@ -426,38 +348,38 @@ class ShapeMorphPair {
   static double _flooded(double u) => math.min(1, u / _full);
 }
 
-/// Lines that dissolve into the solids drawn over them, or those into the lines.
+/// What dissolves into the solids that are drawn over it, or those into that.
 final class _Dissolve {
-  _Dissolve._(this.solids, this.lines, {required this.toSolids});
+  _Dissolve._(this.solids, this.under, {required this.toSolids});
 
   /// What there is of either kind among [pairs].
   static List<_Dissolve> among(List<ShapeMorphPair> pairs) {
     final found = <_Dissolve>[];
     for (final toSolids in const <bool>[true, false]) {
       final solids = <IconPiece>{};
-      final lines = <Ink, List<IconPiece>>{};
+      final under = <Ink, List<IconPiece>>{};
       for (final pair in pairs) {
-        if (!pair._dissolves || pair.target.ink.fill != toSolids) continue;
-        final (line, solid) =
+        final (part, solid) =
             toSolids ? (pair.source, pair.target) : (pair.target, pair.source);
+        if (!identical(pair._over, solid)) continue;
         solids.add(solid);
-        (lines[line.ink] ??= <IconPiece>[]).add(line);
+        (under[part.ink] ??= <IconPiece>[]).add(part);
       }
       if (solids.isEmpty) continue;
-      found.add(_Dissolve._(solids, lines, toSolids: toSolids));
+      found.add(_Dissolve._(solids, under, toSolids: toSolids));
     }
     return found;
   }
 
   final Iterable<IconPiece> solids;
 
-  /// By their ink. Those of one kind are drawn as one, as they are in the icon.
-  final Map<Ink, List<IconPiece>> lines;
+  /// By their ink. Lines of one kind are drawn as one, as they are in the icon.
+  final Map<Ink, List<IconPiece>> under;
   final bool toSolids;
 
   /// What all of it takes up, but for the width of the lines.
   late final Rect _bounds = solids
-      .followedBy(lines.values.expand((lines) => lines))
+      .followedBy(under.values.expand((parts) => parts))
       .map((piece) => piece.bounds)
       .reduce((a, b) => a.expandToInclude(b));
 
@@ -469,28 +391,28 @@ final class _Dissolve {
       }
     }
 
-    void drawLines() => lines.forEach(
-      (ink, lines) => ink.line(canvas, pen, (path) {
-        for (final line in lines) {
+    void drawUnder() => under.forEach((ink, parts) {
+      if (ink.fill) {
+        for (final part in parts) {
+          part.paint(canvas, pen, alpha: 1 - there);
+        }
+        return;
+      }
+      ink.line(canvas, pen, (path) {
+        for (final line in parts) {
           line.outline.curve.appendTo(path);
         }
-      }, alpha: 1 - there),
-    );
+      }, alpha: 1 - there);
+    });
 
     if (there <= 0 || there >= 1) {
       drawSolids();
-      drawLines();
-    } else {
-      dissolve(
-        canvas,
-        _bounds.inflate(
-          2 * pen.strokeWidth,
-        ), // corners and heavy lines included
-        pen,
-        comes: drawSolids,
-        goes: drawLines,
-      );
+      drawUnder();
+      return;
     }
+    // Corners and heavy lines included.
+    final room = _bounds.inflate(2 * pen.strokeWidth);
+    dissolve(canvas, room, pen, comes: drawSolids, goes: drawUnder);
   }
 }
 
@@ -589,7 +511,7 @@ class ShapeMorphGeometry {
   late final List<_Dissolve> _dissolves = _Dissolve.among(pairs);
   late final List<ShapeMorphPair> _moving = <ShapeMorphPair>[
     for (final pair in pairs)
-      if (!pair._dissolves) pair,
+      if (pair._over == null) pair,
   ];
 
   /// Edge of the square box the morph is laid out on.
@@ -668,11 +590,15 @@ class ShapeMorphGeometry {
     } else if (spec.autoPair) {
       _findGaps(sources, targets, gaps, spec.stillTolerance, opens: true);
       _findGaps(targets, sources, gaps, spec.stillTolerance, opens: false);
-      _findLinesUnder(sources, targets, from.strokeWidth, spec, (line, solid) {
-        pairs.add(ShapeMorphPair._over(line, solid, spec.samples));
+      _findUnder(sources, targets, from.strokeWidth, spec, (part, solid) {
+        pairs.add(
+          ShapeMorphPair._dissolving(part, solid, spec.samples, over: solid),
+        );
       });
-      _findLinesUnder(targets, sources, to.strokeWidth, spec, (line, solid) {
-        pairs.add(ShapeMorphPair._over(solid, line, spec.samples));
+      _findUnder(targets, sources, to.strokeWidth, spec, (part, solid) {
+        pairs.add(
+          ShapeMorphPair._dissolving(solid, part, spec.samples, over: solid),
+        );
       });
       final a = List<IconPiece>.of(sources), b = List<IconPiece>.of(targets);
       for (final (i, j) in PieceMatcher(a, b).match()) {
@@ -725,26 +651,26 @@ class ShapeMorphGeometry {
     });
   }
 
-  /// Moves every one of [solids] that is drawn over some of [lines], which are
-  /// [pen] units wide, and those lines, out of the two lists. [found] gets each
-  /// line and its solid.
-  static void _findLinesUnder(
-    List<IconPiece> lines,
+  /// Moves every one of [solids] that is drawn over some of [parts], and those, out
+  /// of the two lists. [found] gets each of them and its solid. The lines among
+  /// [parts] are [pen] units wide.
+  static void _findUnder(
+    List<IconPiece> parts,
     List<IconPiece> solids,
     double pen,
     ShapeMorphSpec spec,
-    void Function(IconPiece line, IconPiece solid) found,
+    void Function(IconPiece part, IconPiece solid) found,
   ) {
     solids.removeWhere((solid) {
-      final under = LinesUnder.of(
+      final under = Under.of(
         solid,
-        lines,
+        parts,
         pen: pen,
         tolerance: spec.stillTolerance,
       );
-      for (final line in under) {
-        lines.remove(line);
-        found(line, solid);
+      for (final part in under) {
+        parts.remove(part);
+        found(part, solid);
       }
       return under.isNotEmpty;
     });

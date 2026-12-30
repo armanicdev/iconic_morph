@@ -431,6 +431,79 @@ void main() {
       expect(faded.darkest, closeTo(grey.a, 0.01));
     });
 
+    testWidgets('a corner of the wall that reaches into a window is no window', (
+      tester,
+    ) async {
+      // Half way, the corner on the inside of the angle is in the middle of it.
+      final angle = solid('M2 2h20v8h-12v12h-8zM4 4h3v3h-3z');
+      final slab = solid('M2 2h20v20h-20zM11 11h9v9h-9z');
+      for (var i = 1; i < 10; i++) {
+        final ink = await inkOf(tester, shape(angle, slab, i / 10));
+        final back = await inkOf(tester, shape(slab, angle, 1 - i / 10));
+        expect(back.differenceFrom(ink), lessThan(0.01));
+        // Whatever there is of ink is in one piece with the wall: nothing beyond
+        // the corner, on its way from the middle of the angle to that of the slab.
+        final t = i / 10, inside = 10 + 12 * t;
+        for (final d in const [0.7, 2.0]) {
+          final at = ((inside + d) * 4).round();
+          if (at < 95) expect(ink.at(at, at), 0, reason: '$t, $d');
+        }
+      }
+    });
+
+    testWidgets('put together from strips, one keeps them together', (
+      tester,
+    ) async {
+      // A frame of four strips lying across each other, and other things that it
+      // may turn into: a sheet that covers it, and one that does not.
+      final strips = solid(
+        'M4 4h2v16h-2zM4 4h16v2h-16zM18 4h2v16h-2zM4 18h16v2h-16z',
+        rule: 'nonzero',
+      );
+      final sheet = solid('M4 4h16v16h-16z');
+      final other = solid('M9 2h13v13h-13z');
+      const room = Size.square(240); // two and a half times as wide as it is
+      for (final (a, b) in [
+        (strips, sheet),
+        (sheet, strips),
+        (strips, other),
+        (other, strips),
+      ]) {
+        for (var i = 1; i < 10; i++) {
+          final ink = await inkOf(
+            tester,
+            Drawing((canvas) {
+              canvas
+                ..scale(0.4)
+                ..translate(18, 18);
+              shape(a, b, i / 10).paint(canvas, const Size.square(24));
+            }),
+            size: room,
+          );
+          // The whole of either is between 2 and 22, plus 18, at four to the unit.
+          final box = ink.bounds;
+          expect(box.left, greaterThan(78), reason: '$i');
+          expect(box.top, greaterThan(78), reason: '$i');
+          expect(box.right, lessThan(162), reason: '$i');
+          expect(box.bottom, lessThan(162), reason: '$i');
+        }
+      }
+      // And under the sheet it stays where it is while that comes up.
+      final g = ShapeMorphGeometry.build(strips, sheet, linear);
+      expect(g.pairs.single.target, sheet.pieces.single);
+      final frame = await inkOf(tester, still(strips));
+      for (final painter in [
+        shape(strips, sheet, 0.35),
+        shape(sheet, strips, 0.65),
+      ]) {
+        final ink = await inkOf(tester, painter);
+        expect(ink.at(48, 48), closeTo(0.5, 0.01));
+        for (var x = 0; x < 96; x++) {
+          if (frame.at(x, 48) == 1) expect(ink.at(x, 48), 1);
+        }
+      }
+    });
+
     testWidgets('a window that has closed stays closed', (tester) async {
       final ring = icons['ring']!;
       final disc = solid('M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z');
@@ -781,6 +854,24 @@ void main() {
           expect(ink.at(middle, middle), 0, reason: '$t');
         });
       }
+    });
+
+    testWidgets('keeps its height as it widens into a bar', (tester) async {
+      final pause = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="1.5" '
+        'stroke-linecap="round" stroke-linejoin="round">'
+        '<path d="M15.75 5.25v13.5m-7.5-13.5v13.5"/></svg>',
+      );
+      final bars = solid(
+        'M6.75 5.25a.75.75 0 0 1 .75-.75h1.5a.75.75 0 0 1 .75.75v13.5a.75.75 0 0 '
+        '1-.75.75h-1.5a.75.75 0 0 1-.75-.75ZM14.25 5.25a.75.75 0 0 1 '
+        '.75-.75h1.5a.75.75 0 0 1 .75.75v13.5a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 '
+        '1-.75-.75Z',
+      );
+      final height = (await inkOf(tester, still(pause))).bounds.height;
+      await watch(tester, pause, bars, (t, ink) {
+        expect(ink.bounds.height, closeTo(height, 2), reason: '$t');
+      });
     });
 
     testWidgets('sprouts no corners', (tester) async {

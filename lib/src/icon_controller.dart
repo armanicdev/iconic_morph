@@ -5,6 +5,7 @@
 library;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
 /// Plays an icon from outside it: from a tap, a list row coming into view, a
 /// request that finished.
@@ -13,8 +14,8 @@ import 'package:flutter/foundation.dart';
 /// [IconicShapeMorph] and [IconicMorphHero.actionController], and may be handed
 /// to several of them to play them together. A command that arrives while an
 /// icon is still loading is carried out once it has. One given in the same
-/// handler as a `setState` goes for whatever that brings, be it a new icon or a
-/// new effect.
+/// handler as a `setState` goes for whatever that brings, be it a new icon, a new
+/// effect or the widget itself.
 ///
 /// ```dart
 /// final icon = IconicAnimatedIconController();
@@ -35,6 +36,7 @@ class IconicAnimatedIconController extends ChangeNotifier {
 
   int _epoch = 0;
   bool _stopRequested = false;
+  bool _isFresh = false;
 
   /// How many commands have been given.
   int get epoch => _epoch;
@@ -51,6 +53,24 @@ class IconicAnimatedIconController extends ChangeNotifier {
   void _command({required bool stop}) {
     _stopRequested = stop;
     _epoch++;
+    // A test may well do without a binding. There are no frames there.
+    if (!kDebugMode || BindingBase.debugBindingType() != null) {
+      _isFresh = true;
+      SchedulerBinding.instance
+        ..addPostFrameCallback((_) => _isFresh = false)
+        ..ensureVisualUpdate(); // or it would be fresh until there is one
+    }
     notifyListeners();
   }
+}
+
+/// For the widgets of this package. Not exported.
+extension JustTold on IconicAnimatedIconController {
+  /// What has been asked for since the last frame, true being to play and false to
+  /// stop, or null if nothing has.
+  ///
+  /// It goes for whatever else is new about a widget by the next frame. Of
+  /// `setState` and `play()` in one handler, a widget hears of the second first,
+  /// and one that is only being put on screen does not hear of it at all.
+  bool? get justTold => _isFresh ? !_stopRequested : null;
 }

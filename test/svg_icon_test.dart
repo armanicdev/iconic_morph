@@ -618,6 +618,14 @@ void main() {
       ]);
     });
 
+    test('a width beyond all numbers is none', () {
+      final s =
+          parse(
+            '<path stroke="red" stroke-width="1e400" d="M1 1h9"/>',
+          ).shapes.single;
+      expect(s.strokeWidth, 1);
+    });
+
     test('declarations that insist', () {
       final s =
           parse(

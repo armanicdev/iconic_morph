@@ -1217,7 +1217,7 @@ final class _DocumentReader {
     if (value == null) return otherwise;
     final m = _number.matchAsPrefix(value.trim());
     final v = m == null ? null : double.tryParse(m.group(0)!);
-    if (v == null) return otherwise;
+    if (v == null || !v.isFinite) return otherwise;
     return value.trimRight().endsWith('%') ? v / 100 * whole : v;
   }
 
