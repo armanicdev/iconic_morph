@@ -376,6 +376,20 @@ void main() {
     }
   });
 
+  test('a morph is worked out once for two icons and a spec', () {
+    final a = icons['menu']!, b = icons['close']!;
+    final first = ShapeMorphGeometry.build(a, b, const ShapeMorphSpec());
+    ShapeMorphGeometry again({double stagger = 0.08}) =>
+        ShapeMorphGeometry.build(a, b, ShapeMorphSpec(stagger: stagger));
+    expect(again(), same(first));
+    expect(again(stagger: 0.1), isNot(same(first)));
+    final fresh = IconGeometry.parse(Icons.close);
+    expect(
+      ShapeMorphGeometry.build(a, fresh, const ShapeMorphSpec()).to,
+      same(fresh),
+    );
+  });
+
   test('every setting counts when specs are compared', () {
     ShapeMorphSpec paired(double x) => ShapeMorphSpec(
       pairs: <(Offset, Offset)>[(Offset(x, 2), const Offset(3, 4))],

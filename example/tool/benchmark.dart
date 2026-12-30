@@ -48,17 +48,34 @@ List<String> _run() {
   final solid = IconGeometry.peek(DemoIcons.heartSolid)!;
   const plan = IconMorphPlan();
   const spec = ShapeMorphSpec();
+  // The same morph is worked out only once, so ask for a new one every time.
+  var asked = 0;
+  double another() => 1e-9 * asked++;
 
   return <String>[
     'once',
     row('read an SVG', _time(20, (_) => IconGeometry.parse(DemoIcons.bellOff))),
     row(
       'plan a morph',
-      _time(20, (_) => MorphGeometry.build(user, face, plan)),
+      _time(
+        20,
+        (_) => MorphGeometry.build(
+          user,
+          face,
+          IconMorphPlan(flipStart: plan.flipStart + another()),
+        ),
+      ),
     ),
     row(
       'plan a shape morph',
-      _time(20, (_) => ShapeMorphGeometry.build(outline, solid, spec)),
+      _time(
+        20,
+        (_) => ShapeMorphGeometry.build(
+          outline,
+          solid,
+          ShapeMorphSpec(stagger: spec.stagger + another()),
+        ),
+      ),
     ),
     '',
     'every frame',

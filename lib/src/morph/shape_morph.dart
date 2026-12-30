@@ -16,6 +16,7 @@ import '../motion.dart';
 import '../playback.dart';
 import '../polybezier.dart';
 import '../stroke_taper.dart';
+import 'morph_cache.dart';
 import 'shape_blend.dart';
 
 /// How a shape morph pairs up two icons, and how it is timed.
@@ -330,8 +331,8 @@ class ShapeMorphGap {
 }
 
 /// A shape morph worked out: what holds still, what becomes what, what leaves
-/// and what arrives. Built once for a pair of icons and a spec, and handed to a
-/// [ShapeMorphPainter].
+/// and what arrives. That happens once for a pair of icons and a spec, however
+/// many widgets show them. A [ShapeMorphPainter] paints it.
 @immutable
 class ShapeMorphGeometry {
   const ShapeMorphGeometry._({
@@ -368,8 +369,18 @@ class ShapeMorphGeometry {
   /// Edge of the square box the morph is laid out on.
   double get viewBox => to.viewBox;
 
-  /// Works out the morph from [from] to [to] under [spec].
+  static final MorphCache<ShapeMorphSpec, ShapeMorphGeometry> _made =
+      MorphCache<ShapeMorphSpec, ShapeMorphGeometry>();
+
+  /// Works out the morph from [from] to [to] under [spec], or finds it if that
+  /// has been done.
   static ShapeMorphGeometry build(
+    IconGeometry from,
+    IconGeometry to,
+    ShapeMorphSpec spec,
+  ) => _made.find(from, to, spec, () => _build(from, to, spec));
+
+  static ShapeMorphGeometry _build(
     IconGeometry from,
     IconGeometry to,
     ShapeMorphSpec spec,

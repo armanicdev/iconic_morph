@@ -147,7 +147,8 @@ on a 2.1 GHz Xeon. The effects left out cost about what they did.
 
 The raster thread gains as well: 144 morphs on one screen take a software renderer
 5.4 ms a frame, where they took 17.3. Working out a morph takes longer than it did,
-70 to 100 µs instead of 25, spent once on finding a better one.
+70 to 100 µs instead of 25, for the sake of a better one. It happens once for a pair
+of icons, though, and no longer for every widget that shows them.
 
 ## 1.10.0
 

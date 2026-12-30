@@ -1,3 +1,5 @@
+import 'dart:ui' show PictureRecorder;
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iconic_morph/iconic_morph.dart';
@@ -5,8 +7,8 @@ import 'package:iconic_morph/src/ink.dart' as ink;
 
 import 'support/render.dart';
 
-const _red = Color(0xFFE11D48);
-const _blue = Color(0xFF1D4ED8);
+const _red = Color(0xFFFF0000);
+const _blue = Color(0xFF0000FF);
 
 /// Two strokes that cross.
 final Path _across =
@@ -132,21 +134,32 @@ void main() {
       }
     });
 
-    test('another colour goes on top of what came before it', () {
+    testWidgets('another colour goes on top of what came before it', (
+      tester,
+    ) async {
+      final recorder = PictureRecorder();
+      final canvas = Canvas(recorder);
       final pen = _pen(_red);
-      expect(
-        (Canvas canvas) => ink.drawTogether(canvas, pen, () {
-          line(canvas, pen, _across);
-          ink.dip(canvas, pen, _red);
-          line(canvas, pen, _across);
-          ink.dip(canvas, pen, _blue);
-          line(canvas, pen, _down);
-        }),
-        paints
-          ..path(color: _red)
-          ..path(color: _blue),
-      );
-      expect(pen.color, isSameColorAs(_blue));
+      ink.drawTogether(canvas, pen, () {
+        line(canvas, pen, _across);
+        ink.dip(canvas, pen, _blue);
+        line(canvas, pen, _down);
+      });
+      final picture = recorder.endRecording();
+      final pixels = await tester.runAsync(() async {
+        final image = await picture.toImage(24, 24);
+        return (await image.toByteData())!;
+      });
+      picture.dispose();
+      Color at(int x, int y) {
+        final rgba = pixels!.getUint32(4 * (24 * y + x));
+        return Color(rgba >> 8 | (rgba & 0xFF) << 24);
+      }
+
+      expect(at(4, 12), _red);
+      expect(at(12, 4), _blue);
+      expect(at(12, 12), _blue);
+      expect(pen.color, _blue);
     });
 
     test('a draw that fails leaves nothing behind for the next', () {

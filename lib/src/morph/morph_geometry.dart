@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import '../icon_contour.dart';
 import '../icon_geometry.dart';
 import '../polybezier.dart';
+import 'morph_cache.dart';
 import 'morph_plan.dart';
 import 'path_morph.dart';
 
@@ -16,8 +17,8 @@ import 'path_morph.dart';
 /// route the travelling line takes, and the pieces that leave and arrive around
 /// it.
 ///
-/// Built once for a pair of icons and a plan. A frame then costs one cut out of
-/// that route and nothing else.
+/// Worked out once for a pair of icons and a plan, however many widgets show
+/// them. A frame then costs one cut out of that route and nothing else.
 @immutable
 class MorphGeometry {
   const MorphGeometry._({
@@ -73,8 +74,18 @@ class MorphGeometry {
   /// The direction of travel [distance] along the route.
   Offset tangentAt(double distance) => _route.tangentAt(distance);
 
-  /// Works out the morph from [from] to [to] under [plan].
+  static final MorphCache<IconMorphPlan, MorphGeometry> _made =
+      MorphCache<IconMorphPlan, MorphGeometry>();
+
+  /// Works out the morph from [from] to [to] under [plan], or finds it if that
+  /// has been done.
   static MorphGeometry build(
+    IconGeometry from,
+    IconGeometry to,
+    IconMorphPlan plan,
+  ) => _made.find(from, to, plan, () => _build(from, to, plan));
+
+  static MorphGeometry _build(
     IconGeometry from,
     IconGeometry to,
     IconMorphPlan plan,

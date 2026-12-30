@@ -117,6 +117,21 @@ void main() {
       }
     });
 
+    test('is worked out once for two icons and a plan', () {
+      final a = icons['menu']!, b = icons['close']!;
+      MorphGeometry build(double lead) =>
+          MorphGeometry.build(a, b, IconMorphPlan(headLead: lead));
+      final first = build(2);
+      expect(build(2), same(first));
+      expect(build(2.5), isNot(same(first)));
+      expect(MorphGeometry.build(b, a, const IconMorphPlan(headLead: 2)).to, a);
+      // Which is no reason to keep every plan that was ever tried.
+      for (var i = 0; i < 40; i++) {
+        build(3 + i / 100);
+      }
+      expect(build(2), isNot(same(first)));
+    });
+
     test('the route is one unbroken line', () {
       final g = MorphGeometry.build(
         icons['menu']!,
