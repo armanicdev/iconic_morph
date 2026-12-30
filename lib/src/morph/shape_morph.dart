@@ -319,7 +319,7 @@ class ShapeMorphPair {
       // The half of the line that is on the shape would show.
       return drawPartAsOne(
         canvas,
-        IconGeometry.grid,
+        roomFor(IconGeometry.grid),
         pen,
         opacity,
         () => _draw(canvas, pen, move, 1),
@@ -447,18 +447,65 @@ enum _Change {
   dissolves,
 }
 
+/// Parts of one icon, in as few drawings as show them the way they are in it. Lines of
+/// one ink are one, or the soft edges of two would show where they meet, and so are the
+/// figures of one shape.
+final class _Drawings {
+  factory _Drawings(Iterable<IconPiece> parts, double pen) {
+    final together = <Object, List<IconPiece>>{};
+    for (final part in parts) {
+      final whole = part.ink.fill ? part.shape : part.ink;
+      (together[whole] ??= <IconPiece>[]).add(part);
+    }
+    return _Drawings._(together.values.toList(), pen);
+  }
+
+  _Drawings._(this._parts, this._pen);
+
+  final List<List<IconPiece>> _parts;
+
+  /// How wide the lines of the icon are.
+  final double _pen;
+
+  late final List<(Ink, Path)> all = <(Ink, Path)>[
+    for (final parts in _parts)
+      (
+        parts.first.ink,
+        parts.fold(
+          Path()..fillType = parts.first.ink.fillType,
+          (path, part) => path..addPath(part.path, Offset.zero),
+        ),
+      ),
+  ];
+
+  /// Whether some of them lie over each other, which would show if they were faint.
+  late final bool _overlap = () {
+    if (_parts.length < 2) return false;
+    final inks = <InkMap>[
+      for (final parts in _parts) InkMap.ofAll(parts, _pen),
+    ];
+    final whole = inks.reduce((a, b) => a | b);
+    return inks.fold(-whole.area, (sum, ink) => sum + ink.area) > 0.5;
+  }();
+
+  /// Paints them all on [room] with [pen], as strong as [alpha] says and no fainter
+  /// for their own opacity.
+  void paint(Canvas canvas, Rect room, Paint pen, double alpha) {
+    void draw(double alpha) {
+      for (final (ink, path) in all) {
+        ink.paint(canvas, path, pen, alpha: alpha / ink.opacity);
+      }
+    }
+
+    alpha < 1 && _overlap
+        ? drawPartAsOne(canvas, room, pen, alpha, () => draw(1))
+        : draw(alpha);
+  }
+}
+
 /// The parts that turn into others as they are, where they are or on their way over.
 final class _Dissolve {
-  _Dissolve._(
-    this.change,
-    this.shift,
-    this._goes,
-    this._comes,
-    this._thins,
-    this._swells,
-  );
-
-  factory _Dissolve(_Change change, Offset shift, List<ShapeMorphPair> pairs) {
+  factory _Dissolve(List<ShapeMorphPair> pairs, (double, double) pens) {
     bool isEdge(IconPiece part) =>
         !part.ink.fill &&
         pairs
@@ -466,68 +513,60 @@ final class _Dissolve {
               (p) => identical(p.source, part) || identical(p.target, part),
             )
             .every((pair) => pair._isEdge);
-    List<(Ink, Path)> drawn(Set<IconPiece> parts, {required bool edges}) =>
-        _drawnAs(parts.where((part) => isEdge(part) == edges));
     final goes = pairs.map((pair) => pair.source).toSet();
     final comes = pairs.map((pair) => pair.target).toSet();
+    _Drawings drawn(Set<IconPiece> parts, double pen, {required bool edges}) =>
+        _Drawings(parts.where((part) => isEdge(part) == edges), pen);
     return _Dissolve._(
-      change,
-      shift,
-      drawn(goes, edges: false),
-      drawn(comes, edges: false),
-      drawn(goes, edges: true),
-      drawn(comes, edges: true),
+      pairs.first,
+      drawn(goes, pens.$1, edges: false),
+      drawn(comes, pens.$2, edges: false),
+      drawn(goes, pens.$1, edges: true),
+      drawn(comes, pens.$2, edges: true),
     );
   }
 
-  /// What there is of each kind among [pairs].
-  static List<_Dissolve> among(List<ShapeMorphPair> pairs) {
-    final kinds = <(_Change, Offset), List<ShapeMorphPair>>{};
+  _Dissolve._(
+    ShapeMorphPair pair,
+    this._goes,
+    this._comes,
+    this._thins,
+    this._swells,
+  ) : change = pair._change,
+      shift = pair._shift,
+      opacity = pair.source.opacity;
+
+  /// What there is of each kind among [pairs], of icons whose lines are [pens] wide.
+  static List<_Dissolve> among(
+    List<ShapeMorphPair> pairs,
+    (double, double) pens,
+  ) {
+    final kinds = <(_Change, Offset, double), List<ShapeMorphPair>>{};
     for (final pair in pairs) {
       if (pair._change == _Change.bends) continue;
-      (kinds[(pair._change, pair._shift)] ??= <ShapeMorphPair>[]).add(pair);
+      final kind = (pair._change, pair._shift, pair.source.opacity);
+      (kinds[kind] ??= <ShapeMorphPair>[]).add(pair);
     }
-    return <_Dissolve>[
-      for (final MapEntry(key: (change, shift), :value) in kinds.entries)
-        _Dissolve(change, shift, value),
-    ];
+    return <_Dissolve>[for (final kind in kinds.values) _Dissolve(kind, pens)];
   }
 
   final _Change change;
 
   /// How far what comes is from what goes. They slide over together.
   final Offset shift;
-  final List<(Ink, Path)> _goes, _comes;
+
+  /// How strong all of it is.
+  final double opacity;
+  final _Drawings _goes, _comes;
 
   /// The lines that are the edge of a solid. They thin away as it comes up, or are
   /// there before it has gone.
-  final List<(Ink, Path)> _thins, _swells;
+  final _Drawings _thins, _swells;
 
-  late final Iterable<(Ink, Path)> _all = _goes
-      .followedBy(_comes)
-      .followedBy(_thins)
-      .followedBy(_swells);
-
-  /// [parts] in as few drawings as show them the way they are in their icon. Lines
-  /// of one ink are one, or the soft edges of two would show where they meet, and
-  /// so are the figures of one shape.
-  static List<(Ink, Path)> _drawnAs(Iterable<IconPiece> parts) {
-    final together = <Object, List<IconPiece>>{};
-    for (final part in parts) {
-      final whole = part.ink.fill ? part.shape : part.ink;
-      (together[whole] ??= <IconPiece>[]).add(part);
-    }
-    return <(Ink, Path)>[
-      for (final parts in together.values)
-        (
-          parts.first.ink,
-          parts.fold(
-            Path()..fillType = parts.first.ink.fillType,
-            (path, part) => path..addPath(part.path, Offset.zero),
-          ),
-        ),
-    ];
-  }
+  late final Iterable<(Ink, Path)> _all = _goes.all
+      .followedBy(_comes.all)
+      .followedBy(_thins.all)
+      .followedBy(_swells.all);
 
   /// What all of it takes up on the canvas, but for the width of the lines.
   late final Rect _box = _all
@@ -540,55 +579,46 @@ final class _Dissolve {
       .map((drawing) => drawing.$1.stroke ? drawing.$1.weight : 0.0)
       .reduce(math.max);
 
-  /// Kin are all as strong as each other.
-  late final double _opacity = _all.first.$1.opacity;
-
   void paint(Canvas canvas, Paint pen, double move) {
-    if (_opacity == 1) return _draw(canvas, pen, move);
+    // However sharp its corners, a line reaches no further than twice its width.
+    final room = _box.inflate(1 + 2 * _heaviest * pen.strokeWidth);
+    if (opacity == 1) return _draw(canvas, room, pen, move);
     drawPartAsOne(
       canvas,
-      IconGeometry.grid,
+      room,
       pen,
-      _opacity,
-      () => _draw(canvas, pen, move),
+      opacity,
+      () => _draw(canvas, room, pen, move),
     );
   }
 
-  void _draw(Canvas canvas, Paint pen, double move) {
+  void _draw(Canvas canvas, Rect room, Paint pen, double move) {
     final there = switch (change) {
       _Change.fillsIn => ShapeMorphPair._flooded(move),
       _Change.empties => 1 - ShapeMorphPair._flooded(1 - move),
       _ => move,
     };
-    void draw(List<(Ink, Path)> parts, double alpha) {
-      if (shift != Offset.zero) {
-        final by = shift * (identical(parts, _goes) ? move : move - 1);
-        canvas
-          ..save()
-          ..translate(by.dx, by.dy);
-      }
-      for (final (ink, path) in parts) {
-        ink.paint(canvas, path, pen, alpha: alpha / _opacity);
-      }
-      if (shift != Offset.zero) canvas.restore();
-    }
-
+    void goes() => drawMoved(
+      canvas,
+      pen,
+      shift * move,
+      () => _goes.paint(canvas, room, pen, 1 - there),
+    );
+    void comes() => drawMoved(
+      canvas,
+      pen,
+      shift * (move - 1),
+      () => _comes.paint(canvas, room, pen, there),
+    );
     if (there <= 0) {
-      draw(_goes, 1);
+      goes();
     } else if (there >= 1) {
-      draw(_comes, 1);
+      comes();
     } else {
-      dissolve(
-        canvas,
-        // However sharp its corners, a line reaches no further than twice its width.
-        _box.inflate(1 + 2 * _heaviest * pen.strokeWidth),
-        pen,
-        comes: () => draw(_comes, there),
-        goes: () => draw(_goes, 1 - there),
-      );
+      dissolve(canvas, room, pen, comes: comes, goes: goes);
     }
-    void edge(List<(Ink, Path)> lines, double weight) {
-      for (final (ink, path) in lines) {
+    void edge(_Drawings lines, double weight) {
+      for (final (ink, path) in lines.all) {
         ink.line(
           canvas,
           pen,
@@ -1029,7 +1059,10 @@ class ShapeMorphGeometry {
   final IconGeometry to;
 
   /// Those of [pairs] that dissolve into each other, and those that bend.
-  late final List<_Dissolve> _dissolves = _Dissolve.among(pairs);
+  late final List<_Dissolve> _dissolves = _Dissolve.among(pairs, (
+    from.strokeWidth,
+    to.strokeWidth,
+  ));
   late final List<ShapeMorphPair> _moving = <ShapeMorphPair>[
     for (final pair in pairs)
       if (pair._change == _Change.bends) pair,

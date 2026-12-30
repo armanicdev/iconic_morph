@@ -80,41 +80,29 @@ final class Ink {
     final a = alpha * opacity;
     if (a <= 0) return;
     final width = pen.strokeWidth * weight;
-    final color = pen.color;
-    if (fill && stroke && color.a * a < 1) {
-      // In translucent ink the inner half of the outline would show on the shape
-      // it goes round.
-      canvas.saveLayer(
-        // However sharp its corners, they reach no further.
-        pen.maskFilter == null ? path.getBounds().inflate(2 * width) : null,
-        _fading(color.a * a)..blendMode = pen.blendMode,
-      );
-      final blendMode = pen.blendMode;
-      pen
-        ..color = color.withValues(alpha: 1)
-        ..blendMode = BlendMode.srcOver;
-      _lay(canvas, path, pen, PaintingStyle.fill, 1, null, null, null);
-      if (width >= _noWidth) {
-        _lay(canvas, path, pen, PaintingStyle.stroke, 1, width, cap, join);
+    void draw(double alpha) {
+      if (fill) {
+        drawInk(canvas, path, pen, style: PaintingStyle.fill, alpha: alpha);
       }
-      pen
-        ..color = color
-        ..blendMode = blendMode;
-      canvas.restore();
-      return;
+      if (!stroke) return;
+      drawInk(
+        canvas,
+        path,
+        pen,
+        style: PaintingStyle.stroke,
+        alpha: alpha,
+        width: width,
+        cap: cap,
+        join: join,
+      );
     }
-    if (fill) drawInk(canvas, path, pen, style: PaintingStyle.fill, alpha: a);
-    if (!stroke) return;
-    drawInk(
-      canvas,
-      path,
-      pen,
-      style: PaintingStyle.stroke,
-      alpha: a,
-      width: width,
-      cap: cap,
-      join: join,
-    );
+
+    if (!fill || !stroke || pen.color.a * a >= 1) return draw(a);
+    // In translucent ink the inner half of the outline would show on the shape it
+    // goes round. However sharp its corners, they reach no further than this.
+    final room =
+        pen.maskFilter == null ? path.getBounds().inflate(2 * width) : null;
+    drawPartAsOne(canvas, room, pen, a, () => draw(1));
   }
 
   /// Strokes what [trace] adds to a path with this ink's own pen, [weight]
@@ -167,7 +155,7 @@ void drawAsOne(
 }) {
   assert(!_together, 'lines that wait would miss the layer they belong in');
   canvas.saveLayer(
-    _roomFor(box),
+    roomFor(box),
     mayBeBlurred ? _fadingBlur(color.a) : _fading(color.a),
   );
   draw(color.withValues(alpha: 1));
@@ -175,16 +163,37 @@ void drawAsOne(
 }
 
 /// The same for a part that [draw] draws with [pen], at full strength, among those of
-/// an icon. It comes out [alpha] as strong.
+/// an icon. It comes out [alpha] as strong. None of it gets out of [room].
 void drawPartAsOne(
   Canvas canvas,
-  double box,
+  Rect? room,
   Paint pen,
   double alpha,
   void Function() draw,
 ) {
   _putDown(canvas, pen);
-  canvas.saveLayer(_roomFor(box), _fading(alpha));
+  final color = pen.color;
+  final blendMode = pen.blendMode;
+  canvas.saveLayer(room, _fading(color.a * alpha)..blendMode = blendMode);
+  pen
+    ..color = color.withValues(alpha: 1)
+    ..blendMode = BlendMode.srcOver;
+  draw();
+  _putDown(canvas, pen);
+  pen
+    ..color = color
+    ..blendMode = blendMode;
+  canvas.restore();
+}
+
+/// The same for whatever [draw] draws with [pen] that is to come out [by] so much from
+/// where it draws it.
+void drawMoved(Canvas canvas, Paint pen, Offset by, void Function() draw) {
+  if (by == Offset.zero) return draw();
+  _putDown(canvas, pen);
+  canvas
+    ..save()
+    ..translate(by.dx, by.dy);
   draw();
   _putDown(canvas, pen);
   canvas.restore();
@@ -213,7 +222,7 @@ void dissolve(
 
 /// Room for whatever moves beyond a square of [box] units, and no more: a layer
 /// costs by its area.
-Rect _roomFor(double box) => Rect.fromLTWH(0, 0, box, box).inflate(box / 2);
+Rect roomFor(double box) => Rect.fromLTWH(0, 0, box, box).inflate(box / 2);
 
 /// What to put a layer down with for it to come out at [alpha].
 Paint _fading(double alpha) =>
@@ -420,7 +429,7 @@ void drawLineBetween(
   if (there >= 1) return line(to, alpha);
   dissolve(
     canvas,
-    _roomFor(box),
+    roomFor(box),
     pen,
     comes: () => line(to, alpha * there),
     goes: () => line(from, alpha * (1 - there)),
@@ -433,6 +442,7 @@ void drawLineBetween(
 final Path _waiting = Path();
 bool _together = false, _any = false;
 double _width = 0;
+double _alpha = 1;
 StrokeCap _cap = StrokeCap.butt;
 StrokeJoin _join = StrokeJoin.miter;
 
@@ -443,10 +453,10 @@ StrokeJoin _join = StrokeJoin.miter;
 /// soft edge of one lies over that of the other and shows. As one path they look
 /// the way they do in the icon at rest.
 ///
-/// Only lines at full strength wait for each other. Anything else is drawn at
-/// once, which with everything in one colour comes to the same; for another
-/// colour, [dip] the pen. And the canvas has to stay as it is: a line goes down
-/// under whatever transform and clip there are by then.
+/// Lines only wait for others that are as strong. Anything else is drawn at once,
+/// which with everything in one colour comes to the same; for another colour, [dip]
+/// the pen. And the canvas has to stay as it is: a line goes down under whatever
+/// transform and clip there are by then.
 void drawTogether(Canvas canvas, Paint pen, void Function() draw) {
   assert(!_together, 'lines are being drawn together already');
   _together = true;
@@ -486,13 +496,21 @@ bool _waits(
   StrokeCap? cap,
   StrokeJoin? join,
 ) {
-  if (!_together || alpha < 1 || pen.maskFilter != null) return false;
+  // What dissolves goes down in a layer of its own.
+  if (!_together ||
+      pen.maskFilter != null ||
+      pen.blendMode != BlendMode.srcOver) {
+    return false;
+  }
   final w = width ?? pen.strokeWidth;
   final c = cap ?? pen.strokeCap;
   final j = join ?? pen.strokeJoin;
-  if (_any && (w != _width || c != _cap || j != _join)) _putDown(canvas, pen);
+  if (_any && (w != _width || alpha != _alpha || c != _cap || j != _join)) {
+    _putDown(canvas, pen);
+  }
   _any = true;
   _width = w;
+  _alpha = alpha;
   _cap = c;
   _join = j;
   return true;
@@ -500,7 +518,16 @@ bool _waits(
 
 void _putDown(Canvas canvas, Paint pen) {
   if (!_any) return;
-  _lay(canvas, _waiting, pen, PaintingStyle.stroke, 1, _width, _cap, _join);
+  _lay(
+    canvas,
+    _waiting,
+    pen,
+    PaintingStyle.stroke,
+    _alpha,
+    _width,
+    _cap,
+    _join,
+  );
   _wipe();
 }
 

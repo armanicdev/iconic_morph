@@ -332,6 +332,25 @@ void main() {
       }
     });
 
+    testWidgets('takes its outline with it', (tester) async {
+      // A block is split in two, and both are a little to the right of it. The line
+      // is another one, and stays where it is.
+      IconGeometry outlined(String d) => parse(
+        'fill="red" stroke="red" stroke-width="2"',
+        '<path fill="none" stroke-width="1" d="M2 22h20"/><path d="$d"/>',
+      );
+      final whole = outlined('M2 4h14v14h-14z');
+      final split = outlined('M6 4h4v14h-4zM16 4h4v14h-4z');
+      for (final (a, b) in [(whole, split), (split, whole)]) {
+        expect(await worstJump(tester, (t) => shape(a, b, t)), lessThan(0.03));
+        final ink = await inkOf(tester, shape(a, b, 0.5));
+        expect(ink.at(12, 88), 1);
+        // Half way, its edges are half way over.
+        expect(ink.at(10, 44), 0);
+        expect(ink.at(14, 44), closeTo(1, 0.02));
+      }
+    });
+
     test('bends if it can', () {
       const head = 'a4 4 0 1 0 0 8a4 4 0 1 0 0-8z';
       const chest = 'a7 7 0 0 1 14 0z';
@@ -535,6 +554,46 @@ void main() {
     final ink = await inkOf(tester, shape(window(15), window(8), 0.5), px: 240);
     for (var x = 40; x < 205; x += 10) {
       expect(ink.at(x, 120), x == 120 ? 1 : 0, reason: '$x');
+    }
+  });
+
+  testWidgets('two tones stay two tones', (tester) async {
+    // Either comes apart where it is, or grows together again.
+    IconGeometry tones(String light, String dark) =>
+        parse('fill="red"', '<path opacity=".2" d="$light"/><path d="$dark"/>');
+    final whole = tones('M2 2h8v20h-8z', 'M14 2h8v20h-8z');
+    final parts = tones(
+      'M2 2h8v8h-8zM2 14h8v8h-8z',
+      'M14 2h8v8h-8zM14 14h8v8h-8z',
+    );
+    for (final t in const [0.001, 0.5, 0.999]) {
+      for (final (a, b) in [(whole, parts), (parts, whole)]) {
+        final ink = await inkOf(tester, shape(a, b, t));
+        expect(ink.at(24, 24), closeTo(0.2, 0.01));
+        expect(ink.at(72, 24), 1);
+      }
+    }
+  });
+
+  testWidgets('what lies over something else does not show through it', (
+    tester,
+  ) async {
+    // The solid form of an outline, put together from two that overlap.
+    final outline = lines('M3 3h18v18h-18z');
+    final filled = parse(
+      'fill="red"',
+      '<path d="M2 2h20v14h-20z"/><path d="M2 10h20v12h-20z"/>',
+    );
+    for (final t in const [0.1, 0.3, 0.5]) {
+      for (final (a, b, u) in [
+        (outline, filled, t),
+        (filled, outline, 1 - t),
+      ]) {
+        final ink = await inkOf(tester, shape(a, b, u));
+        final once = ink.at(48, 24);
+        expect(once, inExclusiveRange(0.05, 0.95));
+        expect(ink.at(48, 52), closeTo(once, 0.01), reason: '$t');
+      }
     }
   });
 

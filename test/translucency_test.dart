@@ -107,6 +107,55 @@ void main() {
       }
     });
 
+    testWidgets('light lines are no darker where they cross', (tester) async {
+      IconGeometry icon(String d) => IconGeometry.parse(
+        '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2">'
+        '<path opacity=".4" d="$d"/></svg>',
+      );
+      final cross = icon('M6 6l12 12M18 6L6 18');
+      final plus = icon('M12 4v16M4 12h16');
+      const spec = ShapeMorphSpec();
+      const plan = IconMorphPlan();
+      for (final t in const [0.001, 0.3, 0.5, 0.999]) {
+        final clock = AlwaysStoppedAnimation<double>(t);
+        for (final (what, painter) in <(Object, CustomPainter)>[
+          // Those that do not send every part on a way of its own.
+          for (final effect in const <IconEffect>[
+            IconSpin3D(),
+            IconTrimDraw(),
+            IconBreathe(),
+            IconBlink(),
+            IconWeightPulse(),
+            IconGridPop(),
+            IconLineShrink(),
+          ])
+            (effect, effectAt(effect, cross, t)),
+          for (final to in [cross, plus]) ...[
+            (
+              'a line that travels',
+              IconicMorphPainter(
+                geom: MorphGeometry.build(cross, to, plan),
+                plan: plan,
+                color: black,
+                progress: clock,
+              ),
+            ),
+            (
+              'a shape',
+              ShapeMorphPainter(
+                geometry: ShapeMorphGeometry.build(cross, to, spec),
+                color: black,
+                animation: clock,
+              ),
+            ),
+          ],
+        ]) {
+          final ink = await inkOf(tester, painter);
+          expect(ink.darkest, lessThan(0.41), reason: '$what at $t');
+        }
+      }
+    });
+
     testWidgets('so does either morph', (tester) async {
       const spec = ShapeMorphSpec();
       const plan = IconMorphPlan();

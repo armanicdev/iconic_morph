@@ -736,12 +736,12 @@ extension GeometryInternals on IconGeometry {
     bool Function(int index)? skip,
   }) {
     if (_layers != null || isFill) {
-      void paintPieces(double alpha) {
+      void paintPieces(double alpha) => drawTogether(canvas, pen, () {
         for (var i = 0; i < pieces.length; i++) {
           if (skip != null && skip(i)) continue;
           pieces[i].paintThrough(canvas, view, pen, alpha: alpha, edge: edge);
         }
-      }
+      });
 
       if (alpha <= 0) return;
       if (alpha >= 1 || !fadesAsOne) return paintPieces(alpha);
