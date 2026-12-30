@@ -63,7 +63,7 @@ class IconLockEngage extends IconEffect with IconEffectEquality {
     final left = 1 - t;
     final scale = 1 + grow * math.sin(t * math.pi) * left;
     final dy = bob * size.height * math.sin(t * math.pi * 3) * left * left;
-    final spin = spinTurns * 2 * math.pi * IconicEase.arrive.transform(t);
+    final spin = spinTurns * 2 * math.pi * IconicEase.arrive.at(t);
 
     final cx = size.width / 2, cy = size.height / 2;
     canvas.save();

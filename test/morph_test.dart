@@ -132,6 +132,76 @@ void main() {
       expect(build(2), isNot(same(first)));
     });
 
+    testWidgets('an outline opens with ends that look like its corners', (
+      tester,
+    ) async {
+      // Its corners are round, and it says nothing of ends, for it has none.
+      final star = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2" '
+        'stroke-linejoin="round"><path d="M3 12c6-1 8-3 9-9 1 6 3 8 9 9-6 1-8 3-9 '
+        '9-1-6-3-8-9-9Z"/></svg>',
+      );
+      final square = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2">'
+        '<path d="M4 4h16v16H4Z"/></svg>',
+      );
+      final heart = icons['heart']!;
+      for (final icon in [star, square]) {
+        final whole = await inkOf(tester, still(icon));
+        for (final painter in [
+          worm(icon, heart, 1e-6),
+          worm(heart, icon, 1 - 1e-6),
+          effectAt(const IconTrimDraw(), icon, 1 - 1e-6),
+          effectAt(const IconTrimDraw(reversed: true), icon, 1e-6),
+        ]) {
+          final ink = await inkOf(tester, painter);
+          expect(ink.differenceFrom(whole), lessThan(0.005));
+        }
+      }
+    });
+
+    testWidgets('a line keeps its own ends as it sets off and as it lands', (
+      tester,
+    ) async {
+      final blunt = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24" stroke="red" stroke-width="3">'
+        '<path d="M5 12h14"/></svg>',
+      );
+      final heart = icons['heart']!;
+      for (final (a, b) in [(blunt, heart), (heart, blunt)]) {
+        for (final (t, end) in [(1e-6, a), (1 - 1e-6, b)]) {
+          final there = await inkOf(tester, still(end));
+          for (final painter in <CustomPainter>[
+            worm(a, b, t),
+            ShapeMorphPainter(
+              geometry: ShapeMorphGeometry.build(a, b, const ShapeMorphSpec()),
+              animation: AlwaysStoppedAnimation<double>(t),
+              color: black,
+            ),
+          ]) {
+            final ink = await inkOf(tester, painter);
+            expect(ink.differenceFrom(there), lessThan(0.01));
+          }
+        }
+      }
+    });
+
+    testWidgets('its line never stands still while it is on its way', (
+      tester,
+    ) async {
+      // Across a wall chart it goes ten times the width of the icon, and every
+      // little move of a finger has to show.
+      final far = lines('M2 2h20v2H2v2h20v2H2v2h20v2H2v2h20v2H2v2h20v2H2');
+      final dot = lines('M4 20h3');
+      var before = await inkOf(tester, worm(dot, far, 0.2), px: 384);
+      for (var i = 1; i <= 40; i++) {
+        final next = worm(dot, far, 0.2 + i * 1e-4);
+        final now = await inkOf(tester, next, px: 384);
+        expect(now.distanceFrom(before), inExclusiveRange(1, 60), reason: '$i');
+        before = now;
+      }
+    });
+
     test('the route is one unbroken line', () {
       final g = MorphGeometry.build(
         icons['menu']!,
@@ -384,6 +454,17 @@ void main() {
   });
 
   group('IconMorphPlan', () {
+    test('refuses what cannot be flown', () {
+      for (final plan in <IconMorphPlan Function()>[
+        () => IconMorphPlan(flipStart: 1.2 * 1),
+        () => IconMorphPlan(flipStart: -0.1 * 1),
+        () => IconMorphPlan(headLead: 0.5 * 1),
+        () => IconMorphPlan(samples: 1 * 1),
+      ]) {
+        expect(plan, throwsAssertionError);
+      }
+    });
+
     test('a copy changes only what it is told to', () {
       const plan = IconMorphPlan(flightBow: 0.3, flipTarget: true);
       expect(plan.copyWith(), plan);
@@ -442,7 +523,7 @@ void main() {
         plan.copyWith(flightContained: false),
         plan.copyWith(headLead: 9),
         plan.copyWith(headFade: 9),
-        plan.copyWith(flipStart: 9),
+        plan.copyWith(flipStart: 0.9),
         plan.copyWith(flipStagger: 9),
         plan.copyWith(exitTaper: 9),
         plan.copyWith(exitFade: 9),

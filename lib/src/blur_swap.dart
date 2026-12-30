@@ -30,7 +30,7 @@ abstract final class BlurSwapFrame {
   /// The old icon at time [t]. [shrink] is how much of its size it loses on the
   /// way out.
   static BlurSwapPose out(double t, {double shrink = 0.2}) {
-    final k = Curves.easeInCubic.transform((t / 0.55).clamp(0.0, 1.0));
+    final k = Curves.easeInCubic.at((t / 0.55).clamp(0.0, 1.0));
     return (alpha: 1 - k, focus: 1 - k, scale: 1 - shrink * k);
   }
 
@@ -38,8 +38,8 @@ abstract final class BlurSwapFrame {
   /// starts.
   static BlurSwapPose inn(double t, {double shrink = 0.2}) {
     final w = ((t - 0.25) / 0.75).clamp(0.0, 1.0);
-    final k = IconicEase.arrive.transform(w);
-    final s = IconicEase.snap.transform(w);
+    final k = IconicEase.arrive.at(w);
+    final s = IconicEase.snap.at(w);
     return (alpha: k, focus: k, scale: 1 - shrink * (1 - s));
   }
 }

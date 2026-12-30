@@ -59,7 +59,7 @@ class IconConverge extends IconEffect with IconEffectEquality {
       final delay = step * i;
       final local = (t - delay) / (1 - delay);
       if (local <= 0) continue;
-      final e = curve.transform(local.clamp(0.0, 1.0));
+      final e = curve.at(local.clamp(0.0, 1.0));
 
       final out = pieces[i].centroid - center;
       final distance = out.distance;

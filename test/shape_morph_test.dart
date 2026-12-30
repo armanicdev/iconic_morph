@@ -34,6 +34,42 @@ void main() {
       expect(g.viewBox, 24);
     });
 
+    testWidgets('one that is only nearly the same eases over', (tester) async {
+      // A frame that another set draws a hair larger, and with a thinner wall.
+      const regular =
+          '<svg viewBox="0 0 24 24"><path fill="red" fill-rule="evenodd" '
+          'd="M3 3h18v18H3zM5 5h14v14H5z"/></svg>';
+      const light =
+          '<svg viewBox="0 0 24 24"><path fill="red" fill-rule="evenodd" '
+          'd="M2.9 2.9h18.2v18.2H2.9zM4.85 4.85h14.3v14.3H4.85z"/></svg>';
+      final a = IconGeometry.parse(regular), b = IconGeometry.parse(light);
+      const spec = ShapeMorphSpec();
+      final g = ShapeMorphGeometry.build(a, b, spec);
+      expect(g.still, b.pieces);
+      expect(g.pairs, isEmpty);
+      Future<Ink> at(double t, {Color? chrome}) => inkOf(
+        tester,
+        ShapeMorphPainter(
+          geometry: g,
+          animation: AlwaysStoppedAnimation<double>(t),
+          color: black,
+          chromeColor: chrome,
+        ),
+        px: 240,
+      );
+      final from = await inkOf(tester, still(a), px: 240);
+      final to = await inkOf(tester, still(b), px: 240);
+      expect(from.differenceFrom(to), greaterThan(0.05));
+      expect((await at(1e-6)).differenceFrom(from), lessThan(0.01));
+      expect((await at(1 - 1e-6)).differenceFrom(to), lessThan(0.01));
+      final half = await at(0.15);
+      expect(half.differenceFrom(from), greaterThan(0.02));
+      expect(half.differenceFrom(to), greaterThan(0.02));
+      // It counts as holding still for its colour, too.
+      final clear = await at(1e-6, chrome: const Color(0x00000000));
+      expect(clear.amount, lessThan(1));
+    });
+
     test('explicit anchors pair the named features; the rest exits', () {
       final g = ShapeMorphGeometry.build(
         a,
@@ -232,6 +268,33 @@ void main() {
           final to = await inkOf(tester, still(b.value));
           expect(start.differenceFrom(from), lessThan(0.01), reason: name);
           expect(end.differenceFrom(to), lessThan(0.01), reason: name);
+        }
+      }
+    });
+
+    testWidgets('lands cleanly however stiff the spring', (tester) async {
+      // A handle that shrinks into its own end point is, a hair before that, a
+      // rounding error that may point anywhere.
+      final round = lines('M4 12a8 8 0 0 1 16 0v6H4z');
+      final straight = lines('M4 4C4 4 20 4 20 4C20 4 20 20 20 20L4 20z');
+      for (final omega in const [20.0, 30.0, 60.0]) {
+        final spec = ShapeMorphSpec(curve: IconicSpringCurve(omega: omega));
+        for (final (a, b) in [(round, straight), (straight, round)]) {
+          final there = await inkOf(tester, still(b));
+          for (var i = 0; i <= 60; i++) {
+            final t = i / 60;
+            if (1 - spec.curve.transform(t) > 1e-3) continue;
+            final ink = await inkOf(
+              tester,
+              ShapeMorphPainter(
+                geometry: ShapeMorphGeometry.build(a, b, spec),
+                animation: AlwaysStoppedAnimation<double>(t),
+                color: black,
+                spec: spec,
+              ),
+            );
+            expect(ink.differenceFrom(there), lessThan(0.02), reason: '$t');
+          }
         }
       }
     });
@@ -600,6 +663,51 @@ void main() {
         for (var i = 0; i <= 20; i++) {
           await inkOf(tester, shape(a, b, i / 20));
           expect(tester.takeException(), isNull);
+        }
+      }
+    });
+
+    testWidgets('opens its gaps where they are, however the line is cut', (
+      tester,
+    ) async {
+      // A lid whose curve is all in one piece, and in no way evenly paced.
+      final lid = lines('M3 12C3 11 11 -9 21 12');
+      final whole = lid.contours.single;
+      final a = whole.length * 0.3, b = whole.length * 0.55;
+      String cut(double from, double to) {
+        // The same curve, written as a hundred short lines.
+        final points = [
+          for (var i = 0; i <= 100; i++)
+            whole.pointAt(from + (to - from) * i / 100),
+        ];
+        return 'M${points.map((p) => '${p.dx} ${p.dy}').join('L')}';
+      }
+
+      final broken = lines(cut(0, a) + cut(b, whole.length));
+      final g = ShapeMorphGeometry.build(lid, broken, const ShapeMorphSpec());
+      expect(g.gaps.single.parts, hasLength(2));
+      final last = await inkOf(tester, shape(lid, broken, 0.9999));
+      final done = await inkOf(tester, still(broken));
+      expect(last.differenceFrom(done), lessThan(0.01));
+      final first = await inkOf(tester, shape(broken, lid, 0.0001));
+      expect(first.differenceFrom(done), lessThan(0.01));
+    });
+
+    testWidgets('eases what is left over to how the other icon has it', (
+      tester,
+    ) async {
+      // The other set draws the same corner a little further out.
+      final on = lines('M4 4h12a4 4 0 0 1 4 4v12');
+      final off = lines(
+        'M4 4h8M17.87 4.32A4.13 4.13 0 0 1 20.13 8v12M4 20 20 4',
+      );
+      final g = ShapeMorphGeometry.build(on, off, const ShapeMorphSpec());
+      expect(g.gaps.single.parts, hasLength(2));
+      for (final (a, b) in [(on, off), (off, on)]) {
+        for (final (t, end) in [(0.0001, a), (0.9999, b)]) {
+          final near = await inkOf(tester, shape(a, b, t), px: 384);
+          final there = await inkOf(tester, still(end), px: 384);
+          expect(near.differenceFrom(there), lessThan(0.01));
         }
       }
     });

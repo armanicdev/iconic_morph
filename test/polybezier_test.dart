@@ -144,6 +144,48 @@ void main() {
       expect(path.getBounds().top, 4);
     });
 
+    test('a rough sample is where it says, whatever the pace of the curve', () {
+      // The handles of this one crowd one end of it.
+      final lid = _curves('M3 12C3 11 11 -9 21 12M2 2C2 2 3 2 22 20').toList();
+      final r = math.Random(4);
+      for (final c in [
+        ...lid,
+        for (var i = 0; i < 200; i++) ..._curves(_randomPath(r)),
+      ]) {
+        final rough = c.roughSample(49), exact = c.sample(49);
+        for (var i = 0; i < rough.length; i++) {
+          expect(rough[i], closeTo(exact[i], 0.02 * c.length), reason: '$i');
+        }
+      }
+      for (final c in lid) {
+        final rough = c.roughSample(49), exact = c.sample(49);
+        for (var i = 0; i < rough.length; i++) {
+          expect(rough[i], closeTo(exact[i], 0.15), reason: '$i');
+        }
+      }
+    });
+
+    test('a stretch is that part of the curve, and measures so', () {
+      final r = math.Random(5);
+      for (var n = 0; n < 200; n++) {
+        for (final c in _curves(_randomPath(r))) {
+          final a = c.length * r.nextDouble() * 0.5;
+          final b = a + (c.length - a) * r.nextDouble();
+          final part = c.stretch(a, b);
+          expect(part.isClosed, isFalse);
+          expect(part.length, closeTo(b - a, 1e-3));
+          for (final at in const [0.0, 0.3, 0.8, 1.0]) {
+            final p = part.pointAt(part.length * at);
+            final q = c.pointAt(a + (b - a) * at);
+            expect((p - q).distance, lessThan(1e-3));
+          }
+        }
+      }
+      final line = _curves('M2 2h20v20').single;
+      expect(line.stretch(20, 30).segments, 1, reason: 'from corner to corner');
+      expect(line.stretch(5, 5).length, 0);
+    });
+
     test('recutting changes the segments and nothing else', () {
       for (var i = 0; i < 100; i++) {
         final c = _curves(_randomPath(random)).first;
@@ -198,6 +240,17 @@ void main() {
       expect(cw.reversed().doubleArea, closeTo(-2 * 256, 1e-9));
       final circle = _curves('M20 12A8 8 0 1 1 4 12A8 8 0 1 1 20 12Z').single;
       expect(circle.doubleArea.abs() / 2, closeTo(math.pi * 64, 0.1));
+    });
+
+    test('knows how often it goes round a point, and which way', () {
+      final once = _curves('M4 4h16v16H4Z').single;
+      expect(once.windingAt(12, 12), 1);
+      expect(once.windingAt(2, 12), 0);
+      expect(once.reversed().windingAt(12, 12), -1);
+      final twice = _curves('M4 4h16v16H4V4h16v16H4Z').single;
+      expect((twice.windingAt(12, 12), twice.encloses(12, 12)), (2, false));
+      final eight = _curves('M4 4L20 20H4L20 4Z').single;
+      expect(eight.windingAt(12, 6) * eight.windingAt(12, 18), -1);
     });
 
     test('encloses tells inside from outside, and from a hole\'s own hole', () {

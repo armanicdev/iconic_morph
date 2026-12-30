@@ -65,7 +65,7 @@ class ShapeMorphSpec {
   final int samples;
 
   /// How far apart two parts may lie, in viewBox units, and still count as the
-  /// same part, which then holds still. Enough to forgive rounding, and too
+  /// same part, which then holds still, or eases over that distance. It is too
   /// little to mistake one feature for another.
   final double stillTolerance;
 
@@ -255,9 +255,17 @@ class ShapeMorphPair {
     end: true,
   );
 
-  void _paint(Canvas canvas, Paint pen, double t) {
+  /// Paints the part at the moment [t], [move] of the way across. A spring may
+  /// take it beyond either end, and back.
+  void _paint(Canvas canvas, Paint pen, double t, double move) {
+    // At either end it is the part as its own icon draws it. And so near one that
+    // nothing but a rounding error is left of a handle, too: there it points
+    // anywhere, and a line would follow it.
+    if (t <= 0 || move.abs() < 1e-5) return source.paint(canvas, pen);
+    if (t >= 1 || (1 - move).abs() < 1e-5) return target.paint(canvas, pen);
+
     final a = source.ink, b = target.ink;
-    final u = t.clamp(0.0, 1.0);
+    final u = move.clamp(0.0, 1.0);
     double mix(double from, double to) => from + (to - from) * u;
 
     // A fill floods in or drains out as an outline becomes a solid, while the
@@ -266,11 +274,12 @@ class ShapeMorphPair {
     if (solid > 0) {
       final shape = scratchPath()..fillType = _rule;
       for (final line in _lines.followedBy(_closing).followedBy(_opening)) {
-        line.appendAt(shape, t);
+        line.appendAt(shape, move);
       }
       drawInk(canvas, shape, pen, style: PaintingStyle.fill, alpha: solid);
     }
     final before = a.stroke ? a.weight : 0.0, after = b.stroke ? b.weight : 0.0;
+    final (cap, join) = endsBetween(a, b, u);
     void stroke(List<LineBlend> lines, double weight) {
       if (lines.isEmpty) return;
       drawLine(
@@ -278,13 +287,13 @@ class ShapeMorphPair {
         pen,
         (path) {
           for (final line in lines) {
-            line.appendAt(path, t);
+            line.appendAt(path, move);
           }
         },
         alpha: mix(a.opacity, b.opacity),
         width: pen.strokeWidth * weight,
-        cap: a.cap == b.cap ? a.cap : StrokeCap.round,
-        join: a.join == b.join ? a.join : StrokeJoin.round,
+        cap: cap,
+        join: join,
       );
     }
 
@@ -315,8 +324,6 @@ class ShapeMorphGap {
 
   final LineGaps _line;
 
-  /// The gaps leave room for whatever crosses them, so they are open by the
-  /// time it comes and close once it has gone.
   void _paint(Canvas canvas, Paint pen, double t, double move) {
     if (t <= 0 || t >= 1) {
       if (opens == (t <= 0)) return whole.paint(canvas, pen);
@@ -325,15 +332,25 @@ class ShapeMorphGap {
       }
       return;
     }
-    final open = opens ? move / 0.65 : 1 - (move - 0.35) / 0.65;
-    whole.ink.line(
+    // The gaps leave room for whatever crosses them, so they are open by the time
+    // it comes and close once it has gone. In between there is time to see to
+    // what little else is different.
+    const opened = 0.65;
+    final u = opens ? move : 1 - move;
+    final open = (u / opened).clamp(0.0, 1.0);
+    final eased = ((u - opened) / (1 - opened)).clamp(0.0, 1.0);
+    // The ends there are belong to the parts.
+    parts.first.ink.line(
       canvas,
       pen,
-      (path) => _line.appendAt(path, open.clamp(0.0, 1.0)),
+      (path) => _line.appendAt(path, open, eased),
       alpha: whole.opacity,
     );
   }
 }
+
+/// How much two parts have in common, from the least to the most.
+enum _Likeness { none, near, same }
 
 /// A shape morph worked out: what holds still, what becomes what, what leaves
 /// and what arrives. That happens once for a pair of icons and a spec, however
@@ -342,16 +359,22 @@ class ShapeMorphGap {
 class ShapeMorphGeometry {
   const ShapeMorphGeometry._({
     required this.still,
+    required List<ShapeMorphPair?> shifts,
     required this.gaps,
     required this.pairs,
     required this.exits,
     required this.enters,
     required this.from,
     required this.to,
-  });
+  }) : _shifts = shifts;
 
-  /// The parts both icons have, as the second draws them. They never move.
+  /// The parts both icons have, as the second draws them. They hold still, but
+  /// for one that the first draws a hair differently: that eases over.
   final List<IconPiece> still;
+
+  /// How each of [still] does so, or null where the two are the same to the last
+  /// digit that shows.
+  final List<ShapeMorphPair?> _shifts;
 
   /// The parts that hold still too, but for a stretch that opens or closes.
   final List<ShapeMorphGap> gaps;
@@ -394,10 +417,24 @@ class ShapeMorphGeometry {
     final targets = List<IconPiece>.of(to.pieces);
 
     final still = <IconPiece>[];
+    final shifts = <ShapeMorphPair?>[];
     sources.removeWhere((a) {
-      final at = targets.indexWhere((b) => _same(a, b, spec.stillTolerance));
-      if (at < 0) return false;
-      still.add(targets.removeAt(at));
+      var likest = _Likeness.none;
+      var at = 0;
+      for (var i = 0; i < targets.length; i++) {
+        final likeness = _compare(a, targets[i], spec.stillTolerance);
+        if (likeness.index <= likest.index) continue;
+        likest = likeness;
+        at = i;
+      }
+      if (likest == _Likeness.none) return false;
+      final b = targets.removeAt(at);
+      still.add(b);
+      shifts.add(
+        likest == _Likeness.same
+            ? null
+            : ShapeMorphPair._between(a, b, spec.samples),
+      );
       return true;
     });
 
@@ -423,6 +460,7 @@ class ShapeMorphGeometry {
     }
     return ShapeMorphGeometry._(
       still: still,
+      shifts: shifts,
       gaps: gaps,
       pairs: pairs,
       exits: sources,
@@ -445,7 +483,8 @@ class ShapeMorphGeometry {
       if (whole.ink.fill) return false;
       final remains = <IconPiece>[
         for (final part in parts)
-          if (part.ink == whole.ink &&
+          // An outline that closes has no ends of its own to compare.
+          if (_sameInk(part.ink, whole.ink, ends: !whole.outline.isClosed) &&
               LineGaps.find(whole.outline.curve, <Polybezier>[
                     part.outline.curve,
                   ], tolerance) !=
@@ -462,48 +501,69 @@ class ShapeMorphGeometry {
     });
   }
 
-  /// Whether two pieces are the same drawing, give or take [tolerance].
-  static bool _same(IconPiece a, IconPiece b, double tolerance) {
+  /// Whether two pieces are the same drawing, or nearly: give or take
+  /// [tolerance].
+  static _Likeness _compare(IconPiece a, IconPiece b, double tolerance) {
     if (a.contours.length != b.contours.length || !_sameInk(a.ink, b.ink)) {
-      return false;
+      return _Likeness.none;
     }
+    var least = _Likeness.same;
     final left = List<IconContour>.of(b.contours);
-    return a.contours.every((c) {
-      final at = left.indexWhere((d) => _sameLine(c, d, tolerance));
-      if (at < 0) return false;
+    for (final c in a.contours) {
+      var likest = _Likeness.none;
+      var at = 0;
+      for (var i = 0; i < left.length; i++) {
+        final likeness = _compareLines(c, left[i], tolerance);
+        if (likeness.index <= likest.index) continue;
+        likest = likeness;
+        at = i;
+      }
+      if (likest == _Likeness.none) return likest;
+      if (likest == _Likeness.near) least = likest;
       left.removeAt(at);
-      return true;
-    });
+    }
+    return least;
   }
 
-  static bool _sameInk(Ink a, Ink b) =>
+  /// Whether two parts are inked alike, down to the [ends] of their lines if those
+  /// matter.
+  static bool _sameInk(Ink a, Ink b, {bool ends = true}) =>
       a.fill == b.fill &&
       a.stroke == b.stroke &&
       a.opacity == b.opacity &&
       (!a.fill || a.evenOdd == b.evenOdd) &&
       (!a.stroke ||
-          a.cap == b.cap &&
+          (!ends || a.cap == b.cap) &&
               a.join == b.join &&
               (a.weight - b.weight).abs() <= 0.05);
 
-  static bool _sameLine(IconContour a, IconContour b, double tolerance) {
+  static _Likeness _compareLines(
+    IconContour a,
+    IconContour b,
+    double tolerance,
+  ) {
     final p = a.bounds, q = b.bounds;
     if (a.isClosed != b.isClosed ||
         (p.left - q.left).abs() > tolerance ||
         (p.top - q.top).abs() > tolerance ||
         (p.right - q.right).abs() > tolerance ||
         (p.bottom - q.bottom).abs() > tolerance) {
-      return false;
+      return _Likeness.none;
     }
-    const probe = 24;
     final (c, d) = LineBlend.align(a.curve, b.curve);
+    if (c.isNear(d, math.min(_rounding, tolerance))) return _Likeness.same;
+    const probe = 24;
     final x = c.roughSample(probe), y = d.roughSample(probe);
     for (var i = 0; i < probe; i++) {
       final dx = x[2 * i] - y[2 * i], dy = x[2 * i + 1] - y[2 * i + 1];
-      if (dx * dx + dy * dy > tolerance * tolerance) return false;
+      if (dx * dx + dy * dy > tolerance * tolerance) return _Likeness.none;
     }
-    return true;
+    return _Likeness.near;
   }
+
+  /// What two files may well be apart over the same drawing, in viewBox units.
+  /// It is too little to be seen.
+  static const double _rounding = 0.02;
 
   static IconPiece _nearest(List<IconPiece> pieces, Offset anchor) =>
       pieces.reduce(
@@ -572,7 +632,7 @@ class ShapeMorphPainter extends CustomPainter {
   late final Paint _pen = geometry.to.pen(color)..style = PaintingStyle.stroke;
 
   double _along(Curve curve, double t) =>
-      reverse ? 1 - curve.transform(1 - t) : curve.transform(t);
+      reverse ? 1 - curve.at(1 - t) : curve.at(t);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -624,8 +684,11 @@ class ShapeMorphPainter extends CustomPainter {
     }
 
     tint(chromeColor, chromeColorEnd, colors);
-    for (final piece in geometry.still) {
-      piece.paint(canvas, _pen);
+    for (var i = 0; i < geometry.still.length; i++) {
+      final shift = geometry._shifts[i];
+      shift == null
+          ? geometry.still[i].paint(canvas, _pen)
+          : shift._paint(canvas, _pen, t, move);
     }
     for (final gap in geometry.gaps) {
       gap._paint(canvas, _pen, t, move);
@@ -633,14 +696,7 @@ class ShapeMorphPainter extends CustomPainter {
 
     tint(color, colorEnd, colors);
     for (final pair in geometry.pairs) {
-      // At either end, the part as its own icon draws it.
-      if (t <= 0) {
-        pair.source.paint(canvas, _pen);
-      } else if (t >= 1) {
-        pair.target.paint(canvas, _pen);
-      } else {
-        pair._paint(canvas, _pen, move);
-      }
+      pair._paint(canvas, _pen, t, move);
     }
 
     final out = (move / spec.outShare).clamp(0.0, 1.0);

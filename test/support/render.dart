@@ -20,6 +20,9 @@ final class Ink {
   /// Total ink, in whole pixels.
   double get amount => _cells.fold(0, (sum, v) => sum + v);
 
+  /// How dark the darkest pixel is.
+  double get darkest => _cells.fold(0, math.max);
+
   /// The box around everything at least half inked.
   Rect get bounds {
     var left = width, top = height, right = 0, bottom = 0;
@@ -42,14 +45,18 @@ final class Ink {
         );
   }
 
-  /// How different two pictures are, as a share of the ink in the fuller one.
-  double differenceFrom(Ink other) {
+  /// How much ink there is in one picture and not in the other, in whole pixels.
+  double distanceFrom(Ink other) {
     var sum = 0.0;
     for (var i = 0; i < _cells.length; i++) {
       sum += (_cells[i] - other._cells[i]).abs();
     }
-    return sum / math.max(1, math.max(amount, other.amount));
+    return sum;
   }
+
+  /// How different two pictures are, as a share of the ink in the fuller one.
+  double differenceFrom(Ink other) =>
+      distanceFrom(other) / math.max(1, math.max(amount, other.amount));
 }
 
 /// Runs [painter] on a [px] square canvas, or one of [size], and measures how
@@ -81,13 +88,54 @@ Future<Ink> inkOf(
 const Color black = Color(0xFF000000);
 
 /// [effect] on [geometry] at progress [t].
-CustomPainter effectAt(IconEffect effect, IconGeometry geometry, double t) =>
-    IconEffectPainter(
-      effect: effect,
-      geom: geometry,
-      color: black,
-      progress: AlwaysStoppedAnimation<double>(t),
+CustomPainter effectAt(
+  IconEffect effect,
+  IconGeometry geometry,
+  double t, {
+  Color color = black,
+}) => IconEffectPainter(
+  effect: effect,
+  geom: geometry,
+  color: color,
+  progress: AlwaysStoppedAnimation<double>(t),
+);
+
+/// Whatever [draw] puts on an icon's grid.
+class Drawing extends CustomPainter {
+  const Drawing(this.draw);
+
+  final void Function(Canvas canvas) draw;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.shortestSide / IconGeometry.grid);
+    draw(canvas);
+  }
+
+  @override
+  bool shouldRepaint(Drawing old) => true;
+}
+
+/// [painter], faded to [alpha] as a whole: what translucent ink is to look like.
+class Faded extends CustomPainter {
+  const Faded(this.painter, this.alpha);
+
+  final CustomPainter painter;
+  final double alpha;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.saveLayer(
+      null,
+      Paint()..color = Color.from(alpha: alpha, red: 0, green: 0, blue: 0),
     );
+    painter.paint(canvas, size);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(Faded old) => true;
+}
 
 /// An icon standing still.
 CustomPainter still(IconGeometry geometry, {double? strokeWidth}) =>
@@ -145,6 +193,12 @@ abstract final class Icons {
       'd="M4 6h16v12H4Z"/><path fill="none" stroke="currentColor" '
       'stroke-width="2" d="M4 6h16v12H4Z"/></svg>';
 
+  /// A solid with an outline of its own, and a line across both.
+  static const String outlined =
+      '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" '
+      'stroke-width="2" stroke-linejoin="round"><path d="M5 8h14v11H5Z"/>'
+      '<path fill="none" stroke-linecap="round" d="M9 12V5h6v7"/></svg>';
+
   /// Drawn with primitives rather than paths, in a group that is moved.
   static const String primitives =
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
@@ -160,6 +214,7 @@ abstract final class Icons {
     'heartSolid': heartSolid,
     'ring': ring,
     'duotone': duotone,
+    'outlined': outlined,
     'primitives': primitives,
   };
 }

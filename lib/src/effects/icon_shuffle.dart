@@ -67,7 +67,7 @@ class IconShuffle extends IconEffect with IconEffectEquality {
 
       final out = (local / _outEnd).clamp(0.0, 1.0);
       if (out < 1) {
-        final e = Curves.easeInCubic.transform(out);
+        final e = Curves.easeInCubic.at(out);
         canvas.save();
         canvas.translate(0, drop * e);
         pieces[i].paint(canvas, paint, alpha: 1 - e);
@@ -75,7 +75,7 @@ class IconShuffle extends IconEffect with IconEffectEquality {
       }
       final back = ((local - _inStart) / (1 - _inStart)).clamp(0.0, 1.0);
       if (back > 0) {
-        final e = IconicEase.arrive.transform(back);
+        final e = IconicEase.arrive.at(back);
         canvas.save();
         canvas.translate(0, -enter * (1 - e));
         pieces[i].paint(canvas, paint, alpha: e);

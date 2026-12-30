@@ -75,12 +75,12 @@ class IconTrimDraw extends IconEffect with IconEffectEquality {
     // says whatever the curve.
     final alpha = StrokeTaper.emerge(shown, fade);
     if (alpha <= 0) return;
-    final e = curve.transform(t);
+    final e = curve.at(t);
     final drawn = reversed ? 1 - e : e;
     if (drawn >= 1) return geom.paint(canvas, paint, alpha: alpha);
 
     var left = geom.totalLength * drawn;
-    if (geom.isPlainLines) {
+    if (geom.isPlainStretches) {
       return drawLine(canvas, paint, (path) {
         for (final c in geom.contours) {
           if (!continuous) {

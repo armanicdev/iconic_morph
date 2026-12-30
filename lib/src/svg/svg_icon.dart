@@ -267,6 +267,12 @@ final class _Node {
   String text = '';
 }
 
+/// How deep elements may nest, and how many of them may be drawn, with every use
+/// of one counting as another. No icon comes near either; a file made to bring an
+/// app down does.
+const int _deepest = 500;
+const int _most = 50000;
+
 /// Scans markup into a tree. Lenient by design: an unclosed tag, a stray close
 /// or a missing root still yields whatever could be read.
 _Node _parseMarkup(String s) {
@@ -398,6 +404,8 @@ _Node _parseMarkup(String s) {
       final end = s.toLowerCase().indexOf('</$name', i);
       node.text = s.substring(i, end < 0 ? n : end);
       i = end < 0 ? n : after('>', end);
+    } else if (open.length > _deepest) {
+      throw FormatException('More than $_deepest elements deep', s, tag);
     } else {
       open.add(node);
     }
@@ -562,11 +570,9 @@ final class _Paint {
       classed || width != null || cap != null || join != null;
 }
 
-/// Notices whether any subpath travels somewhere and comes back to its start,
-/// spelled with a `z` or not. A dot authored as a hair-length line never leaves
-/// its start, so it does not count.
-final class _ClosureProbe extends SvgPathSink {
-  _ClosureProbe({required this.tolerance, required this.gap});
+/// Notices whether any subpath encloses something, and so has an inside to fill.
+final class _AreaProbe extends SvgPathSink {
+  _AreaProbe({required this.tolerance, required this.gap, required this.open});
 
   /// How near its start a line must come to count as back.
   final double tolerance;
@@ -574,23 +580,27 @@ final class _ClosureProbe extends SvgPathSink {
   /// The share of its length by which it may stop short of there and still do so.
   final double gap;
 
-  bool closes = false;
-  bool _left = false;
+  /// Whether a line that never comes back counts as well, if it goes round
+  /// something on the way. A fill closes that too.
+  final bool open;
+
+  bool encloses = false;
+  bool _returns = false;
   double _startX = 0, _startY = 0;
   double _x = 0, _y = 0;
-  double _length = 0;
-
-  bool _near(double x, double y) =>
-      (x - _startX).abs() <= tolerance && (y - _startY).abs() <= tolerance;
-
-  double _distance(double x, double y) =>
-      math.sqrt((x - _x) * (x - _x) + (y - _y) * (y - _y));
+  double _length = 0, _area = 0;
 
   /// Judges the subpath that has just ended.
   void end() {
-    if (_left && _distance(_startX, _startY) < _length * gap) closes = true;
-    _left = false;
-    _length = 0;
+    final dx = _x - _startX, dy = _y - _startY;
+    final returns = _returns || math.sqrt(dx * dx + dy * dy) < _length * gap;
+    // As a share of its length squared, a disc covers a twelfth, and a tick or a
+    // triangle a little more or less than that. A stroke that is only somewhat
+    // bent is not a shape.
+    final share = returns ? 1e-4 : (open ? 0.04 : double.infinity);
+    if (_area > share * _length * _length) encloses = true;
+    _returns = false;
+    _length = _area = 0;
   }
 
   @override
@@ -602,14 +612,15 @@ final class _ClosureProbe extends SvgPathSink {
 
   @override
   void lineTo(double x, double y) {
-    _length += _distance(x, y);
+    final dx = x - _x, dy = y - _y;
+    _length += math.sqrt(dx * dx + dy * dy);
+    // What the way there sweeps over, as seen from the start. Whichever way
+    // round that is, it is part of what is covered.
+    _area += ((_x - _startX) * dy - (_y - _startY) * dx).abs() / 2;
     _x = x;
     _y = y;
-    if (!_near(x, y)) {
-      _left = true;
-    } else if (_left) {
-      closes = true;
-    }
+    _returns =
+        (x - _startX).abs() <= tolerance && (y - _startY).abs() <= tolerance;
   }
 
   @override
@@ -621,13 +632,98 @@ final class _ClosureProbe extends SvgPathSink {
     double x3,
     double y3,
   ) {
-    if (!_near(x1, y1) || !_near(x2, y2)) _left = true;
-    lineTo(x3, y3);
+    final x0 = _x, y0 = _y;
+    const cuts = 8;
+    for (var j = 1; j <= cuts; j++) {
+      final t = j / cuts, u = 1 - t;
+      final a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t;
+      final d = t * t * t;
+      lineTo(
+        a * x0 + b * x1 + c * x2 + d * x3,
+        a * y0 + b * y1 + c * y2 + d * y3,
+      );
+    }
   }
 
   @override
   void close() {
-    if (_left) closes = true;
+    _returns = true;
+    end();
+    _x = _startX;
+    _y = _startY;
+  }
+}
+
+/// Notices whether an outline is one upright rectangle and nothing else.
+final class _RectangleProbe extends SvgPathSink {
+  _RectangleProbe(this._transform);
+
+  final SvgTransform? _transform;
+  double _left = double.infinity, _top = double.infinity;
+  double _right = double.negativeInfinity, _bottom = double.negativeInfinity;
+  double _startX = 0, _startY = 0;
+  double _x = 0, _y = 0;
+  int _starts = 0, _edges = 0;
+  bool _isUpright = true;
+
+  void _goTo(double x, double y) {
+    const hair = 1e-6;
+    final across = (x - _x).abs() > hair, down = (y - _y).abs() > hair;
+    if (across && down) _isUpright = false;
+    if (across || down) _edges++;
+    _x = x;
+    _y = y;
+    _left = math.min(_left, x);
+    _top = math.min(_top, y);
+    _right = math.max(_right, x);
+    _bottom = math.max(_bottom, y);
+  }
+
+  @override
+  void moveTo(double x, double y) {
+    _starts++;
+    final m = _transform;
+    _x = _startX = m == null ? x : m.a * x + m.c * y + m.e;
+    _y = _startY = m == null ? y : m.b * x + m.d * y + m.f;
+  }
+
+  @override
+  void lineTo(double x, double y) {
+    final m = _transform;
+    m == null
+        ? _goTo(x, y)
+        : _goTo(m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f);
+  }
+
+  @override
+  void cubicTo(
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double x3,
+    double y3,
+  ) => _isUpright = false;
+
+  @override
+  void close() => _goTo(_startX, _startY);
+
+  /// Whether it is one that covers the box at ([x], [y]), give or take [give].
+  bool covers(
+    double x,
+    double y,
+    double width,
+    double height, {
+    required double give,
+  }) {
+    close(); // as a fill does
+    return _isUpright &&
+        _starts == 1 &&
+        _edges == 4 &&
+        _left <= x + give &&
+        _top <= y + give &&
+        _right >= x + width - give &&
+        _bottom >= y + height - give;
   }
 }
 
@@ -647,6 +743,16 @@ final class _DocumentReader {
 
   /// Whether any of those looks like a line drawing in some other way.
   bool _hintsAtStroke = false;
+
+  /// The colour the first shape is filled with, if that is all there is to it, and
+  /// those of all the others.
+  String? _groundColour;
+  final Set<String> _colours = <String>{};
+
+  /// The elements around the one being drawn, by way of a `<use>` or not, and how
+  /// many have been.
+  final List<_Node> _open = <_Node>[];
+  int _visited = 0;
 
   List<_Rule> _rules = const <_Rule>[];
   Map<String, _Node>? _byId;
@@ -692,9 +798,36 @@ final class _DocumentReader {
       (edge - _boxWidth) / 2 - x,
       (edge - _boxHeight) / 2 - y,
     );
-    _visit(svg ?? _document, const _Paint(), place, 1, 0);
+    _visit(svg ?? _document, const _Paint(), place, 1);
     _settle();
+    if (_hasBackdrop(edge)) _shapes.removeAt(0);
     return SvgIcon(viewBox: edge, shapes: _shapes);
+  }
+
+  /// Whether the first shape is what the icon lies on, rather than part of it: a
+  /// rectangle over the whole of a box with an edge of [edge], in a colour that
+  /// nothing on it has. Drawing tools write one for the white of the artboard,
+  /// and in a single colour it would hide everything there is.
+  bool _hasBackdrop(double edge) {
+    if (_groundColour == null ||
+        _shapes.length < 2 ||
+        _colours.contains(_groundColour)) {
+      return false;
+    }
+    final ground = _shapes.first;
+    final rectangle = _RectangleProbe(ground.transform);
+    try {
+      parseSvgPathData(ground.data, rectangle);
+    } on FormatException {
+      return false; // drawing it reports the error
+    }
+    return rectangle.covers(
+      (edge - _boxWidth) / 2,
+      (edge - _boxHeight) / 2,
+      _boxWidth,
+      _boxHeight,
+      give: edge / 100,
+    );
   }
 
   /// Decides the two cases where the document leaves its ink unsaid.
@@ -708,11 +841,14 @@ final class _DocumentReader {
     // paint it may equally be a line drawing written by hand, so look: outlines
     // that come back to their start enclose something, open lines do not.
     if (_undeclared.isEmpty || _undeclared.length != _shapes.length) return;
-    final probe = _ClosureProbe(
+    final probe = _AreaProbe(
       tolerance: math.max(_boxWidth, _boxHeight) / 100,
       // Many a logo leaves the last short edge to be closed by the fill. With
       // nothing about it to suggest a line, that is what it is.
       gap: _hintsAtStroke ? 0 : 0.15,
+      // A file made to be opened anywhere is as solid as it shows there.
+      open:
+          !_hintsAtStroke && (_root?.attributes.containsKey('xmlns') ?? false),
     );
     for (final shape in _shapes) {
       try {
@@ -722,7 +858,7 @@ final class _DocumentReader {
       }
       probe.end();
     }
-    if (probe.closes) return;
+    if (probe.encloses) return;
     _shapes
       ..clear()
       ..addAll(_undeclared);
@@ -739,13 +875,15 @@ final class _DocumentReader {
     _Node node,
     _Paint inherited,
     SvgTransform transform,
-    double opacity,
-    int depth, {
+    double opacity, {
     _Node? use,
   }) {
     // A symbol is only there to be used.
     if (_hidden.contains(node.name) && (use == null || node.name != 'symbol')) {
       return;
+    }
+    if (++_visited > _most) {
+      throw const FormatException('More than $_most elements to an icon');
     }
     final attributes = node.attributes;
 
@@ -796,9 +934,9 @@ final class _DocumentReader {
     if (own != null) transform *= SvgTransform.parse(own);
 
     if (node.name == 'use') {
-      // A reference cycle is malformed; the depth cap turns it into a no-op.
-      final target = depth > 8 ? null : _lookUp(attributes['href']);
-      if (target == null) return;
+      final target = _lookUp(attributes['href']);
+      // Something that uses itself has no end, and is not drawn at all.
+      if (target == null || target == node || _open.contains(target)) return;
       transform *= SvgTransform(
         1,
         0,
@@ -807,7 +945,9 @@ final class _DocumentReader {
         _length(attributes['x'], 0, _boxWidth),
         _length(attributes['y'], 0, _boxHeight),
       );
-      _visit(target, paint, transform, alpha, depth + 1, use: node);
+      _open.add(node);
+      _visit(target, paint, transform, alpha, use: node);
+      _open.removeLast();
       return;
     }
     if (node.name == 'symbol' || (node.name == 'svg' && node != _root)) {
@@ -818,9 +958,11 @@ final class _DocumentReader {
       final data = _outline(node.name, attributes);
       if (data != null) _add(data, paint, transform, alpha);
     }
+    _open.add(node);
     for (final child in node.children) {
-      _visit(child, paint, transform, alpha, depth);
+      _visit(child, paint, transform, alpha);
     }
+    _open.removeLast();
   }
 
   /// Fits the box of a `<symbol>` or a nested `<svg>` into the place it is given,
@@ -876,6 +1018,12 @@ final class _DocumentReader {
     if (undeclared) {
       _undeclared.add(drawing);
       _hintsAtStroke = _hintsAtStroke || paint.hintsAtStroke;
+    }
+    if (_shapes.isEmpty && fills && !strokes) {
+      _groundColour = paint.fill ?? 'black';
+    } else {
+      if (fills) _colours.add(paint.fill ?? 'black');
+      if (strokes) _colours.add(paint.stroke!);
     }
     if (!fills && !strokes) {
       if (paint.stroke == null && alpha * paint.strokeOpacity >= _invisible) {

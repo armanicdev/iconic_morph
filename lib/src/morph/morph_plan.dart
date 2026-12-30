@@ -90,6 +90,10 @@ class IconMorphPlan {
          headLead >= 1,
          'headLead must be at least 1, or the tail would overtake the head',
        ),
+       assert(
+         flipStart >= 0 && flipStart <= 1,
+         'flipStart is a point on the clock',
+       ),
        assert(samples >= 2, 'a line needs two ends');
 
   /// How long the morph takes.

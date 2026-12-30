@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show PictureRecorder;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,6 +30,31 @@ const Map<String, IconEffect> effects = <String, IconEffect>{
   'weight pulse': IconWeightPulse(),
   'heartbeat': IconWeightPulse.heartbeat(),
 };
+
+/// Leaves its pen in a state, and fails half way through.
+class _Rude extends IconEffect {
+  const _Rude();
+
+  @override
+  Duration get duration => const Duration(seconds: 1);
+  @override
+  void paint(
+    Canvas canvas,
+    Size size,
+    IconGeometry geom,
+    double t,
+    Paint paint,
+  ) {
+    paint
+      ..strokeWidth *= 1.5
+      ..color = paint.color.withValues(alpha: paint.color.a * 0.5);
+    if (t == 0.5) throw StateError('half way');
+    geom.paint(canvas, paint);
+  }
+}
+
+/// Somewhere to draw what nobody will look at.
+Canvas _canvas() => Canvas(PictureRecorder());
 
 /// Paints the icon and nothing else.
 class _Plain extends IconEffect with IconEffectEquality {
@@ -333,6 +359,23 @@ void main() {
         ),
       );
       expect(edgeOn.amount, greaterThan(20));
+      // However it comes to be seen that way.
+      final heart = icons['heartSolid']!;
+      final whole = await inkOf(tester, still(heart), px: 48);
+      for (final effect in const <IconEffect>[IconSpin3D(), IconDetailSpin()]) {
+        for (var i = 180; i <= 450; i++) {
+          final ink = await inkOf(
+            tester,
+            effectAt(effect, heart, i / 900),
+            px: 48,
+          );
+          expect(
+            ink.amount / whole.amount,
+            greaterThan(0.04),
+            reason: '$effect',
+          );
+        }
+      }
     });
 
     test('a turn never makes the icon drift', () {
@@ -468,6 +511,22 @@ void main() {
       expect(first.differenceFrom(whole), lessThan(0.01));
     });
 
+    testWidgets('looks through a hole in a solid sheet', (tester) async {
+      // A light tile, and on it a ring that is all there is of the tray.
+      final icon = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24" fill="red"><path opacity=".3" d="M4 3h16v16H4Z"'
+        '/><path fill-rule="evenodd" d="M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm0 '
+        '3a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z"/></svg>',
+      );
+      final whole = await inkOf(tester, still(icon));
+      final first = await inkOf(
+        tester,
+        effectAt(const IconInboxRiffle(), icon, 1e-4),
+      );
+      expect(whole.at(48, 48), closeTo(0.3, 0.01));
+      expect(first.differenceFrom(whole), lessThan(0.01));
+    });
+
     testWidgets('a sheet behind the tray does not show through it', (
       tester,
     ) async {
@@ -523,6 +582,55 @@ void main() {
         expect(lit.differenceFrom(plain), lessThan(0.03), reason: icon);
       }
     });
+
+    testWidgets('rises evenly out of a line that has no brighter colour', (
+      tester,
+    ) async {
+      const px = 288;
+      final line = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2" '
+        'stroke-linecap="round"><path d="M2 12h20"/></svg>',
+      );
+      final ink = await inkOf(
+        tester,
+        effectAt(
+          const IconTrace(tailFraction: 0.6),
+          line,
+          0.5,
+          color: const Color(0xFFFFFFFF),
+        ),
+        px: px.toDouble(),
+      );
+      for (var x = 40; x < 200; x++) {
+        final before = ink.at(x - 3, px ~/ 2), now = ink.at(x, px ~/ 2);
+        expect(
+          now,
+          greaterThanOrEqualTo(before - 0.01),
+          reason: 'a rung at $x',
+        );
+        expect(now - before, lessThan(0.06), reason: 'a step at $x');
+      }
+      expect(ink.at(216, px ~/ 2), closeTo(1, 0.01), reason: 'its head');
+      expect(ink.at(30, px ~/ 2), closeTo(0.35, 0.01));
+    });
+
+    testWidgets('leaves what is dark in a duotone icon as dark as it was', (
+      tester,
+    ) async {
+      final duotone = icons['duotone']!;
+      const white = Color(0xFFFFFFFF);
+      final plain = await inkOf(tester, still(duotone));
+      final dimmed = 1 - 0.65 * math.sin(math.pi * 0.5);
+      final lit = await inkOf(
+        tester,
+        effectAt(const IconTrace(), duotone, 0.5, color: white),
+      );
+      for (var y = 0; y < 96; y++) {
+        for (var x = 0; x < 96; x++) {
+          expect(lit.at(x, y), greaterThan(plain.at(x, y) * dimmed - 0.02));
+        }
+      }
+    });
   });
 
   group('IconSequence', () {
@@ -569,6 +677,39 @@ void main() {
       expect(after.differenceFrom(before), lessThan(0.01));
     });
 
+    testWidgets('shows the icon until the first step sets out', (tester) async {
+      const late = IconSequence([
+        IconStep(IconSpin3D(), start: 0.3, end: 1),
+      ], duration: Duration(seconds: 1));
+      for (final icon in icons.values) {
+        final whole = await inkOf(tester, still(icon));
+        for (final t in const [0.0, 0.1, 0.299]) {
+          final ink = await inkOf(tester, effectAt(late, icon, t));
+          expect(ink.differenceFrom(whole), lessThan(0.01));
+        }
+      }
+      // Or what there is of it: a line that draws itself on is not there yet.
+      const drawn = IconSequence([
+        IconStep(IconTrimDraw(), start: 0.3, end: 1),
+      ], duration: Duration(seconds: 1));
+      final heart = icons['heart']!;
+      expect((await inkOf(tester, effectAt(drawn, heart, 0.1))).amount, 0);
+      // And with no steps at all there is nothing to wait for.
+      const none = IconSequence([], duration: Duration(seconds: 1));
+      final ink = await inkOf(tester, effectAt(none, heart, 0.5));
+      expect(ink.differenceFrom(await inkOf(tester, still(heart))), 0);
+    });
+
+    testWidgets('gives each step a pen of its own', (tester) async {
+      const rude = IconSequence([
+        IconStep(_Rude(), start: 0, end: 0.6),
+        IconStep(_Plain(), start: 0.4, end: 1),
+      ], duration: Duration(seconds: 1));
+      final heart = icons['heart']!;
+      final last = await inkOf(tester, effectAt(rude, heart, 0.8));
+      expect(last.differenceFrom(await inkOf(tester, still(heart))), 0);
+    });
+
     test('is equal to another with the same steps at the same times', () {
       IconSequence of(double end, {bool loops = false}) => IconSequence(
         <IconStep>[
@@ -583,6 +724,31 @@ void main() {
       expect(of(0.5), isNot(of(0.6)));
       expect(of(0.5), isNot(of(0.5, loops: true)));
     });
+  });
+
+  testWidgets('what an effect does to its pen is over with the frame', (
+    tester,
+  ) async {
+    final clock = AnimationController(vsync: const TestVSync());
+    addTearDown(clock.dispose);
+    final heart = icons['heart']!;
+    final painter = IconEffectPainter(
+      effect: const _Rude(),
+      geom: heart,
+      color: black,
+      progress: clock,
+    );
+    final first = await inkOf(tester, painter);
+    final second = await inkOf(tester, painter);
+    expect(second.differenceFrom(first), 0);
+    // Not even an effect that fails half way through leaves anything behind.
+    clock.value = 0.5;
+    expect(
+      () => painter.paint(_canvas(), const Size.square(96)),
+      throwsStateError,
+    );
+    clock.value = 0;
+    expect((await inkOf(tester, painter)).differenceFrom(first), 0);
   });
 
   test('a stretch of a line can be asked for by its ends', () {

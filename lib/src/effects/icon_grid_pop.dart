@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import '../easing.dart';
 import '../icon_contour.dart';
 import '../icon_effect.dart';
 import '../icon_geometry.dart';
@@ -91,10 +92,7 @@ class IconGridPop extends IconEffect with IconEffectEquality {
       grid.plusCenter,
       angleX: tiltAmp * hump,
       angleY:
-          spinTurns *
-          2 *
-          math.pi *
-          Curves.easeInOutCubicEmphasized.transform(local),
+          spinTurns * 2 * math.pi * Curves.easeInOutCubicEmphasized.at(local),
       scale: swollen,
       perspective: perspective,
     );

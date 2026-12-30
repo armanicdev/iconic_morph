@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import 'easing.dart';
 import 'icon_effect.dart';
 
 /// How a line should end as it draws itself on or off.
@@ -60,7 +61,7 @@ abstract final class StrokeTaper {
   /// fade lasts as long as it says.
   static double emerge(double local, double span) {
     if (span <= 0) return 1;
-    return Curves.easeInOut.transform((local / span).clamp(0.0, 1.0));
+    return Curves.easeInOut.at((local / span).clamp(0.0, 1.0));
   }
 
   /// Alpha of a line drawing itself **off**, at time [t] since it set out,
@@ -76,7 +77,7 @@ abstract final class StrokeTaper {
     if (span <= 0) return 1;
     final start = math.max(0.0, end - span);
     if (t <= start) return 1;
-    return 1 - Curves.easeInOut.transform((t - start) / (end - start));
+    return 1 - Curves.easeInOut.at((t - start) / (end - start));
   }
 
   /// The progress at which a line of [fullLength], shrinking evenly to nothing,
@@ -113,7 +114,7 @@ abstract final class StrokeTaper {
     final span = 1 - fadeStart.clamp(0.0, 0.98);
     final start = math.max(0.0, end - span);
     if (prog <= start) return 1;
-    return 1 - Curves.easeInOut.transform((prog - start) / (end - start));
+    return 1 - Curves.easeInOut.at((prog - start) / (end - start));
   }
 
   /// A fade over the last part of an exit, from [start] to 1, that takes no
@@ -123,7 +124,7 @@ abstract final class StrokeTaper {
     if (s >= 1) return 1;
     final u = ((prog - s) / (1 - s)).clamp(0.0, 1.0);
     if (u <= 0) return 1;
-    return 1 - Curves.easeInOut.transform(u);
+    return 1 - Curves.easeInOut.at(u);
   }
 
   // ── weight ────────────────────────────────────────────────────────────────
@@ -137,7 +138,7 @@ abstract final class StrokeTaper {
     if (s >= 1) return 1;
     final u = ((prog - s) / (1 - s)).clamp(0.0, 1.0);
     if (u <= 0) return 1;
-    return 1 - (1 - f) * Curves.easeInOut.transform(u);
+    return 1 - (1 - f) * Curves.easeInOut.at(u);
   }
 
   /// Weight of an arriving line: from [floor] to full over the first [end] of
@@ -147,7 +148,7 @@ abstract final class StrokeTaper {
     final f = floor.clamp(0.0, 1.0);
     if (e <= 0) return 1;
     final u = (local / e).clamp(0.0, 1.0);
-    return f + (1 - f) * Curves.easeOutCubic.transform(u);
+    return f + (1 - f) * IconicEase.arrive.at(u);
   }
 
   /// Weight that keeps a line of [visibleLength] from looking like a dot, by

@@ -1,0 +1,193 @@
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:iconic_morph/iconic_morph.dart';
+
+import 'support/render.dart';
+
+/// An icon in translucent ink, or on its way in or out, is the icon in solid ink,
+/// faded as a whole. No line shows through another, nor through a shape.
+void main() {
+  const faded = Color(0x66000000);
+  final icons = Icons.all.map((k, v) => MapEntry(k, IconGeometry.parse(v)));
+
+  /// Expects [painter] to draw what [right] does, give or take a hundredth of an
+  /// icon. (Of something faint, a rounding error may be a larger part.)
+  Future<void> expectSame(
+    WidgetTester tester,
+    CustomPainter painter,
+    CustomPainter right,
+    String reason,
+  ) async {
+    final off = (await inkOf(
+      tester,
+      painter,
+    )).distanceFrom(await inkOf(tester, right));
+    final whole = await inkOf(tester, still(icons['heart']!));
+    expect(off / whole.amount, lessThan(0.01), reason: reason);
+  }
+
+  group('at rest', () {
+    testWidgets('it fades as one, crossings and all', (tester) async {
+      for (final MapEntry(key: name, value: icon) in icons.entries) {
+        final ink = await inkOf(
+          tester,
+          Drawing((canvas) => icon.paint(canvas, icon.pen(faded))),
+        );
+        expect(ink.darkest, closeTo(faded.a, 0.01), reason: name);
+      }
+    });
+
+    testWidgets('so does a part by itself', (tester) async {
+      for (final MapEntry(key: name, value: icon) in icons.entries) {
+        for (final piece in icon.pieces) {
+          CustomPainter at(double alpha, [Color color = black]) => Drawing(
+            (canvas) => piece.paint(canvas, icon.pen(color), alpha: alpha),
+          );
+          await expectSame(tester, at(0.5), Faded(at(1), 0.5), name);
+          final both = await inkOf(tester, at(0.5, faded));
+          expect(
+            both.darkest,
+            closeTo(0.5 * faded.a * piece.opacity, 0.01),
+            reason: name,
+          );
+        }
+      }
+    });
+
+    testWidgets('it is drawn straight where no part can show through another', (
+      tester,
+    ) async {
+      final apart = IconGeometry.parse(
+        '<svg viewBox="0 0 24 24"><path stroke="red" stroke-width="2" '
+        'd="M2 4h20"/><path fill="red" d="M2 14h20v6H2Z"/></svg>',
+      );
+      expect(
+        (Canvas canvas) => apart.paint(canvas, apart.pen(faded)),
+        paintsExactlyCountTimes(#saveLayer, 0),
+      );
+      final ink = await inkOf(
+        tester,
+        Drawing((canvas) => apart.paint(canvas, apart.pen(faded))),
+      );
+      expect(ink.darkest, closeTo(faded.a, 0.01));
+    });
+  });
+
+  group('as it moves', () {
+    const effects = <IconEffect>[
+      IconSpin3D(),
+      IconSpin3D(depthFade: true),
+      IconTrimDraw(),
+      IconTrace(),
+      IconBreathe(),
+      IconBlink(),
+      IconConverge(),
+      IconWeightPulse(),
+      IconDetailSpin(),
+      IconGridPop(),
+      IconLineShrink(),
+      IconShuffle(),
+      IconInboxRiffle(),
+      IconLockEngage(),
+      _overlap,
+    ];
+
+    testWidgets('every effect fades with it', (tester) async {
+      for (final effect in effects) {
+        for (final MapEntry(key: name, value: icon) in icons.entries) {
+          for (final t in const [0.05, 0.3, 0.5, 0.8]) {
+            await expectSame(
+              tester,
+              effectAt(effect, icon, t, color: faded),
+              Faded(effectAt(effect, icon, t), faded.a),
+              '$effect on $name at $t',
+            );
+          }
+        }
+      }
+    });
+
+    testWidgets('so does either morph', (tester) async {
+      const spec = ShapeMorphSpec();
+      const plan = IconMorphPlan();
+      final names = icons.keys.toList();
+      for (var i = 0; i < names.length; i++) {
+        final a = icons[names[i]]!, b = icons[names[(i + 1) % names.length]]!;
+        for (final t in const [0.0, 0.001, 0.3, 0.6, 0.999, 1.0]) {
+          final clock = AlwaysStoppedAnimation<double>(t);
+          for (final make in <CustomPainter Function(Color)>[
+            (color) => IconicMorphPainter(
+              geom: MorphGeometry.build(a, b, plan),
+              plan: plan,
+              color: color,
+              progress: clock,
+            ),
+            (color) => ShapeMorphPainter(
+              geometry: ShapeMorphGeometry.build(a, b, spec),
+              color: color,
+              animation: clock,
+            ),
+          ]) {
+            await expectSame(
+              tester,
+              make(faded),
+              Faded(make(black), faded.a),
+              '${make(faded).runtimeType}, ${names[i]} at $t',
+            );
+          }
+        }
+      }
+    });
+  });
+
+  group('on its way in', () {
+    testWidgets('an icon that flips in fades up as one', (tester) async {
+      const flip = IconSpin3D.flipIn();
+      for (final MapEntry(key: name, value: icon) in icons.entries) {
+        for (final t in const [0.1, 0.2, 0.4]) {
+          // The same turn, without the fade.
+          final solid = IconSpin3D(
+            curve: flip.curve,
+            fromAngle: flip.fromAngle,
+            toAngle: 0,
+            perspective: flip.perspective,
+          );
+          final alpha = Curves.easeOut.transform(flip.curve.transform(t));
+          await expectSame(
+            tester,
+            effectAt(flip, icon, t),
+            Faded(effectAt(solid, icon, t), alpha),
+            '$name at $t',
+          );
+        }
+      }
+    });
+
+    testWidgets('and so do both sides of a cross-fade', (tester) async {
+      for (final MapEntry(key: name, value: icon) in icons.entries) {
+        await expectSame(
+          tester,
+          effectAt(_overlap, icon, 0.5),
+          Drawing((canvas) {
+            // Half way, either is as strong as the other.
+            for (final (effect, t) in const [
+              (IconSpin3D(), 0.5 / 0.6),
+              (IconWeightPulse(), 0.1 / 0.6),
+            ]) {
+              Faded(
+                effectAt(effect, icon, t),
+                0.70710678,
+              ).paint(canvas, const Size.square(24));
+            }
+          }),
+          name,
+        );
+      }
+    });
+  });
+}
+
+const IconEffect _overlap = IconSequence([
+  IconStep(IconSpin3D(), start: 0, end: 0.6),
+  IconStep(IconWeightPulse(), start: 0.4, end: 1),
+], duration: Duration(seconds: 1));

@@ -26,7 +26,8 @@ Most code compiles and runs as it is. What to look at:
   right here".
 - **Every icon is laid out on a 24-unit grid**, whatever its `viewBox`. Nothing
   changes for icons drawn on 24 units. For any other, the anchors, distances and
-  widths you pass are now on that grid.
+  widths you pass are now on that grid. So is an `IconGeometry` you build yourself,
+  whatever box you give it.
 - **`IconInboxRiffle` sheets rise back from below**, as its documentation always
   said. A negative `rise` drops them from above, as before.
 - **Broken path data throws a `FormatException`** that says where, not a
@@ -70,7 +71,8 @@ And below the widgets:
   unnoticed. And one that takes the icon away, so that at 1 it is not itself, says
   that `endsAtRest` is false, or it snaps back when it is stopped.
 - `IconImage.asset` and `IconImage.svg` take a `String`, no longer a `String?`.
-- A `timeScale` of 0 and an `IconStep` that leaves 0..1 fail an assertion.
+- A `timeScale` of 0, and an `IconStep` or a `flipStart` that leaves 0..1, fail an
+  assertion.
 - `useManifest` no longer goes through `resolver`, so one cannot wrap the other.
 
 ### Added
@@ -80,7 +82,8 @@ And below the widgets:
   and never animate just for having appeared.
 - **SVG as icon sets write it**: every basic shape, groups, transforms, inline
   styles, simple `<style>` rules, `<use>`, opacity, both fill rules, a width, caps
-  and joins for each shape, and any `viewBox`. Two-tone icons keep both tones.
+  and joins for each shape, and any `viewBox`. Two-tone icons keep both tones, and
+  an artboard left behind the icon does not cover it.
 - **Solid icons take part in everything.** They are drawn on as an outline that
   floods, turn in 3D without vanishing edge-on, and morph into outlines and back.
 - **Gaps that open.** When one icon is the other with an interruption in it, as a
@@ -115,6 +118,11 @@ And below the widgets:
 - `IconTrace` is one even comet where it was a string of beads, and dims the icon a
   little when there is no brighter colour for it to turn.
 - `IconLineShrink` shortens a line along its own slant, and without thinning it.
+- An `IconSequence` shows the icon until its first step sets out. It used to show
+  nothing.
+- Curves are worked out to the last digit. Flutter's own answers go up in steps, and
+  a line that travels far showed them in a large icon that was scrubbed or played
+  slowly.
 - Changing an `IconicMorphHero` again during a morph turns it round, or carries on
   from the nearer end. It used to finish the one before it set off on the next.
 - A loop sets off from the pose the icon rests in, and is brought back to it before

@@ -123,12 +123,12 @@ class IconInboxRiffle extends IconEffect with IconEffectEquality {
 
   (double, double) _leaving(double local) {
     // Moves at once and then slows: easing in here would feel like lag.
-    final e = IconicEase.arrive.transform(local.clamp(0.0, 1.0));
+    final e = IconicEase.arrive.at(local.clamp(0.0, 1.0));
     return (drop * e, 1 - e);
   }
 
   (double, double) _returning(double local) {
-    final e = IconicEase.arrive.transform(local.clamp(0.0, 1.0));
+    final e = IconicEase.arrive.at(local.clamp(0.0, 1.0));
     return (rise * (1 - e), e);
   }
 
@@ -154,7 +154,11 @@ class IconInboxRiffle extends IconEffect with IconEffectEquality {
           final p = c.pointAt(at), way = c.tangentAt(at) * reach;
           for (final side in const <double>[-1, 1]) {
             final x = p.dx - way.dy * side, y = p.dy + way.dx * side;
-            if (near.outline.curve.encloses(x, y)) over++;
+            var inside = 0;
+            for (final edge in _edgesOf(near)) {
+              if (edge.curve.encloses(x, y)) inside++;
+            }
+            if (inside.isOdd) over++;
           }
         }
       }
@@ -171,9 +175,15 @@ class IconInboxRiffle extends IconEffect with IconEffectEquality {
     ];
   }
 
-  /// For each piece, a mask of everything around its silhouette. Clipping to one
-  /// per nearer sheet leaves exactly what none of them covers, with no path
-  /// arithmetic on the way.
+  /// What a sheet reaches to: a line all the way round it, and a solid as far as
+  /// there is any of it. There is no looking through the one, but there is
+  /// through a hole in the other.
+  static List<IconContour> _edgesOf(IconPiece sheet) =>
+      sheet.ink.fill ? sheet.contours : <IconContour>[sheet.outline];
+
+  /// For each piece, a mask of everything around it. Clipping to one per nearer
+  /// sheet leaves exactly what none of them covers, with no path arithmetic on
+  /// the way.
   ///
   /// It reaches just past the icon's box and no further: a mask costs the
   /// rasterizer by its area.
@@ -181,8 +191,10 @@ class IconInboxRiffle extends IconEffect with IconEffectEquality {
 
   static Path _everythingBut(IconPiece piece) {
     final silhouette = Path();
-    piece.outline.curve.appendTo(silhouette);
-    if (!piece.outline.isClosed) silhouette.close();
+    for (final edge in _edgesOf(piece)) {
+      edge.curve.appendTo(silhouette);
+      if (!edge.isClosed) silhouette.close();
+    }
     return Path()
       ..fillType = PathFillType.evenOdd
       ..addRect(

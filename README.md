@@ -143,7 +143,8 @@ Chromium's rendering of 10,000 icons from 18 popular sets, the median icon diffe
 by 0.2% of its ink, and 99.4% of them by less than a tenth.
 
 **What is not.** An icon has one colour, the one you give it, at whatever opacity
-its parts have. Masks, clip paths, dashes, text and images are ignored.
+its parts have. Masks, clip paths, dashes, text and images are ignored, and so is
+the artboard a drawing tool may have left behind it.
 
 **Loading.** Markup is ready on the first frame, and an asset from the second time
 it is shown. To have assets ready the first time too:

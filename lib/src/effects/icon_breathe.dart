@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../easing.dart';
 import '../icon_effect.dart';
 import '../icon_geometry.dart';
 import '../motion.dart';
@@ -43,7 +44,7 @@ class IconBreathe extends IconEffect with IconEffectEquality {
     final c = size.width / 2;
     canvas.save();
     canvas.translate(c, c);
-    canvas.scale(1 + amplitude * curve.transform(t));
+    canvas.scale(1 + amplitude * curve.at(t));
     canvas.translate(-c, -c);
     geom.paint(canvas, paint);
     canvas.restore();

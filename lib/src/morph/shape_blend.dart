@@ -236,6 +236,10 @@ final class LineBlend {
   }
 }
 
+/// Where a part of a line lies along it, between two arc lengths, and how far it
+/// strays from it on the way.
+typedef _Span = ({double from, double to, double stray, Polybezier part});
+
 /// A line that loses stretches of itself, or gets them back.
 ///
 /// The crossed-out form of an icon is usually the same outline with a gap in it
@@ -251,19 +255,19 @@ final class LineGaps {
     List<Polybezier> parts,
     double tolerance,
   ) {
-    final kept = <(double, double)>[];
+    final kept = <_Span>[];
     for (final part in parts) {
       final span = _spanOf(whole, part, tolerance);
       if (span == null) return null;
       kept.add(span);
     }
     if (kept.isEmpty) return null;
-    kept.sort((a, b) => a.$1.compareTo(b.$1));
+    kept.sort((a, b) => a.from.compareTo(b.from));
     for (var i = 1; i < kept.length; i++) {
-      if (kept[i].$1 < kept[i - 1].$2) return null; // they overlap
+      if (kept[i].from < kept[i - 1].to) return null; // they overlap
     }
     final total = whole.length;
-    if (kept.last.$2 > total && kept.last.$2 - total > kept.first.$1) {
+    if (kept.last.to > total && kept.last.to - total > kept.first.from) {
       return null;
     }
     return LineGaps._(whole, kept);
@@ -273,34 +277,62 @@ final class LineGaps {
 
   /// The stretches that stay, in order. On a ring the last may run past the
   /// seam.
-  final List<(double, double)> _kept;
+  final List<_Span> _kept;
 
-  /// Adds the line to [out] with its gaps [open] of the way open.
+  /// How each of them becomes the part itself, where that is drawn a hair
+  /// differently.
+  late final List<LineBlend>? _eases =
+      _kept.every((k) => k.stray <= _rounding)
+          ? null
+          : <LineBlend>[
+            for (final k in _kept)
+              LineBlend.between(
+                _line.stretch(
+                  _fromCut(k.from),
+                  _fromCut(k.from) + k.to - k.from,
+                ),
+                k.part,
+              ),
+          ];
+
+  static const double _rounding = 0.02;
+
+  /// Adds the line to [out] with its gaps [open] of the way open, and what is left
+  /// of it [eased] of the way over to the parts themselves, which it may be once
+  /// they are.
   ///
   /// A gap between two stretches opens from its middle. An end that goes
   /// missing is drawn back from the tip.
-  void appendAt(Path out, double open) {
+  void appendAt(Path out, double open, [double eased = 0]) {
     final total = _whole.length;
     if (open <= 0) return _whole.appendTo(out);
+    if (eased > 0 && _eases != null) {
+      for (final blend in _eases) {
+        blend.appendAt(out, eased);
+      }
+      return;
+    }
     final n = _kept.length;
     for (var i = 0; i < n; i++) {
-      final (from, to) = _kept[i];
+      final from = _kept[i].from, to = _kept[i].to;
       double before, after;
       if (i > 0) {
-        before = (from - _kept[i - 1].$2) / 2;
+        before = (from - _kept[i - 1].to) / 2;
       } else if (_whole.isClosed) {
-        before = (from + total - _kept[n - 1].$2) / 2;
+        before = (from + total - _kept[n - 1].to) / 2;
       } else {
         before = from;
       }
       if (i < n - 1) {
-        after = (_kept[i + 1].$1 - to) / 2;
+        after = (_kept[i + 1].from - to) / 2;
       } else if (_whole.isClosed) {
-        after = (_kept[0].$1 + total - to) / 2;
+        after = (_kept[0].from + total - to) / 2;
       } else {
         after = total - to;
       }
-      _append(out, from - before * (1 - open), to + after * (1 - open));
+      final start = _fromCut(from - before * (1 - open));
+      final length = to - from + (before + after) * (1 - open);
+      _line.appendRange(out, start, start + length);
     }
   }
 
@@ -308,27 +340,24 @@ final class LineGaps {
   /// middle of a gap.
   late final double _cut =
       _whole.isClosed
-          ? (_kept.last.$2 + _kept.first.$1 + _whole.length) / 2 % _whole.length
+          ? (_kept.last.to + _kept.first.from + _whole.length) /
+              2 %
+              _whole.length
           : 0;
   late final Polybezier _line = _cut == 0 ? _whole : _whole.startingAt(_cut);
 
-  void _append(Path out, double from, double to) {
+  /// Where on [_line] the arc length [at] of the whole is.
+  double _fromCut(double at) {
+    if (!_whole.isClosed) return at;
     final total = _whole.length;
-    var start = from;
-    if (_whole.isClosed) {
-      start = (from - _cut) % total;
-      // A hair short of the opening is on it.
-      if (total - start < 1e-6) start = 0;
-    }
-    _line.appendRange(out, start, start + to - from);
+    final from = (at - _cut) % total;
+    // A hair short of the opening is on it.
+    return total - from < 1e-6 ? 0 : from;
   }
 
-  /// Where along [whole] the line [part] lies, or null if it strays from it.
-  static (double, double)? _spanOf(
-    Polybezier whole,
-    Polybezier part,
-    double tolerance,
-  ) {
+  /// Where along [whole] the line [part] lies, or null if it strays from it by
+  /// more than [tolerance].
+  static _Span? _spanOf(Polybezier whole, Polybezier part, double tolerance) {
     final total = whole.length;
     // A dot lies along anything it touches, and that means nothing.
     if (part.isClosed || part.length < 1 || part.length > total - 0.5) {
@@ -343,6 +372,7 @@ final class LineGaps {
     }
     const dense = 192;
     final track = _tracks[whole] ??= whole.roughSample(dense + 1);
+    var stray = 0.0;
     double? locate(Offset p) {
       var best = double.infinity;
       var at = 0.0;
@@ -361,7 +391,18 @@ final class LineGaps {
           at = (i + t) / dense * total;
         }
       }
+      stray = math.max(stray, best);
       return best <= tolerance * tolerance ? at : null;
+    }
+
+    // That is near enough to follow the part along the line. Its ends have to be
+    // where they are, for that is where the gaps begin.
+    double settle(double at, Offset p) {
+      for (var round = 0; round < 4; round++) {
+        final off = p - whole.pointAt(at), way = whole.tangentAt(at);
+        at = (at + off.dx * way.dx + off.dy * way.dy).clamp(0.0, total);
+      }
+      return at;
     }
 
     const probes = 12;
@@ -369,8 +410,10 @@ final class LineGaps {
     double? first, previous;
     var travelled = 0.0;
     for (var i = 0; i <= probes; i++) {
-      final at = locate(part.pointAt(part.length * i / probes));
+      final p = part.pointAt(part.length * i / probes);
+      var at = locate(p);
       if (at == null) return null;
+      if (i == 0 || i == probes) at = settle(at, p);
       if (previous != null) {
         var step = at - previous;
         if (whole.isClosed) {
@@ -391,7 +434,12 @@ final class LineGaps {
     }
     final from = travelled >= 0 ? first! : first! + travelled;
     final start = whole.isClosed ? from % total : from;
-    return (start, start + travelled.abs());
+    return (
+      from: start,
+      to: start + travelled.abs(),
+      stray: math.sqrt(stray),
+      part: part,
+    );
   }
 
   static final Expando<Float64List> _tracks = Expando<Float64List>('LineGaps');

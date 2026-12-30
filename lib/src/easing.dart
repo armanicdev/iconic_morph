@@ -81,3 +81,61 @@ class IconicSpringCurve extends Curve {
   @override
   String toString() => 'IconicSpringCurve(omega: $omega, velocity: $velocity)';
 }
+
+// ── for the rest of the package ─────────────────────────────────────────────
+
+/// Curves, evaluated to the last digit.
+///
+/// Flutter solves a cubic to a thousandth of its duration and no further, so what
+/// it answers goes up in steps. A fade is none the worse for that. But the line of
+/// a morph travels many times the width of its icon, and in a large one that is
+/// scrubbed, or played slowly, it would stop and go.
+///
+/// The library exports the two classes above and nothing else of this file.
+extension FineCurve on Curve {
+  /// What [transform] says of [t], without the steps.
+  double at(double t) {
+    final curve = this;
+    if (t <= 0 || t >= 1) return curve.transform(t);
+    if (curve.runtimeType == Cubic) {
+      curve as Cubic;
+      return _solve(curve.a, curve.b, curve.c, curve.d, t);
+    }
+    if (curve.runtimeType == ThreePointCubic) {
+      curve as ThreePointCubic;
+      final mid = curve.midpoint;
+      final isFirst = t < mid.dx;
+      final from = isFirst ? Offset.zero : mid;
+      final a = isFirst ? curve.a1 : curve.a2,
+          b = isFirst ? curve.b1 : curve.b2;
+      final w = isFirst ? mid.dx : 1 - mid.dx;
+      final h = isFirst ? mid.dy : 1 - mid.dy;
+      final along = _solve(
+        (a.dx - from.dx) / w,
+        (a.dy - from.dy) / h,
+        (b.dx - from.dx) / w,
+        (b.dy - from.dy) / h,
+        (t - from.dx) / w,
+      );
+      return from.dy + along * h;
+    }
+    return curve.transform(t);
+  }
+
+  /// The cubic from (0, 0) to (1, 1) with the handles ([a], [b]) and ([c], [d]),
+  /// where it is [t] of the way across: Newton's method, kept inside a bracket.
+  static double _solve(double a, double b, double c, double d, double t) {
+    final cx = 3 * a, bx = 3 * c - 6 * a, ax = 1 - 3 * c + 3 * a;
+    var lo = 0.0, hi = 1.0, u = t;
+    for (var round = 0; round < 40; round++) {
+      final miss = ((ax * u + bx) * u + cx) * u - t;
+      if (miss.abs() < 1e-10) break;
+      miss > 0 ? hi = u : lo = u;
+      final slope = (3 * ax * u + 2 * bx) * u + cx;
+      final next = slope > 1e-9 ? u - miss / slope : -1.0;
+      u = next > lo && next < hi ? next : (lo + hi) / 2;
+    }
+    final cy = 3 * b, by = 3 * d - 6 * b, ay = 1 - 3 * d + 3 * b;
+    return ((ay * u + by) * u + cy) * u;
+  }
+}

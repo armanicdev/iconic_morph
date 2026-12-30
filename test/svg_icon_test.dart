@@ -78,6 +78,47 @@ void main() {
       );
     });
 
+    test('nor is the artboard under it, in a colour of its own', () {
+      const icon = '<path stroke="currentColor" d="M4 12h16"/>';
+      for (final board in [
+        '<rect width="24" height="24" fill="white"/>',
+        '<path fill="#fff" d="M0 0h24v24H0z"/>',
+        '<path fill="#fff" d="M24 0v24H0V0"/>',
+        '<rect x="-1" y="-1" width="26" height="26" fill="#eee"/>',
+        '<g transform="scale(2)"><rect width="12" height="12" fill="red"/></g>',
+        '<rect width="100%" height="100%"/>',
+      ]) {
+        expect(paths('$board$icon'), ['M4 12h16'], reason: board);
+      }
+      const root = 'viewBox="-2 0 16 24"';
+      expect(
+        paths(
+          '<rect x="-2" width="16" height="24" fill="white"/>$icon',
+          root: root,
+        ),
+        ['M4 12h16'],
+      );
+    });
+
+    test('but anything else of that kind is part of it', () {
+      const icon = '<path stroke="currentColor" d="M4 12h16"/>';
+      for (final shape in [
+        '<rect width="24" height="24" rx="4" fill="white"/>', // a badge
+        '<rect width="24" height="22" fill="white"/>',
+        '<path fill="white" d="M0 0h24v12H12v12H0z"/>',
+        '<path fill="white" d="M0 0h24v24H10z"/>',
+        '<path fill="white" d="M0 0h24v24H0zM4 4h9v9H4z"/>',
+        '<circle cx="12" cy="12" r="20" fill="white"/>',
+        '<rect width="24" height="24" fill="white" stroke="red"/>',
+        '<rect width="24" height="24" fill="currentColor"/>',
+        '$icon<rect width="24" height="24" fill="white"/>',
+      ]) {
+        expect(paths('$shape$icon').length, greaterThan(1), reason: shape);
+      }
+      // There has to be something on it, too.
+      expect(paths('<rect width="24" height="24" fill="white"/>'), isNotEmpty);
+    });
+
     test('display, visibility and zero widths hide', () {
       expect(paths('<path display="none" d="M1 1h1z" fill="red"/>'), isEmpty);
       expect(
@@ -214,6 +255,32 @@ void main() {
       // But not where anything about it speaks of a line.
       for (final hint in ['stroke-width="2"', 'class="line"']) {
         expect(parse('<path $hint d="$open"/>').isFill, isFalse, reason: hint);
+      }
+    });
+
+    test('and a file is as solid as anything would show it', () {
+      const file = 'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"';
+      const triangle = '<path d="M8 5l10 7-10 7"/>';
+      expect(parse(triangle, root: file).isFill, isTrue);
+      // Written into the code of an app, it need not mean that.
+      expect(parse(triangle).isFill, isFalse);
+      expect(
+        parse('<path class="line" d="M8 5l10 7-10 7"/>', root: file).isFill,
+        isFalse,
+      );
+      // It would show nothing of these.
+      for (final d in ['M4 12h16', 'M4 12h16z', 'M4 12h16M12 17h.01']) {
+        expect(parse('<path d="$d"/>', root: file).isFill, isFalse, reason: d);
+      }
+    });
+
+    test('whichever way round it is drawn, or both', () {
+      for (final d in [
+        'M4 4L20 20H4L20 4z', // an hourglass
+        'M20 12A8 8 0 1 0 4 12A8 8 0 1 0 20 12',
+        'M20 12A8 8 0 1 1 4 12A8 8 0 1 1 20 12z',
+      ]) {
+        expect(parse('<path d="$d"/>').isFill, isTrue, reason: d);
       }
     });
 
@@ -426,8 +493,28 @@ void main() {
       expect((s.transform!.a, s.transform!.e, s.transform!.f), (0.5, 12, 0));
     });
 
-    test('a reference to itself ends', () {
-      expect(paths('<g id="a"><use href="#a"/></g>'), isEmpty);
+    test('what uses itself, by whatever way, is not drawn', () {
+      for (final loop in [
+        '<g id="a"><use href="#a" x="3"/></g>',
+        '<use id="a" href="#a"/>',
+        '<g id="a"><g><use href="#b"/></g></g><g id="b"><use href="#a"/></g>',
+      ]) {
+        expect(paths('$loop<path d="M1 1h1z"/>'), ['M1 1h1z'], reason: loop);
+      }
+      // Only the use is left out, and not what is around it.
+      expect(paths('<g id="a"><path d="M1 1h1z"/><use href="#a" x="3"/></g>'), [
+        'M1 1h1z',
+      ]);
+    });
+
+    test('a few lines that unfold into millions are refused', () {
+      final doubling = StringBuffer('<path id="a0" d="M1 1h1z"/>');
+      for (var i = 1; i < 30; i++) {
+        doubling.write(
+          '<g id="a$i"><use href="#a${i - 1}"/><use href="#a${i - 1}"/></g>',
+        );
+      }
+      expect(() => parse('$doubling'), throwsFormatException);
     });
   });
 
@@ -519,6 +606,12 @@ void main() {
 
     test('a fragment without a root', () {
       expect(SvgIcon.parse('<path d="M1 1h1z"/>').shapes, hasLength(1));
+    });
+
+    test('nested as deep as anyone would, but no deeper', () {
+      String nested(int deep) => '${'<g>' * deep}<path d="M1 1h1z"/>';
+      expect(paths(nested(300)), ['M1 1h1z']);
+      expect(() => paths(nested(100000)), throwsFormatException);
     });
 
     test('never hangs or throws on mangled input', () {

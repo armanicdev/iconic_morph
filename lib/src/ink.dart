@@ -37,10 +37,53 @@ final class Ink {
   PathFillType get fillType =>
       evenOdd ? PathFillType.evenOdd : PathFillType.nonZero;
 
+  /// This ink for a line that comes back to where it starts.
+  ///
+  /// Such a line has no ends, whatever its SVG says of them, until an effect opens
+  /// it. That shows the least if they then look like its corners.
+  Ink get forRing {
+    final fitting = switch (join) {
+      StrokeJoin.round => StrokeCap.round,
+      StrokeJoin.miter => StrokeCap.square,
+      StrokeJoin.bevel => StrokeCap.butt,
+    };
+    return cap == fitting
+        ? this
+        : Ink(
+          fill: fill,
+          stroke: stroke,
+          evenOdd: evenOdd,
+          weight: weight,
+          opacity: opacity,
+          cap: fitting,
+          join: join,
+        );
+  }
+
   /// Paints [path] as this ink says, faded to [alpha], in the colour and at the
   /// width of [pen].
   void paint(Canvas canvas, Path path, Paint pen, {double alpha = 1}) {
     final a = alpha * opacity;
+    if (a <= 0) return;
+    final width = pen.strokeWidth * weight;
+    final color = pen.color;
+    if (fill && stroke && color.a * a < 1) {
+      // In translucent ink the inner half of the outline would show on the shape
+      // it goes round.
+      canvas.saveLayer(
+        // However sharp its corners, they reach no further.
+        pen.maskFilter == null ? path.getBounds().inflate(2 * width) : null,
+        _fading(color.a * a),
+      );
+      pen.color = color.withValues(alpha: 1);
+      _lay(canvas, path, pen, PaintingStyle.fill, 1, null, null, null);
+      if (width >= _noWidth) {
+        _lay(canvas, path, pen, PaintingStyle.stroke, 1, width, cap, join);
+      }
+      pen.color = color;
+      canvas.restore();
+      return;
+    }
     if (fill) drawInk(canvas, path, pen, style: PaintingStyle.fill, alpha: a);
     if (!stroke) return;
     drawInk(
@@ -49,7 +92,7 @@ final class Ink {
       pen,
       style: PaintingStyle.stroke,
       alpha: a,
-      width: pen.strokeWidth * weight,
+      width: width,
       cap: cap,
       join: join,
     );
@@ -89,6 +132,17 @@ final class Ink {
       Object.hash(fill, stroke, evenOdd, weight, opacity, cap, join);
 }
 
+/// The caps and joins of a line that is [t] of the way from one in the ink of [a]
+/// to one in that of [b].
+///
+/// There is nothing between two kinds of cap. So one gives way to the other half
+/// way, where everything moves the most and it shows the least. A solid has no
+/// line, and so no say in it.
+(StrokeCap, StrokeJoin) endsBetween(Ink a, Ink b, double t) {
+  final ink = a.stroke && (t < 0.5 || !b.stroke) ? a : b;
+  return ink.stroke ? (ink.cap, ink.join) : (StrokeCap.round, StrokeJoin.round);
+}
+
 /// Draws on a square of [box] units whatever [draw] does with an opaque version
 /// of [color], and fades that to [color] as a whole.
 ///
@@ -100,15 +154,20 @@ void drawAsOne(
   Color color,
   void Function(Color solid) draw,
 ) {
+  assert(!_together, 'lines that wait would miss the layer they belong in');
   canvas.saveLayer(
     // Room for whatever moves beyond the box, and no more: a layer costs by its
     // area.
     Rect.fromLTWH(0, 0, box, box).inflate(box / 2),
-    Paint()..color = Color.from(alpha: color.a, red: 0, green: 0, blue: 0),
+    _fading(color.a),
   );
   draw(color.withValues(alpha: 1));
   canvas.restore();
 }
+
+/// What to put a layer down with for it to come out at [alpha].
+Paint _fading(double alpha) =>
+    Paint()..color = Color.from(alpha: alpha, red: 0, green: 0, blue: 0);
 
 /// A blur of [sigma] on a canvas drawn at [scale] pixels to the unit, or null
 /// when it comes to less than half a pixel.
@@ -146,11 +205,26 @@ void drawInk(
   StrokeCap? cap,
   StrokeJoin? join,
 }) {
-  if (alpha <= 0 || width != null && width < _noWidth) return;
-  if (style == PaintingStyle.stroke &&
-      _waits(canvas, pen, alpha, width, cap, join)) {
-    return _waiting.addPath(path, Offset.zero);
+  if (alpha <= 0) return;
+  if (style == PaintingStyle.stroke) {
+    if ((width ?? pen.strokeWidth) < _noWidth) return;
+    if (_waits(canvas, pen, alpha, width, cap, join)) {
+      return _waiting.addPath(path, Offset.zero);
+    }
   }
+  _lay(canvas, path, pen, style, alpha, width, cap, join);
+}
+
+void _lay(
+  Canvas canvas,
+  Path path,
+  Paint pen,
+  PaintingStyle style,
+  double alpha,
+  double? width,
+  StrokeCap? cap,
+  StrokeJoin? join,
+) {
   final oldStyle = pen.style;
   final oldWidth = pen.strokeWidth;
   final oldCap = pen.strokeCap;
@@ -184,7 +258,7 @@ void drawLine(
   StrokeCap? cap,
   StrokeJoin? join,
 }) {
-  if (alpha <= 0 || width != null && width < _noWidth) return;
+  if (alpha <= 0 || (width ?? pen.strokeWidth) < _noWidth) return;
   if (_waits(canvas, pen, alpha, width, cap, join)) return trace(_waiting);
   final line = scratchPath();
   trace(line);
@@ -273,17 +347,7 @@ bool _waits(
 
 void _putDown(Canvas canvas, Paint pen) {
   if (!_any) return;
-  _together = false;
-  drawInk(
-    canvas,
-    _waiting,
-    pen,
-    style: PaintingStyle.stroke,
-    width: _width,
-    cap: _cap,
-    join: _join,
-  );
-  _together = true;
+  _lay(canvas, _waiting, pen, PaintingStyle.stroke, 1, _width, _cap, _join);
   _wipe();
 }
 

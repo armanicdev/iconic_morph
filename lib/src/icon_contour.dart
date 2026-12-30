@@ -31,8 +31,7 @@ class IconContour {
       _points = points,
       _cumLength = cumLength;
 
-  IconContour._(this._curve, this._sampleStep)
-    : assert(_sampleStep > 0, 'sampleStep must be > 0 (got $_sampleStep)');
+  IconContour._(this._curve, this._sampleStep);
 
   final Polybezier _curve;
   final double _sampleStep;
@@ -236,8 +235,10 @@ class IconPiece {
 // what follows never turns up in the documentation or an editor's suggestions.
 
 /// A contour along [curve], whose points are spaced by at most [sampleStep].
-IconContour contourAlong(Polybezier curve, {double sampleStep = 0.6}) =>
-    IconContour._(curve, sampleStep);
+IconContour contourAlong(Polybezier curve, {double sampleStep = 0.6}) {
+  assert(sampleStep > 0, 'sampleStep must be > 0 (got $sampleStep)');
+  return IconContour._(curve, sampleStep);
+}
 
 /// A piece made of [contours], painted as [ink] says.
 IconPiece pieceOf(List<IconContour> contours, Ink ink) =>
@@ -247,6 +248,12 @@ IconPiece pieceOf(List<IconContour> contours, Ink ink) =>
 extension ContourInternals on IconContour {
   /// The geometry itself.
   Polybezier get curve => _curve;
+
+  /// This contour at [k] times its size, about the origin.
+  IconContour scaled(double k) =>
+      IconContour._(_curve.scaled(k), _sampleStep * k)
+        .._points = _points?.map((p) => p * k).toList()
+        .._cumLength = _cumLength?.map((l) => l * k).toList();
 }
 
 /// The workings of a piece.

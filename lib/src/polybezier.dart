@@ -51,6 +51,23 @@ final class Polybezier {
     );
   }
 
+  /// This contour at [k] times its size, about the origin.
+  Polybezier scaled(double k) => Polybezier._(
+    Float64List.fromList(<double>[for (final v in xy) v * k]),
+    straight,
+    isClosed,
+  );
+
+  /// Whether this is [other], point for point and handle for handle, give or take
+  /// [tolerance].
+  bool isNear(Polybezier other, double tolerance) {
+    if (other.xy.length != xy.length) return false;
+    for (var i = 0; i < xy.length; i++) {
+      if ((xy[i] - other.xy[i]).abs() > tolerance) return false;
+    }
+    return true;
+  }
+
   /// `6n + 2` doubles: the start point, then handle, handle, end per segment.
   final Float64List xy;
 
@@ -310,7 +327,6 @@ final class Polybezier {
   /// [count] points spaced nearly evenly, both ends included: close enough for
   /// comparing outlines with each other, at a fraction of what [sample] costs.
   Float64List roughSample(int count) {
-    const cuts = 6;
     // Walk the curve as short chords, dropping a point each time another equal
     // share of the length has gone by.
     final out = Float64List(count * 2);
@@ -319,32 +335,23 @@ final class Polybezier {
     out[1] = xy[1];
     var next = 1;
     for (var k = 0; k < segments && next < count - 1; k++) {
-      final i = 6 * k;
-      final line = straight[k] == 1;
-      final n = line ? 1 : cuts;
-      final from = lengths[k], span = lengths[k + 1] - from;
-      var px = xy[i], py = xy[i + 1];
-      for (var j = 1; j <= n && next < count - 1; j++) {
-        final t = j / n, u = 1 - t;
-        final double x, y;
-        if (line) {
-          x = xy[i + 6];
-          y = xy[i + 7];
-        } else {
-          final a = u * u * u, b = 3 * u * u * t;
-          final c = 3 * u * t * t, d = t * t * t;
-          x = a * xy[i] + b * xy[i + 2] + c * xy[i + 4] + d * xy[i + 6];
-          y = a * xy[i + 1] + b * xy[i + 3] + c * xy[i + 5] + d * xy[i + 7];
-        }
-        final start = from + span * (j - 1) / n, end = from + span * j / n;
-        while (next < count - 1 && gap * next <= end) {
-          final f = end > start ? (gap * next - start) / (end - start) : 0.0;
-          out[2 * next] = px + (x - px) * f;
-          out[2 * next + 1] = py + (y - py) * f;
+      final end = lengths[k + 1];
+      if (gap * next > end) continue;
+      final n = _chop(k);
+      // What the chords fall short of the curve is shared out among them.
+      final span = end - lengths[k], chords = _chords[3 * n + 2];
+      final stretch = chords > 0 ? span / chords : 0.0;
+      var at = lengths[k];
+      for (var j = 3; j <= 3 * n && next < count - 1; j += 3) {
+        final from = at;
+        at = j == 3 * n ? end : lengths[k] + _chords[j + 2] * stretch;
+        final px = _chords[j - 3], py = _chords[j - 2];
+        while (next < count - 1 && gap * next <= at) {
+          final f = at > from ? (gap * next - from) / (at - from) : 0.0;
+          out[2 * next] = px + (_chords[j] - px) * f;
+          out[2 * next + 1] = py + (_chords[j + 1] - py) * f;
           next++;
         }
-        px = x;
-        py = y;
       }
     }
     for (; next < count; next++) {
@@ -353,6 +360,37 @@ final class Polybezier {
     }
     return out;
   }
+
+  /// Cuts segment [k] into chords, puts the ends of them into [_chords] as x, y
+  /// and the length so far, and answers how many there are.
+  int _chop(int k) {
+    final i = 6 * k;
+    final n = straight[k] == 1 ? 1 : _cuts;
+    var x = xy[i], y = xy[i + 1], so = 0.0;
+    _chords[0] = x;
+    _chords[1] = y;
+    for (var j = 1; j <= n; j++) {
+      final px = x, py = y;
+      if (j == n) {
+        x = xy[i + 6];
+        y = xy[i + 7];
+      } else {
+        final t = j / n, u = 1 - t;
+        final a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t;
+        final d = t * t * t;
+        x = a * xy[i] + b * xy[i + 2] + c * xy[i + 4] + d * xy[i + 6];
+        y = a * xy[i + 1] + b * xy[i + 3] + c * xy[i + 5] + d * xy[i + 7];
+      }
+      so += math.sqrt((x - px) * (x - px) + (y - py) * (y - py));
+      _chords[3 * j] = x;
+      _chords[3 * j + 1] = y;
+      _chords[3 * j + 2] = so;
+    }
+    return n;
+  }
+
+  static const int _cuts = 6;
+  static final Float64List _chords = Float64List(3 * _cuts + 3);
 
   // ── drawing ───────────────────────────────────────────────────────────────
 
@@ -594,32 +632,39 @@ final class Polybezier {
     final total = length;
     s %= total;
     if (s < 1e-6 || total - s < 1e-6) return this;
-    final first = _segmentAt(s);
-    final t = _parameterAt(first, s - lengths[first]);
     final b = PolybezierBuilder();
-    void add(int k, double from, double to) {
-      if (to - from < 1e-6) return;
-      _cut(k, from, to);
+    final p = pointAt(s);
+    b.moveTo(p.dx, p.dy);
+    _copyRange(b, s, total);
+    _copyRange(b, 0, s);
+    b.close();
+    final built = b.finish();
+    return built.isEmpty ? this : built.first;
+  }
+
+  /// The stretch between arc lengths [from] and [to] as a contour of its own.
+  Polybezier stretch(double from, double to) {
+    final b = PolybezierBuilder();
+    final p = pointAt(from);
+    b.moveTo(p.dx, p.dy);
+    _copyRange(b, from, to);
+    final built = b.finish();
+    return built.isEmpty ? Polybezier.through(<Offset>[p]) : built.first;
+  }
+
+  void _copyRange(PolybezierBuilder b, double from, double to) {
+    final last = _segmentAt(to);
+    for (var k = _segmentAt(from); k <= last; k++) {
+      final a = _parameterAt(k, from - lengths[k]);
+      final z = _parameterAt(k, to - lengths[k]);
+      if (z - a < 1e-6) continue;
+      _cut(k, a, z);
       if (_partIsLine) {
         b.lineTo(_part[6], _part[7]);
       } else {
         b.cubicTo(_part[2], _part[3], _part[4], _part[5], _part[6], _part[7]);
       }
     }
-
-    final p = pointAt(s);
-    b.moveTo(p.dx, p.dy);
-    add(first, t, 1);
-    for (var k = first + 1; k < segments; k++) {
-      add(k, 0, 1);
-    }
-    for (var k = 0; k < first; k++) {
-      add(k, 0, 1);
-    }
-    add(first, 0, t);
-    b.close();
-    final built = b.finish();
-    return built.isEmpty ? this : built.first;
   }
 
   /// Several contours joined end to end into one open one. Each must start
@@ -667,15 +712,18 @@ final class Polybezier {
     return sum + xy[n - 2] * xy[1] - xy[0] * xy[n - 1];
   }
 
-  /// Whether ([px], [py]) lies inside the contour, closed if need be. Counts
-  /// crossings against each segment split into four chords, which is ample for
-  /// telling a hole from an island.
-  bool encloses(double px, double py) {
-    var inside = false;
+  /// Whether ([px], [py]) lies inside the contour, closed if need be.
+  bool encloses(double px, double py) => windingAt(px, py).isOdd;
+
+  /// How many times the contour, closed if need be, goes round ([px], [py]):
+  /// clockwise on screen less the other way. Counts crossings against each segment
+  /// split into four chords, which is ample for telling a hole from an island.
+  int windingAt(double px, double py) {
+    var winding = 0;
     var x0 = xy[0], y0 = xy[1];
     void edge(double x, double y) {
       if ((y0 > py) != (y > py) && px < (x - x0) * (py - y0) / (y - y0) + x0) {
-        inside = !inside;
+        winding += y > y0 ? 1 : -1;
       }
       x0 = x;
       y0 = y;
@@ -697,7 +745,7 @@ final class Polybezier {
       edge(xy[i + 6], xy[i + 7]);
     }
     edge(xy[0], xy[1]);
-    return inside;
+    return winding;
   }
 }
 

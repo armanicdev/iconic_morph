@@ -97,11 +97,34 @@ class IconTrace extends IconEffect with IconEffectEquality {
     );
     // 0 when the glow can carry the pulse alone, 1 when it cannot at all.
     final dimming = (1 - headroom / 0.45).clamp(0.0, 1.0);
-    geom.paint(canvas, paint, alpha: 1 - 0.65 * dimming * strength);
+    final dimmed = 1 - 0.65 * dimming * strength;
+    if (ink.a >= 1 && dimmed >= 1) {
+      return _paint(canvas, geom, t, strength, 1, paint);
+    }
+    // Something translucent is in it, and the comet is to take the place of the
+    // line it runs along, rather than to lie over it.
+    drawAsOne(canvas, size.width, ink, (solid) {
+      paint.color = solid;
+      _paint(canvas, geom, t, strength, dimmed, paint);
+    });
+    paint.color = ink;
+  }
 
+  void _paint(
+    Canvas canvas,
+    IconGeometry geom,
+    double t,
+    double strength,
+    double dimmed,
+    Paint paint,
+  ) {
+    geom.paint(canvas, paint, alpha: dimmed);
+
+    final ink = paint.color;
+    final total = geom.totalLength;
     final tail = (total * tailFraction).clamp(0.0001, total);
     // It runs on past the end by its own length, so it leaves rather than stops.
-    final head = curve.transform(t) * (total + tail);
+    final head = curve.at(t) * (total + tail);
     // Each band is brighter than the last by the same amount, brightness rising
     // with the square of the way up the tail. They meet square end to square
     // end, which keeps the joints from showing as beads.
@@ -109,7 +132,8 @@ class IconTrace extends IconEffect with IconEffectEquality {
     for (var k = 0; k < bands; k++) {
       final from = head - tail * (1 - math.sqrt(k / bands));
       final to = head - tail * (1 - math.sqrt((k + 1) / bands));
-      final lit = intensity * strength * (k + 1) / bands;
+      final up = (k + 1) / bands;
+      final lit = intensity * strength * up;
       paint.color = Color.from(
         alpha: ink.a,
         red: ink.r + (glow.r - ink.r) * lit,
@@ -124,7 +148,7 @@ class IconTrace extends IconEffect with IconEffectEquality {
         from,
         leading ? to : to + 0.05, // a hair of overlap hides the seam
         paint,
-        1 - 0.5 * dimming * (1 - k / bands),
+        dimmed + (1 - dimmed) * up,
         leading ? paint.strokeCap : StrokeCap.butt,
       );
     }
@@ -176,14 +200,20 @@ class IconTrace extends IconEffect with IconEffectEquality {
     IconPiece piece,
     double alpha,
     StrokeCap cap,
-  ) => drawInk(
-    canvas,
-    shape,
-    paint,
-    style: PaintingStyle.stroke,
-    alpha: alpha * piece.opacity,
-    // Along the edge of a silhouette a full-weight line would spill outside.
-    width: paint.strokeWidth * (piece.isFill ? 0.5 : piece.ink.weight),
-    cap: cap,
-  );
+  ) {
+    // Over the light half of a duotone icon it may well lie on something darker
+    // than itself, which it is not to wipe out.
+    if (alpha < 1 && piece.opacity >= 1) paint.blendMode = BlendMode.src;
+    drawInk(
+      canvas,
+      shape,
+      paint,
+      style: PaintingStyle.stroke,
+      alpha: alpha * piece.opacity,
+      // Along the edge of a silhouette a full-weight line would spill outside.
+      width: paint.strokeWidth * (piece.isFill ? 0.5 : piece.ink.weight),
+      cap: cap,
+    );
+    paint.blendMode = BlendMode.srcOver;
+  }
 }

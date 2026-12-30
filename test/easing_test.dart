@@ -1,6 +1,7 @@
 import 'package:flutter/animation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iconic_morph/iconic_morph.dart';
+import 'package:iconic_morph/src/easing.dart' show FineCurve;
 
 void main() {
   group('IconicSpringCurve', () {
@@ -58,6 +59,59 @@ void main() {
     });
   });
 
+  group('curves to the last digit', () {
+    const all = <Curve>[
+      IconicEase.glide,
+      IconicEase.arrive,
+      IconicEase.flight,
+      Curves.easeIn,
+      Curves.fastLinearToSlowEaseIn,
+      Curves.slowMiddle,
+      Curves.easeInOutCubicEmphasized,
+      Curves.easeInOutBack,
+      Cubic(1, 0, 0, 1), // stands upright half way
+      Cubic(0, 1, 1, 0), // and lies flat there
+    ];
+
+    test('say what Flutter says, as near as it says it', () {
+      for (final curve in all) {
+        for (var i = 0; i <= 1000; i++) {
+          final t = i / 1000;
+          // It may be out by a thousandth of the way across.
+          final near = [
+            for (final d in [-0.002, 0.0, 0.002])
+              curve.transform((t + d).clamp(0.0, 1.0)),
+          ]..sort();
+          expect(
+            curve.at(t),
+            inInclusiveRange(near.first - 0.002, near.last + 0.002),
+            reason: '$curve at $t',
+          );
+        }
+        expect((curve.at(0), curve.at(1)), (0, 1));
+      }
+    });
+
+    test('but never stand still in between', () {
+      // Flutter's does: this is what a line that travels far would show.
+      const flight = IconicEase.flight;
+      expect(flight.transform(0.5001), flight.transform(0.5));
+      for (final curve in all.take(3)) {
+        for (var i = 1; i < 10000; i++) {
+          final step = curve.at(i / 10000) - curve.at((i - 1) / 10000);
+          expect(step, greaterThan(0), reason: '$curve at $i');
+          expect(step, lessThan(5e-4), reason: '$curve at $i');
+        }
+      }
+    });
+
+    test('and leave any other curve to itself', () {
+      expect(const _Halves(0.1, 0.2, 0.3, 0.4).at(0.4), 0.5);
+      expect(Curves.bounceOut.at(0.3), Curves.bounceOut.transform(0.3));
+      expect(IconicEase.snap.at(0.3), IconicEase.snap.transform(0.3));
+    });
+  });
+
   group('easing options on the specs', () {
     test('ShapeMorphSpec defaults to snap; curves participate in equality', () {
       expect(const ShapeMorphSpec().curve, IconicEase.snap);
@@ -86,4 +140,12 @@ void main() {
       );
     });
   });
+}
+
+/// A cubic by name only.
+class _Halves extends Cubic {
+  const _Halves(super.a, super.b, super.c, super.d);
+
+  @override
+  double transformInternal(double t) => 0.5;
 }

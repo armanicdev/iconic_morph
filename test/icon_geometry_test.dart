@@ -122,6 +122,25 @@ void main() {
       );
     });
 
+    testWidgets('a shape that draws nothing has no say in the rest', (
+      tester,
+    ) async {
+      const ring =
+          '<path fill="red" fill-rule="evenodd" d="M4 4h16v16H4zM8 8h8v8H8z"/>';
+      String icon(String more) => '<svg viewBox="0 0 24 24">$ring$more</svg>';
+      final alone = await inkOf(tester, still(IconGeometry.parse(icon(''))));
+      for (final empty in const [
+        '<path fill="red" d="M12 12"/>',
+        '<path stroke="red" fill="none" d="M12 12"/>',
+        '<path stroke="red" stroke-width="5" fill="none" d=" "/>',
+      ]) {
+        final both = IconGeometry.parse(icon(empty));
+        expect(both.isFill, isTrue, reason: empty);
+        final ink = await inkOf(tester, still(both));
+        expect(ink.differenceFrom(alone), 0, reason: empty);
+      }
+    });
+
     test('malformed path data is an error that names the place', () {
       expect(() => svg('<path d="M1 1L"/>'), throwsFormatException);
     });
@@ -151,6 +170,42 @@ void main() {
         '<svg viewBox="0 0 36 36"><path fill="red" d="$island"/></svg>',
       );
       expect(g.pieces.map((p) => p.contours.length), [2, 1, 1]);
+    });
+
+    testWidgets('of whatever kind add up to the icon', (tester) async {
+      final rings = StringBuffer();
+      // Rings that touch and cross, one inside the other: the logo of Loop.
+      for (final (i, (cx, r))
+          in const [
+            (12.0, 12.0),
+            (12.7, 10.61),
+            (12.0, 9.91),
+            (12.6, 8.5),
+            (12.0, 7.83),
+            (12.35, 6.61),
+          ].indexed) {
+        final sweep = i.isEven ? 0 : 1;
+        rings.write(
+          'M${cx + r} 12A$r $r 0 1 $sweep ${cx - r} 12A$r $r 0 1 $sweep '
+          '${cx + r} 12Z',
+        );
+      }
+      for (final markup in [
+        ...Icons.all.values,
+        '<svg viewBox="0 0 24 24"><path fill="red" d="$rings"/></svg>',
+      ]) {
+        final icon = IconGeometry.parse(markup);
+        final whole = await inkOf(tester, still(icon));
+        final parts = await inkOf(
+          tester,
+          Drawing((canvas) {
+            for (final piece in icon.pieces) {
+              piece.paint(canvas, icon.pen(black));
+            }
+          }),
+        );
+        expect(parts.differenceFrom(whole), lessThan(0.03), reason: markup);
+      }
     });
 
     test('outlines that cross stay together', () {
@@ -185,6 +240,16 @@ void main() {
   });
 
   group('painting', () {
+    testWidgets('a line of no width is not there', (tester) async {
+      final heart = IconGeometry.parse(Icons.heart);
+      for (final width in const [0.0, 0.0009]) {
+        final ink = await inkOf(tester, still(heart, strokeWidth: width));
+        expect(ink.amount, 0, reason: '$width');
+      }
+      final hair = await inkOf(tester, still(heart, strokeWidth: 0.01));
+      expect(hair.amount, inExclusiveRange(0, 10));
+    });
+
     testWidgets('strokes strokes, fills fills, and leaves holes open', (
       tester,
     ) async {
@@ -229,12 +294,12 @@ void main() {
         final before = '$pen';
         await inkOf(
           tester,
-          _Draw((canvas) => g.paint(canvas, pen, alpha: 0.5)),
+          Drawing((canvas) => g.paint(canvas, pen, alpha: 0.5)),
         );
         for (final piece in g.pieces) {
           await inkOf(
             tester,
-            _Draw(
+            Drawing(
               (canvas) => piece.paintRange(canvas, pen, 0, 0.6, alpha: 0.4),
             ),
           );
@@ -249,7 +314,7 @@ void main() {
         final pen = g.pen(black);
         final drawn = await inkOf(
           tester,
-          _Draw((c) {
+          Drawing((c) {
             for (final p in g.pieces) {
               p.paintRange(c..save(), pen, 0, 1);
               c.restore();
@@ -258,7 +323,7 @@ void main() {
         );
         final rest = await inkOf(
           tester,
-          _Draw((c) {
+          Drawing((c) {
             for (final p in g.pieces) {
               p.paint(c, pen);
             }
@@ -334,97 +399,53 @@ void main() {
         }
       }
     });
-  });
 
-  group('a translucent colour', () {
-    Future<double> darkest(WidgetTester tester, CustomPainter painter) async {
-      final ink = await inkOf(tester, painter);
-      var most = 0.0;
-      for (var y = 0; y < ink.height; y++) {
-        for (var x = 0; x < ink.width; x++) {
-          most = math.max(most, ink.at(x, y));
+    testWidgets('may be on a box of any size', (tester) async {
+      IconGeometry cross(double box) {
+        final k = box / 24;
+        IconContour line(Offset a, Offset b) =>
+            IconContour([a * k, b * k], [0, (b - a).distance * k], false);
+        final lines = [
+          line(const Offset(6, 6), const Offset(18, 18)),
+          line(const Offset(18, 6), const Offset(6, 18)),
+        ];
+        final path = Path();
+        for (final line in lines) {
+          path.addPath(line.path, Offset.zero);
         }
-      }
-      return most;
-    }
-
-    const faded = Color(0x66000000);
-
-    testWidgets('fades the icon as one, crossings and all', (tester) async {
-      for (final MapEntry(key: name, value: markup) in Icons.all.entries) {
-        final icon = IconGeometry.parse(markup);
-        final most = await darkest(
-          tester,
-          _Draw((canvas) => icon.paint(canvas, icon.pen(faded))),
+        return IconGeometry(
+          path: path,
+          contours: lines,
+          viewBox: box,
+          isFill: false,
+          strokeWidth: 2 * k,
         );
-        expect(most, closeTo(faded.a, 0.01), reason: name);
       }
-    });
 
-    testWidgets('is drawn straight where no part can show through another', (
-      tester,
-    ) async {
-      final apart = IconGeometry.parse(
-        '<svg viewBox="0 0 24 24"><path stroke="red" stroke-width="2" '
-        'd="M2 4h20"/><path fill="red" d="M2 14h20v6H2Z"/></svg>',
-      );
-      expect(
-        (Canvas canvas) => apart.paint(canvas, apart.pen(faded)),
-        paintsExactlyCountTimes(#saveLayer, 0),
-      );
-      final most = await darkest(
-        tester,
-        _Draw((canvas) => apart.paint(canvas, apart.pen(faded))),
-      );
-      expect(most, closeTo(faded.a, 0.01));
-    });
-
-    testWidgets('and stays that way while it moves', (tester) async {
-      final close = IconGeometry.parse(Icons.close);
-      final heart = IconGeometry.parse(Icons.heart);
-      final solid = IconGeometry.parse(Icons.heartSolid);
-      const spec = ShapeMorphSpec();
-      const plan = IconMorphPlan();
-      for (final t in const <double>[0, 0.001, 0.3, 0.6, 0.999, 1]) {
-        final clock = AlwaysStoppedAnimation<double>(t);
-        for (final MapEntry(key: name, value: painter)
-            in <String, CustomPainter>{
-              for (final effect in const <IconEffect>[
-                IconConverge(),
-                IconShuffle(),
-                IconLineShrink(),
-                IconDetailSpin(),
-                IconGridPop(),
-              ])
-                '${effect.runtimeType}': IconEffectPainter(
-                  effect: effect,
-                  geom: close,
-                  color: faded,
-                  progress: clock,
-                ),
-              'swelling solid': IconEffectPainter(
-                effect: const IconWeightPulse(),
-                geom: solid,
-                color: faded,
-                progress: clock,
-              ),
-              'morph': IconicMorphPainter(
-                geom: MorphGeometry.build(heart, close, plan),
-                plan: plan,
-                color: faded,
-                progress: clock,
-              ),
-              'shape morph': ShapeMorphPainter(
-                geometry: ShapeMorphGeometry.build(heart, solid, spec),
-                color: faded,
-                animation: clock,
-              ),
-            }.entries) {
-          expect(
-            await darkest(tester, painter),
-            lessThan(faded.a + 0.01),
-            reason: '$name at $t',
+      final menu = IconGeometry.parse(Icons.menu);
+      final right = await inkOf(tester, still(cross(24)));
+      for (final box in const [1.0, 24.0, 100.0]) {
+        final own = cross(box);
+        expect(own.viewBox, 24);
+        expect(own.strokeWidth, closeTo(2, 1e-9));
+        expect(own.contours.first.length, closeTo(12 * math.sqrt2, 1e-6));
+        expect(own.contours.first.points.last.dx, closeTo(18, 1e-9));
+        expect(own.contours.first.cumLength.last, own.contours.first.length);
+        final ink = await inkOf(tester, still(own));
+        expect(ink.differenceFrom(right), lessThan(1e-3));
+        // Whichever it becomes, or was.
+        const plan = IconMorphPlan();
+        for (final (a, b, t) in [(menu, own, 0.0), (own, menu, 1.0)]) {
+          final now = await inkOf(
+            tester,
+            IconicMorphPainter(
+              geom: MorphGeometry.build(a, b, plan),
+              plan: plan,
+              color: black,
+              progress: AlwaysStoppedAnimation<double>(t),
+            ),
           );
+          expect(now.differenceFrom(await inkOf(tester, still(menu))), 0);
         }
       }
     });
@@ -639,20 +660,6 @@ void main() {
       });
     });
   });
-}
-
-class _Draw extends CustomPainter {
-  _Draw(this.draw);
-  final void Function(Canvas canvas) draw;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.scale(size.width / 24);
-    draw(canvas);
-  }
-
-  @override
-  bool shouldRepaint(_Draw old) => true;
 }
 
 /// A bundle that has [files] and nothing else.

@@ -146,25 +146,23 @@ class IconSpin3D extends IconEffect with IconEffectEquality {
     double t,
     Paint paint,
   ) {
-    final e = curve.transform(t);
+    final e = curve.at(t);
     final angle = fromAngle + (toAngle - fromAngle) * e;
-    // 1 facing forward, 0 edge-on, whichever axis it turns about.
-    final facing = math.cos(angle).abs();
 
     var alpha = 1.0;
-    if (depthFade) alpha *= depthFadeFloor + (1 - depthFadeFloor) * facing;
-    if (fadeIn) alpha *= Curves.easeOut.transform(e.clamp(0.0, 1.0));
+    if (depthFade) {
+      // 1 facing forward, 0 edge-on, whichever axis it turns about.
+      final facing = math.cos(angle).abs();
+      alpha *= depthFadeFloor + (1 - depthFadeFloor) * facing;
+    }
+    if (fadeIn) alpha *= Curves.easeOut.at(e.clamp(0.0, 1.0));
 
-    final away = 1 - facing;
-    geom.paintThrough(
+    geom.paintTurned(
       canvas,
-      Projector3D(
-        perspective: perspective,
-        axis: axis,
-      ).viewAt(angle, size.width / 2),
+      Projector3D(perspective: perspective, axis: axis),
+      angle,
       paint,
       alpha: alpha,
-      edge: paint.strokeWidth * 0.4 * away * away,
     );
   }
 }

@@ -2,6 +2,8 @@
 library;
 
 import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/widgets.dart';
@@ -35,19 +37,33 @@ typedef IconGeometryResolver =
 /// Wherever a widget or a method here takes an icon as a [String], that is
 /// either the path of an SVG asset or SVG markup itself.
 class IconGeometry {
-  /// Geometry you built yourself. Icons normally come from [load] or [parse].
+  /// Geometry you built yourself, on a square box with an edge of [viewBox]. It is
+  /// laid out on the [grid] like any other. Icons normally come from [load] or
+  /// [parse].
   IconGeometry({
-    required this.path,
-    required this.contours,
-    required this.viewBox,
+    required Path path,
+    required List<IconContour> contours,
+    required double viewBox,
+    required bool isFill,
+    double strokeWidth = 2,
+  }) : this._own(
+         _onGrid(path, contours, grid / viewBox),
+         isFill: isFill,
+         strokeWidth: strokeWidth * grid / viewBox,
+       );
+
+  IconGeometry._own(
+    (Path, List<IconContour>) drawing, {
     required this.isFill,
-    this.strokeWidth = 2,
-  }) : strokeCap = StrokeCap.round,
+    required this.strokeWidth,
+  }) : path = drawing.$1,
+       contours = drawing.$2,
+       strokeCap = StrokeCap.round,
        strokeJoin = StrokeJoin.round,
        _shapes = <_Shape>[
          _Shape(
            isFill ? const Ink(fill: true, stroke: false) : const Ink(),
-           contours,
+           drawing.$2,
          ),
        ],
        _layers = null;
@@ -61,11 +77,28 @@ class IconGeometry {
     required this.strokeJoin,
     required List<_Shape> shapes,
     required List<_Shape>? layers,
-  }) : viewBox = grid,
-       _shapes = shapes,
+  }) : _shapes = shapes,
        _layers = layers;
 
-  /// The edge of the box every parsed icon is laid out on.
+  static (Path, List<IconContour>) _onGrid(
+    Path path,
+    List<IconContour> contours,
+    double k,
+  ) =>
+      k == 1
+          ? (path, contours)
+          : (
+            path.transform(
+              Float64List(16)
+                ..[0] = k
+                ..[5] = k
+                ..[10] = 1
+                ..[15] = 1,
+            ),
+            <IconContour>[for (final c in contours) c.scaled(k)],
+          );
+
+  /// The edge of the box every icon is laid out on.
   static const double grid = 24;
 
   /// Every line of the icon as one path, curves intact. For an icon of plain
@@ -82,21 +115,22 @@ class IconGeometry {
       if (shape.ink.fill)
         ..._figures(shape.contours, shape.ink)
       else
-        for (final c in shape.contours) pieceOf(<IconContour>[c], shape.ink),
+        for (final c in shape.contours)
+          pieceOf(<IconContour>[c], c.isClosed ? shape.ink.forRing : shape.ink),
   ];
 
   /// What each shape of the source drew.
   final List<_Shape> _shapes;
 
-  /// Edge of the square box the geometry sits on: [grid] for a parsed icon.
-  final double viewBox;
+  /// Edge of the square box the geometry sits on, which is [grid] for every icon.
+  double get viewBox => grid;
 
   /// Whether the icon is a filled silhouette with no stroked line in it.
   final bool isFill;
 
-  /// The stroke width the SVG was drawn with, on the box of [viewBox]. Where it
-  /// names a stroke but no width, that is 1 unit of the SVG's own box, as SVG has
-  /// it, and where it names neither it is 2 on this one.
+  /// The stroke width the SVG was drawn with, on the [grid]. Where it names a
+  /// stroke but no width, that is 1 unit of the SVG's own box, as SVG has it, and
+  /// where it names neither it is 2 on the grid.
   final double strokeWidth;
 
   /// How the SVG ends its lines.
@@ -181,6 +215,11 @@ class IconGeometry {
     }
     return false;
   }();
+
+  late final bool _endsAlike = pieces.every((p) => p.ink.cap == strokeCap);
+
+  late final bool _fadesAsOne =
+      showsThrough || pieces.any((piece) => piece.ink.fill);
 
   PaintingStyle get _style =>
       isFill ? PaintingStyle.fill : PaintingStyle.stroke;
@@ -420,20 +459,9 @@ class IconGeometry {
   static IconGeometry _build(SvgIcon icon, double sampleStep) {
     final fit = grid / icon.viewBox;
     final onGrid = SvgTransform(fit, 0, 0, fit, 0, 0);
-    final strokes = icon.shapes.where((s) => s.stroke);
 
-    // The pen most of the icon is drawn with is the icon's own; a shape drawn
-    // with another keeps its difference as a ratio, so asking for a different
-    // stroke width scales the whole drawing evenly.
-    final width = _mostCommon(
-      strokes.map((s) => s.strokeWidth ?? 2 / fit),
-      0.0,
-    );
-    final cap = _mostCommon(strokes.map((s) => s.cap), SvgCap.round);
-    final join = _mostCommon(strokes.map((s) => s.join), SvgJoin.round);
-
-    final shapes = <_Shape>[];
-    final layers = <_Shape>[];
+    // One that turns out to draw nothing has no say in how the rest is drawn.
+    final drawn = <(SvgShape, List<IconContour>)>[];
     for (final shape in icon.shapes) {
       final m = shape.transform;
       final builder = PolybezierBuilder(
@@ -450,11 +478,29 @@ class IconGeometry {
             sampleStep: sampleStep,
           ),
       ];
-      if (contours.isEmpty) continue;
       if (contours.any((c) => !c.length.isFinite)) {
         throw FormatException('An icon cannot be infinitely large', shape.data);
       }
+      if (contours.isNotEmpty) drawn.add((shape, contours));
+    }
 
+    // The pen most of the icon is drawn with is the icon's own; a shape drawn
+    // with another keeps its difference as a ratio, so asking for a different
+    // stroke width scales the whole drawing evenly.
+    final strokes = <SvgShape>[
+      for (final (shape, _) in drawn)
+        if (shape.stroke) shape,
+    ];
+    final width = _mostCommon(
+      strokes.map((s) => s.strokeWidth ?? 2 / fit),
+      0.0,
+    );
+    final cap = _mostCommon(strokes.map((s) => s.cap), SvgCap.round);
+    final join = _mostCommon(strokes.map((s) => s.join), SvgJoin.round);
+
+    final shapes = <_Shape>[];
+    final layers = <_Shape>[];
+    for (final (shape, contours) in drawn) {
       final ink = Ink(
         fill: shape.fill,
         stroke: shape.stroke,
@@ -472,19 +518,16 @@ class IconGeometry {
       // translucent icon from darkening where its lines cross. Fills stay
       // apart: winding rules of separate shapes must not meet.
       if (!shape.fill && layers.isNotEmpty && layers.last.ink == ink) {
-        layers.last = _Shape(ink, <IconContour>[
-          ...layers.last.contours,
-          ...contours,
-        ]);
+        layers.last.contours.addAll(contours);
       } else {
-        layers.add(shapes.last);
+        layers.add(_Shape(ink, List<IconContour>.of(contours)));
       }
     }
     final contours = <IconContour>[for (final s in shapes) ...s.contours];
 
-    final isFill = icon.isFill;
+    final isFill = shapes.isNotEmpty && strokes.isEmpty;
     final path = Path();
-    if (isFill && icon.shapes.every((s) => s.evenOdd)) {
+    if (isFill && shapes.every((s) => s.ink.evenOdd)) {
       path.fillType = PathFillType.evenOdd;
     }
     for (final c in contours) {
@@ -540,33 +583,31 @@ class IconGeometry {
     final figure = List<int>.generate(n, (i) => i);
     int root(int i) => figure[i] == i ? i : figure[i] = root(figure[i]);
 
-    // The tightest contour wholly around each one. Outlines that cross are
-    // joined there and then: apart, they would no longer paint what they paint
-    // together.
+    // The tightest contour wholly around each one, and how many times all of
+    // those go round it. Outlines that cross are joined there and then: apart,
+    // they would no longer paint what they paint together.
     final parent = List<int>.filled(n, -1);
+    final winding = List<int>.filled(n, 0);
     for (var i = 0; i < n; i++) {
       for (var j = 0; j < n; j++) {
         if (i == j) continue;
-        final within = _shareInside(contours[i], contours[j]);
-        if (within <= 0) continue;
-        if (within < 1) {
+        final times = _windingOf(contours[j], contours[i]);
+        if (times == 0) continue;
+        if (times == null) {
           figure[root(i)] = root(j);
-        } else if (parent[i] < 0 ||
-            _area(contours[j]) < _area(contours[parent[i]])) {
+          continue;
+        }
+        winding[i] += times;
+        if (parent[i] < 0 || _area(contours[j]) < _area(contours[parent[i]])) {
           parent[i] = j;
         }
       }
     }
-    int depth(int i) {
-      var d = 0;
-      for (var p = parent[i]; p >= 0 && d < n; p = parent[p]) {
-        d++;
-      }
-      return d;
-    }
-
     for (var i = 0; i < n; i++) {
-      if (depth(i).isOdd) figure[root(i)] = root(parent[i]);
+      // With ink around it, it cuts a hole in that, or adds nothing.
+      if (ink.evenOdd ? winding[i].isOdd : winding[i] != 0) {
+        figure[root(i)] = root(parent[i]);
+      }
     }
     final groups = <int, List<IconContour>>{};
     for (var i = 0; i < n; i++) {
@@ -577,16 +618,17 @@ class IconGeometry {
 
   static double _area(IconContour c) => c.bounds.width * c.bounds.height;
 
-  /// How much of [inner] lies inside [outer], 0..1, going by a few points of it.
-  static double _shareInside(IconContour inner, IconContour outer) {
+  /// How many times [outer] goes round [inner], going by a few points of it, or
+  /// null if the two cross.
+  static int? _windingOf(IconContour outer, IconContour inner) {
     if (!outer.bounds.overlaps(inner.bounds)) return 0;
     const probes = 8;
     final xy = inner.curve.roughSample(probes + 1);
-    var inside = 0;
-    for (var i = 0; i < probes; i++) {
-      if (outer.curve.encloses(xy[2 * i], xy[2 * i + 1])) inside++;
+    final times = outer.curve.windingAt(xy[0], xy[1]);
+    for (var i = 1; i < probes; i++) {
+      if (outer.curve.windingAt(xy[2 * i], xy[2 * i + 1]) != times) return null;
     }
-    return inside / probes;
+    return times;
   }
 
   @override
@@ -637,11 +679,33 @@ void reportBrokenIcons(List<String> icons, Object error, StackTrace stack) {
 
 /// The workings of an icon, for the rest of the package. Not exported.
 extension GeometryInternals on IconGeometry {
+  /// Paints the icon as [eye] sees it once it has turned by [angle].
+  ///
+  /// A line keeps its width however far it has turned. A silhouette gets a hair
+  /// of thickness for that, or it would vanish side-on.
+  void paintTurned(
+    Canvas canvas,
+    Projector3D eye,
+    double angle,
+    Paint pen, {
+    double alpha = 1,
+    bool Function(int index)? skip,
+  }) {
+    final away = 1 - math.cos(angle).abs();
+    paintThrough(
+      canvas,
+      eye.viewAt(angle, viewBox / 2),
+      pen,
+      alpha: alpha,
+      edge: 0.4 * pen.strokeWidth * away * away,
+      skip: skip,
+    );
+  }
+
   /// Paints the icon as seen through [view], its lines at constant width.
   ///
-  /// [edge] gives a silhouette that thickness, so that turned side-on it shows
-  /// as a sliver, as a line does, rather than vanishing. [skip] leaves a piece
-  /// out for the caller to draw some other way.
+  /// [edge] gives a silhouette that thickness, for one that is seen side-on.
+  /// [skip] leaves a piece out for the caller to draw some other way.
   void paintThrough(
     Canvas canvas,
     PlaneView view,
@@ -651,10 +715,23 @@ extension GeometryInternals on IconGeometry {
     bool Function(int index)? skip,
   }) {
     if (_layers != null || isFill) {
-      for (var i = 0; i < pieces.length; i++) {
-        if (skip != null && skip(i)) continue;
-        pieces[i].paintThrough(canvas, view, pen, alpha: alpha, edge: edge);
+      void paintPieces(double alpha) {
+        for (var i = 0; i < pieces.length; i++) {
+          if (skip != null && skip(i)) continue;
+          pieces[i].paintThrough(canvas, view, pen, alpha: alpha, edge: edge);
+        }
       }
+
+      if (alpha <= 0) return;
+      if (alpha >= 1 || !fadesAsOne) return paintPieces(alpha);
+      final color = pen.color;
+      drawAsOne(canvas, viewBox, color.withValues(alpha: color.a * alpha), (
+        solid,
+      ) {
+        pen.color = solid;
+        paintPieces(1);
+      });
+      pen.color = color;
       return;
     }
     // Lines of a single ink go down in one draw.
@@ -703,7 +780,14 @@ extension GeometryInternals on IconGeometry {
   /// that it had better be drawn as one; see [drawAsOne].
   bool get showsThrough => _showsThrough;
 
+  /// Whether that goes for an effect on it too, which may run a line along the
+  /// edge of a solid.
+  bool get fadesAsOne => _fadesAsOne;
+
   /// Whether every piece is a line of the icon's own single ink, so that any
   /// number of them can share one draw call.
   bool get isPlainLines => _layers == null && !isFill;
+
+  /// Whether that goes for stretches of them too, whose ends show.
+  bool get isPlainStretches => isPlainLines && _endsAlike;
 }

@@ -77,7 +77,8 @@ abstract class IconEffect {
   double get stillFrom => 1;
 
   /// Paints one frame of [geom] at progress [t], 0..1. [size] is the icon's
-  /// viewBox, and [paint] the pen to draw with.
+  /// viewBox. [paint] is the pen to draw with, made for this frame alone, so
+  /// change it as you like.
   void paint(
     Canvas canvas,
     Size size,
@@ -189,25 +190,20 @@ class IconEffectPainter extends CustomPainter {
   /// Stroke width on a 24-unit box, or null for the icon's own.
   final double? strokeWidth;
 
-  // The painter outlives the frames it paints, so the pen is made once.
-  late final Paint _pen = geom.pen(color, strokeWidth);
-  late final bool _asOne =
-      color.a < 1 &&
-      // An effect may go over the edge of a solid with a line.
-      (geom.showsThrough || geom.pieces.any((p) => p.ink.fill));
-
   @override
   void paint(Canvas canvas, Size size) {
     final box = geom.viewBox;
     final t = progress.value.clamp(0.0, 1.0);
+    // A new one for every frame, so that an effect may do with it as it likes.
+    final pen = geom.pen(color, strokeWidth);
     canvas.save();
     layOnBox(canvas, size, box);
-    if (_asOne) {
+    if (color.a < 1 && geom.fadesAsOne) {
       drawAsOne(canvas, box, color, (solid) {
-        effect.paint(canvas, Size.square(box), geom, t, _pen..color = solid);
+        effect.paint(canvas, Size.square(box), geom, t, pen..color = solid);
       });
     } else {
-      effect.paint(canvas, Size.square(box), geom, t, _pen);
+      effect.paint(canvas, Size.square(box), geom, t, pen);
     }
     canvas.restore();
   }
@@ -249,6 +245,9 @@ class IconStep {
 
   @override
   int get hashCode => Object.hash(effect, start, end);
+
+  @override
+  String toString() => '$effect from $start to $end';
 }
 
 /// Plays effects one after another on a single clock: draw the icon on, then
@@ -309,26 +308,45 @@ class IconSequence extends IconEffect with IconEffectEquality {
     double t,
     Paint paint,
   ) {
+    if (steps.isEmpty) return geom.paint(canvas, paint);
     // Only the latest step to have started may hold its last frame. An earlier
     // one that kept painting would leave a still copy of the icon underneath.
-    var latest = -1;
-    for (var i = 0; i < steps.length; i++) {
-      if (t >= steps[i].start) latest = i;
-    }
+    // And until the first has started, the icon waits as that will find it.
+    final latest = math.max(0, steps.lastIndexWhere((s) => t >= s.start));
     final ink = paint.color;
-    for (var i = 0; i < steps.length; i++) {
+    if (ink.a < 1 &&
+        latest > 0 &&
+        _through(steps[latest - 1], steps[latest], t) < math.pi / 2) {
+      // Two at once would come out darker than either.
+      return drawAsOne(canvas, size.width, ink, (solid) {
+        this.paint(canvas, size, geom, t, Paint.from(paint)..color = solid);
+      });
+    }
+    for (var i = 0; i <= latest; i++) {
       final step = steps[i];
-      if (t < step.start || (t >= step.end && i != latest)) continue;
+      if (i != latest && (t < step.start || t >= step.end)) continue;
       final span = step.end - step.start;
-      final local = span <= 0 ? 1.0 : (t - step.start) / span;
+      final local =
+          span <= 0
+              ? (t < step.start ? 0.0 : 1.0)
+              : ((t - step.start) / span).clamp(0.0, 1.0);
       // The two sides of a cross-fade add up to about one icon's worth of ink
       // all the way through.
       var share = 1.0;
       if (i > 0) share *= math.sin(_through(steps[i - 1], step, t));
       if (i < latest) share *= math.cos(_through(step, steps[i + 1], t));
-      if (share < 1) paint.color = ink.withValues(alpha: ink.a * share);
-      step.effect.paint(canvas, size, geom, local.clamp(0.0, 1.0), paint);
-      paint.color = ink;
+      if (share <= 0) continue;
+      // Each has a pen to itself, whatever it does with it.
+      final pen = Paint.from(paint);
+      if (share < 1 && geom.fadesAsOne) {
+        final faded = ink.withValues(alpha: ink.a * share);
+        drawAsOne(canvas, size.width, faded, (solid) {
+          step.effect.paint(canvas, size, geom, local, pen..color = solid);
+        });
+      } else {
+        if (share < 1) pen.color = ink.withValues(alpha: ink.a * share);
+        step.effect.paint(canvas, size, geom, local, pen);
+      }
     }
   }
 

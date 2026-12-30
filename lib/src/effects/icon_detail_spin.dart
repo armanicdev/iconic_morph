@@ -77,13 +77,11 @@ class IconDetailSpin extends IconEffect with IconEffectEquality {
     // length of a press.
     final spin = ((t - _spinStart) / (_spinEnd - _spinStart)).clamp(0.0, 1.0);
     final angle =
-        turns * 2 * math.pi * Curves.easeInOutCubicEmphasized.transform(spin);
-    geom.paintThrough(
+        turns * 2 * math.pi * Curves.easeInOutCubicEmphasized.at(spin);
+    geom.paintTurned(
       canvas,
-      Projector3D(
-        perspective: perspective,
-        axis: axis,
-      ).viewAt(angle, size.width / 2),
+      Projector3D(perspective: perspective, axis: axis),
+      angle,
       paint,
       skip: isAccent,
     );
@@ -93,13 +91,13 @@ class IconDetailSpin extends IconEffect with IconEffectEquality {
       // Drains from its start toward its end. It moves on the very first frame,
       // which is what makes the press feel answered.
       final local = t / _outEnd;
-      from = IconicEase.arrive.transform(local);
+      from = IconicEase.arrive.at(local);
       to = 1;
       alpha = StrokeTaper.emerge(1 - local, StrokeTaper.kEndFade);
     } else if (t >= _inStart) {
       final local = (t - _inStart) / (1 - _inStart);
       from = 0;
-      to = IconicEase.arrive.transform(local);
+      to = IconicEase.arrive.at(local);
       alpha = StrokeTaper.emerge(local, StrokeTaper.kEndFade);
     } else {
       return;

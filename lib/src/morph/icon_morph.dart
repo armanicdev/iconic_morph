@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import '../easing.dart';
 import '../icon_canvas.dart';
 import '../icon_contour.dart';
 import '../icon_controller.dart';
@@ -345,17 +346,7 @@ class IconicMorphPainter extends CustomPainter {
   static const double _drainedBy = 0.22;
   static const double _floodsFrom = 0.72;
 
-  late final Paint _pen =
-      geom.from.pen(color)
-        ..style = PaintingStyle.stroke
-        ..strokeCap =
-            geom.from.strokeCap == geom.to.strokeCap
-                ? geom.to.strokeCap
-                : StrokeCap.round
-        ..strokeJoin =
-            geom.from.strokeJoin == geom.to.strokeJoin
-                ? geom.to.strokeJoin
-                : StrokeJoin.round;
+  late final Paint _pen = geom.from.pen(color)..style = PaintingStyle.stroke;
 
   /// What pieces that change their size do it about.
   Offset get _middle => Offset(geom.viewBox / 2, geom.viewBox / 2);
@@ -367,8 +358,8 @@ class IconicMorphPainter extends CustomPainter {
   /// landed leads the way home.
   (double, double) _reach(double t) {
     final gone = reverse ? 1 - t : t;
-    final ahead = plan.curve.transform((gone * plan.headLead).clamp(0.0, 1.0));
-    final behind = plan.curve.transform(gone);
+    final ahead = plan.curve.at((gone * plan.headLead).clamp(0.0, 1.0));
+    final behind = plan.curve.at(gone);
     final flight = geom.lTot - geom.lSrc;
     return reverse
         ? (geom.sEntry * (1 - behind), geom.lTot - flight * ahead)
@@ -438,12 +429,15 @@ class IconicMorphPainter extends CustomPainter {
       _pen.maskFilter = blurOf(_blurMax * 4 * t * (1 - t), scale);
     }
     final (tail, head) = _reach(t);
+    final (cap, join) = endsBetween(source.ink, target.ink, t);
     drawLine(
       canvas,
       _pen,
       (path) => geom.route.appendRange(path, tail, head),
       alpha: source.opacity + (target.opacity - source.opacity) * t,
       width: width,
+      cap: cap,
+      join: join,
     );
     _pen.maskFilter = null;
   }
@@ -522,7 +516,7 @@ class IconicMorphPainter extends CustomPainter {
     final pieces = geom.flips;
     final n = pieces.length;
     if (n == 0) return;
-    final spread = (1 - plan.flipStart) * 0.5;
+    final spread = math.max(0.0, 1 - plan.flipStart) * 0.5;
     final step = n <= 1 ? 0.0 : plan.flipStagger.clamp(0.0, spread / (n - 1));
 
     for (var i = 0; i < n; i++) {
@@ -530,7 +524,7 @@ class IconicMorphPainter extends CustomPainter {
       final start = plan.flipStart + step * i;
       if (t <= start) continue;
       final local = (t - start) / (1 - start);
-      final e = Curves.easeOutCubic.transform(local);
+      final e = IconicEase.arrive.at(local);
       switch (plan.assemble) {
         case MorphAssemble.trim:
           final length = piece.length;
@@ -556,7 +550,7 @@ class IconicMorphPainter extends CustomPainter {
               perspective: plan.perspective,
             ).viewAt(Projector3D.kEdgeOnEntryAngle * (1 - e), geom.viewBox / 2),
             _pen,
-            alpha: Curves.easeOut.transform(local),
+            alpha: Curves.easeOut.at(local),
           );
         case MorphAssemble.scale:
           piece.paintScaled(
@@ -564,7 +558,7 @@ class IconicMorphPainter extends CustomPainter {
             _pen,
             _middle,
             _smallest + (1 - _smallest) * e,
-            alpha: Curves.easeOut.transform(local),
+            alpha: Curves.easeOut.at(local),
           );
       }
     }
