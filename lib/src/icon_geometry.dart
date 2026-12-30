@@ -357,6 +357,35 @@ class IconGeometry {
 
   // ── building ──────────────────────────────────────────────────────────────
 
+  /// [line] running the way a hand would draw it.
+  ///
+  /// That is the way its author did, but for ticks. A hand starts one with the
+  /// short leg, and some of the best known icon sets with the long one.
+  static Polybezier _asWritten(Polybezier line) {
+    final n = line.segments;
+    if (line.isClosed || n < 2 || n > 6) return line;
+    final xy = line.xy;
+    var low = 0;
+    for (var k = 1; k <= n; k++) {
+      if (xy[6 * k + 1] > xy[6 * low + 1]) low = k;
+    }
+    final corner = Offset(xy[6 * low], xy[6 * low + 1]);
+    final first = Offset(xy[0], xy[1]) - corner;
+    final last = Offset(xy[6 * n], xy[6 * n + 1]) - corner;
+    final a = first.distance, b = last.distance;
+    final isBackwards =
+        // Down a long leg from the right, and up a short one to the left,
+        first.dx > 0 &&
+        last.dx < 0 &&
+        b < 0.85 * a &&
+        // both of them straight,
+        a > 0.92 * line.lengths[low] &&
+        b > 0.92 * (line.length - line.lengths[low]) &&
+        // and more or less square to each other.
+        (first.dx * last.dx + first.dy * last.dy).abs() < 0.5 * a * b;
+    return isBackwards ? line.reversed() : line;
+  }
+
   static IconGeometry _build(SvgIcon icon, double sampleStep) {
     final fit = grid / icon.viewBox;
     final onGrid = SvgTransform(fit, 0, 0, fit, 0, 0);
@@ -385,7 +414,10 @@ class IconGeometry {
       parseSvgPathData(shape.data, builder);
       final contours = <IconContour>[
         for (final curve in builder.finish())
-          contourAlong(curve, sampleStep: sampleStep),
+          contourAlong(
+            shape.fill ? curve : _asWritten(curve),
+            sampleStep: sampleStep,
+          ),
       ];
       if (contours.isEmpty) continue;
       if (contours.any((c) => !c.length.isFinite)) {

@@ -84,6 +84,29 @@ void main() {
       expect(g.pen(black, 3).strokeWidth, 3);
     });
 
+    test('a tick starts with its short leg, whichever way it is stored', () {
+      Offset start(String d) =>
+          svg('<path d="$d"/>').contours.single.pointAt(0);
+      for (final (tick, from) in const [
+        ('M20 6 9 17l-5-5', Offset(4, 12)), // Lucide
+        ('m9 12 2 2 4-4', Offset(9, 12)),
+        ('M22 4 12 14.01 9 11.01', Offset(9, 11.01)), // Feather
+        ('M15.3 9.3 11.7 14.3a1 1 0 0 1-1.5.1L8.7 12.6', Offset(8.7, 12.6)),
+      ]) {
+        expect((start(tick) - from).distance, lessThan(1e-6), reason: tick);
+      }
+      // Anything else runs the way it was drawn, such as an arrow to its tip.
+      for (final (line, from) in const [
+        ('M19 12H5', Offset(19, 12)),
+        ('m12 19-7-7 7-7', Offset(12, 19)),
+        ('M18 9l-6 6-6-6', Offset(18, 9)),
+        ('M20 4v7a4 4 0 0 1-4 4H4', Offset(20, 4)),
+        ('M18 6 6 18', Offset(18, 6)),
+      ]) {
+        expect((start(line) - from).distance, lessThan(1e-6), reason: line);
+      }
+    });
+
     test('a stroke that names no width is as wide as SVG has it', () {
       IconGeometry icon(String attributes) => IconGeometry.parse(
         '<svg viewBox="0 0 24 24"><path d="M4 12h16" $attributes/></svg>',

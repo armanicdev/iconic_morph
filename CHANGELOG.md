@@ -88,6 +88,8 @@ Manifests baked by an earlier release still load, though a new bake carries more
   out of its outer bars, not out of the middle one and a neighbour.
 - `IconicMorph` tries several lines and several ways across, and flies the one that
   looks best, unless the plan says which.
+- A tick is drawn short leg first, as a hand writes it. Lucide's and Feather's are
+  stored the other way round, and used to be drawn backwards.
 - `IconTrace` is one even comet where it was a string of beads, and dims the icon a
   little when there is no brighter colour for it to turn.
 - `IconLineShrink` shortens a line along its own slant, and without thinning it.

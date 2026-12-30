@@ -12,6 +12,9 @@ import 'projection_3d.dart';
 
 /// One line of an icon: a single subpath, held as the curves its SVG drew.
 ///
+/// It runs the way its author drew it. Only a tick always starts with its short
+/// leg, as a hand writes one, even where the file has it the other way round.
+///
 /// Everything an effect needs is measured once and kept, and every stretch it
 /// asks for is cut from the curve exactly, so a moving line is as smooth as a
 /// still one at any size.
