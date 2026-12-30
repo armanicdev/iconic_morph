@@ -170,19 +170,20 @@ void drawAsOne(
   canvas.restore();
 }
 
-/// Draws one thing as it turns into another where it is, on a square of [box]
-/// units: what [comes] and what [goes], each faint enough for the two to add up.
+/// Draws one thing as it turns into another where it is, neither of which gets out
+/// of [room]: what [comes] and what [goes], each faint enough for the two to add
+/// up.
 ///
 /// Laid over each other, they would be darker along the edges they share, and the
 /// lines of a small icon a good deal bolder on the way than at either end.
 void dissolve(
   Canvas canvas,
-  double box,
+  Rect room,
   Paint pen, {
   required void Function() comes,
   required void Function() goes,
 }) {
-  canvas.saveLayer(_roomFor(box), Paint());
+  canvas.saveLayer(room, Paint());
   pen.blendMode = BlendMode.plus;
   comes();
   goes();
@@ -271,30 +272,36 @@ void drawInk(
   _lay(canvas, path, pen, style, alpha, width, cap, join);
 }
 
-/// Fills what [shape] adds to a path, but for what [holes] does. However those
-/// lie, beyond the edge or over each other, they take ink away and never add any.
+/// Fills what [shape] adds to a path, but for what each of [holes] does. However
+/// those lie, beyond the edge or over each other, they take ink away and never add
+/// any. What one of them adds must not lie over itself, though.
+///
+/// They are cut out of the canvas, for that costs a fraction of a layer to take
+/// them out of.
 void drawCut(
   Canvas canvas,
   Paint pen,
   void Function(Path path) shape,
-  void Function(Path path) holes, {
+  Iterable<void Function(Path path)> holes, {
   double alpha = 1,
 }) {
-  final color = pen.color;
   final whole = scratchPath();
   shape(whole);
-  canvas.saveLayer(whole.getBounds(), _fading(color.a * alpha));
-  pen.color = color.withValues(alpha: 1);
-  _lay(canvas, whole, pen, PaintingStyle.fill, 1, null, null, null);
-  final gone = scratchPath();
-  holes(gone);
-  pen.blendMode = BlendMode.dstOut;
-  _lay(canvas, gone, pen, PaintingStyle.fill, 1, null, null, null);
-  pen
-    ..blendMode = BlendMode.srcOver
-    ..color = color;
+  final room = whole.getBounds().inflate(1);
+  canvas.save();
+  for (final cut in holes) {
+    _around
+      ..reset()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(room);
+    cut(_around);
+    canvas.clipPath(_around);
+  }
+  _lay(canvas, whole, pen, PaintingStyle.fill, alpha, null, null, null);
   canvas.restore();
 }
+
+final Path _around = Path();
 
 void _lay(
   Canvas canvas,
@@ -393,7 +400,7 @@ void drawLineBetween(
   if (there >= 1) return line(to, alpha);
   dissolve(
     canvas,
-    box,
+    _roomFor(box),
     pen,
     comes: () => line(to, alpha * there),
     goes: () => line(from, alpha * (1 - there)),

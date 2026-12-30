@@ -105,9 +105,12 @@ final class LineBlend {
     if (isClosed) out.close();
   }
 
-  /// Whether one of [holes], on its way, comes to lie beyond the [edge] of the
-  /// shape it is a hole in, or over another.
-  static bool stray(List<LineBlend> holes, LineBlend edge) {
+  /// [holes] in as few lots as it takes for none to lie over another of its lot,
+  /// wherever they are on their way. There are none if that never happens, and
+  /// nothing gets beyond the [edge] of the shape that they are holes in either.
+  static List<List<LineBlend>> lotsOf(List<LineBlend> holes, LineBlend edge) {
+    if (holes.isEmpty) return const <List<LineBlend>>[];
+
     // Whether every joint of [inner], or else any of them, is inside [outer].
     bool isIn(
       Float64List inner,
@@ -127,22 +130,35 @@ final class LineBlend {
       return every;
     }
 
+    var stray = false;
+    final apart = <Set<int>>[for (final _ in holes) <int>{}];
     for (var step = 1; step < 10; step++) {
       final rim = edge._at(step / 10);
       final now = <Float64List>[for (final hole in holes) hole._at(step / 10)];
       final boxes = <Rect>[for (final xy in now) _boxOf(xy)];
       for (var i = 0; i < now.length; i++) {
-        if (!isIn(now[i], rim, edge, every: true)) return true;
+        stray = stray || !isIn(now[i], rim, edge, every: true);
         for (var j = 0; j < i; j++) {
           if (boxes[i].overlaps(boxes[j]) &&
+              !apart[i].contains(j) &&
               (isIn(now[i], now[j], holes[j], every: false) ||
                   isIn(now[j], now[i], holes[i], every: false))) {
-            return true;
+            apart[i].add(j);
           }
         }
       }
     }
-    return false;
+    if (!stray && apart.every((others) => others.isEmpty)) {
+      return const <List<LineBlend>>[];
+    }
+    final lots = <List<int>>[];
+    for (var i = 0; i < holes.length; i++) {
+      final lot = lots.where((lot) => !lot.any(apart[i].contains)).firstOrNull;
+      lot == null ? lots.add(<int>[i]) : lot.add(i);
+    }
+    return <List<LineBlend>>[
+      for (final lot in lots) <LineBlend>[for (final i in lot) holes[i]],
+    ];
   }
 
   Float64List _at(double t) {

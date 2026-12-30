@@ -308,10 +308,12 @@ class ShapeMorphPair {
   /// Those of all of them that are holes, if nothing else is in their way.
   final List<LineBlend> _holes;
 
-  /// Whether a hole gets anywhere on the way that it does not belong, and would
-  /// turn into ink there.
-  late final bool _strays =
-      _holes.isNotEmpty && LineBlend.stray(_holes, _lines.first);
+  /// The same, if one gets anywhere on the way that it does not belong and would
+  /// turn into ink there. Then they have to be cut out, lot by lot.
+  late final List<List<LineBlend>> _lots = LineBlend.lotsOf(
+    _holes,
+    _lines.first,
+  );
 
   /// Whether a line becomes a solid by swelling, rather than by flooding.
   final bool _swells;
@@ -371,12 +373,20 @@ class ShapeMorphPair {
       (false, true) when !_swells => b.opacity * _flooded(u),
       _ => mix(a.opacity, b.opacity),
     };
-    if (solid > 0 && _strays) {
-      drawCut(canvas, pen, (path) => _lines.first.appendAt(path, move), (path) {
-        for (final hole in _holes) {
-          hole.appendAt(path, move);
-        }
-      }, alpha: solid);
+    if (solid > 0 && _lots.isNotEmpty) {
+      drawCut(
+        canvas,
+        pen,
+        (path) => _lines.first.appendAt(path, move),
+        _lots.map(
+          (lot) => (path) {
+            for (final hole in lot) {
+              hole.appendAt(path, move);
+            }
+          },
+        ),
+        alpha: solid,
+      );
     } else if (solid > 0) {
       final shape = scratchPath()..fillType = _rule;
       for (final line in _lines.followedBy(_closing).followedBy(_opening)) {
@@ -445,6 +455,12 @@ final class _Dissolve {
   final Map<Ink, List<IconPiece>> lines;
   final bool toSolids;
 
+  /// What all of it takes up, but for the width of the lines.
+  late final Rect _bounds = solids
+      .followedBy(lines.values.expand((lines) => lines))
+      .map((piece) => piece.bounds)
+      .reduce((a, b) => a.expandToInclude(b));
+
   void paint(Canvas canvas, Paint pen, double move) {
     final there = ShapeMorphPair._flooded(toSolids ? move : 1 - move);
     void drawSolids() {
@@ -467,7 +483,9 @@ final class _Dissolve {
     } else {
       dissolve(
         canvas,
-        IconGeometry.grid,
+        _bounds.inflate(
+          2 * pen.strokeWidth,
+        ), // corners and heavy lines included
         pen,
         comes: drawSolids,
         goes: drawLines,
