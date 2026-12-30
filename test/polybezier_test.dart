@@ -302,6 +302,11 @@ void main() {
       expect(c.length, closeTo(10 * math.sqrt2, 1e-9));
     });
 
+    test('a cubic that goes nowhere is not there', () {
+      final c = _curves('M4 4C4 4 4 4 4 4L8 4').single;
+      expect((c.segments, c.length), (1, 4));
+    });
+
     test('a cubic that folds back past its ends is not', () {
       final c = _curves('M2 2C-4 2 18 2 12 2').single;
       expect(c.straight, everyElement(0));

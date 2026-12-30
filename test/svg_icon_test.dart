@@ -606,6 +606,25 @@ void main() {
 
     test('entities in attributes', () {
       expect(paths('<path d="M1&#32;1&#x20;h1z"/>'), ['M1 1 h1z']);
+      // One that stands for nothing stays as it is.
+      for (final odd in ['&#x110000;', '&nosuch;']) {
+        expect(paths('<path d="M1 1h1z$odd"/>'), ['M1 1h1z$odd']);
+      }
+    });
+
+    test('CDATA wherever it stands', () {
+      expect(paths('<![CDATA[<path d="M9 9h9z"/>]]><path d="M1 1h1z"/>'), [
+        'M1 1h1z',
+      ]);
+    });
+
+    test('declarations that insist', () {
+      final s =
+          parse(
+            '<path style="fill:none!important; stroke-width: 3 '
+            '!important" stroke="red" d="M1 1h9"/>',
+          ).shapes.single;
+      expect((s.fill, s.stroke, s.strokeWidth), (false, true, 3));
     });
 
     test('tags left open, closed twice, or cut off', () {

@@ -28,6 +28,7 @@ void main() {
       expect(c.isClosed, isFalse);
       expect(c.centroid, const Offset(12, 12));
       expect(c.bounds, const Rect.fromLTRB(4, 12, 20, 12));
+      expect(c.polygon, same(c.path));
     });
 
     test('an arc measures what an arc should', () {

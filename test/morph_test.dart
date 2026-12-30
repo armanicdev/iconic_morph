@@ -670,6 +670,13 @@ void main() {
               )
               .getBounds();
       expect((b.left, b.right), (4, 20));
+      final ring = projector.projectPolyline(
+        const [Offset(4, 12), Offset(12, 4), Offset(20, 12)],
+        0,
+        12,
+        closed: true,
+      );
+      expect(ring.computeMetrics().single.isClosed, isTrue);
     });
 
     test('edge-on it folds onto its axis, whichever that is', () {

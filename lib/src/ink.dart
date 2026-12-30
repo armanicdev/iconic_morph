@@ -182,12 +182,10 @@ void dissolve(
   required void Function() comes,
   required void Function() goes,
 }) {
-  if (_any) _putDown(canvas, pen);
   canvas.saveLayer(_roomFor(box), Paint());
   pen.blendMode = BlendMode.plus;
   comes();
   goes();
-  if (_any) _putDown(canvas, pen);
   pen.blendMode = BlendMode.srcOver;
   canvas.restore();
 }
