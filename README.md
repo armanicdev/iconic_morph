@@ -39,9 +39,9 @@ IconButton(
 )
 ```
 
-What the two have in common holds still, an outline fills in where it is, and the
-rest bends across. Tap again half way and it turns round in mid-air. Colour and size
-come from the button, as they would for an `Icon`.
+What the two have in common stays where it is, an outline fills in, and the rest
+bends across. Tap again half way and it turns round in mid-air. Colour and size come
+from the button, as they would for an `Icon`.
 
 Everywhere an icon is asked for you can give the path of an SVG asset, listed under
 `flutter: assets:` in your `pubspec.yaml` like any other, or SVG markup itself. Three
@@ -52,7 +52,7 @@ your own.
 
 | You have | Use |
 | --- | --- |
-| two states of one thing: outline and solid, menu and close, bell and muted | `IconicShapeMorph.toggle` |
+| two states of one thing: outline and solid, menu and close, locked and open, bell and muted | `IconicShapeMorph.toggle` |
 | icons with little in common, and a story to tell | `IconicMorphHero`, `IconicMorph` |
 | two states that have nothing to do with each other: copy, copied | `IconicBlurSwap` |
 | one icon that should do something | `IconicAnimatedIcon` |

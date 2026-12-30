@@ -1,0 +1,541 @@
+// Internal: not exported, so documented where it helps rather than throughout.
+// ignore_for_file: public_member_api_docs
+
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui';
+
+import '../icon_contour.dart';
+import 'shape_figure.dart';
+
+/// Parts of one icon and of another that have most of their ink in the same place,
+/// such as an outline and its solid form, a padlock and what it looks like open, or a
+/// bell and what a slash leaves of it.
+final class Kin {
+  Kin._(this._pens);
+
+  /// The parts of the first icon, and of the second.
+  final List<IconPiece> goes = <IconPiece>[], comes = <IconPiece>[];
+
+  /// How wide the lines of either icon are.
+  final (double, double) _pens;
+
+  /// What there is of the kind among [sources] and [targets], whose lines are [pens]
+  /// units wide. Two lines that [belong] together do so however little it is.
+  static List<Kin> among(
+    List<IconPiece> sources,
+    List<IconPiece> targets,
+    (double, double) pens, {
+    Set<(IconPiece, IconPiece)> belong = const <(IconPiece, IconPiece)>{},
+  }) {
+    final n = sources.length, m = targets.length;
+    final group = List<int>.generate(n + m, (i) => i);
+    int root(int i) => group[i] == i ? i : group[i] = root(group[i]);
+    void join(int i, int j) => group[root(i)] = root(n + j);
+
+    // How much of the edge of each line lies on that of each of the other icon.
+    final there = <Float64List>[for (final _ in sources) Float64List(m)];
+    final back = <Float64List>[for (final _ in targets) Float64List(n)];
+    for (var i = 0; i < n; i++) {
+      for (var j = 0; j < m; j++) {
+        final a = sources[i], b = targets[j];
+        final areLines = !a.ink.fill && !b.ink.fill;
+        if (belong.contains((a, b))) join(i, j);
+        if (!_mayBeKin(a, b, pens)) continue;
+        final p = InkMap.of(a, pens.$1), q = InkMap.of(b, pens.$2);
+        final e = p.edgeSharedWith(q), f = q.edgeSharedWith(p);
+        if (areLines) {
+          there[i][j] = e;
+          back[j][i] = f;
+        } else if (e + f > 0.7 ||
+            p.sharedWith(q) > 0.5 * math.min(p.area, q.area)) {
+          join(i, j);
+        }
+      }
+    }
+    // Lines are never far from one another. For them to be kin, one has to lie on the
+    // other, or on several that the other icon has in its place.
+    void joinLines(List<Float64List> shares, void Function(int, int) join) {
+      for (final (i, row) in shares.indexed) {
+        if (row.fold(0.0, (sum, share) => sum + share) < 0.7) continue;
+        for (final (j, share) in row.indexed) {
+          if (share > 0.2) join(i, j);
+        }
+      }
+    }
+
+    joinLines(there, join);
+    joinLines(back, (j, i) => join(i, j));
+
+    final found = <int, Kin>{};
+    for (var i = 0; i < n + m; i++) {
+      final kin = found[root(i)] ??= Kin._(pens);
+      i < n ? kin.goes.add(sources[i]) : kin.comes.add(targets[i - n]);
+    }
+    return <Kin>[
+      for (final kin in found.values)
+        if (kin.goes.isNotEmpty && kin.comes.isNotEmpty && kin._isClose) kin,
+    ];
+  }
+
+  /// Whether it is worth looking at the ink of the two. Mostly it is not, and that
+  /// takes next to nothing to tell.
+  static bool _mayBeKin(IconPiece a, IconPiece b, (double, double) pens) =>
+      a.opacity == b.opacity &&
+      // Geometry made by hand may hold anything.
+      a.bounds.isFinite &&
+      b.bounds.isFinite &&
+      a.bounds.inflate(pens.$1).overlaps(b.bounds.inflate(pens.$2)) &&
+      (a.ink.fill || b.ink.fill || _runsAlong(a, b) || _runsAlong(b, a));
+
+  /// Whether a good part of [line] is close enough to [other] for them to have edges
+  /// in common.
+  static bool _runsAlong(IconPiece line, IconPiece other) {
+    final points = _trackOf(line), track = _trackOf(other);
+    // With a point for every unit and a half at the least, this far from one is up
+    // to a unit from the line itself.
+    const near = 1.5;
+    final room = other.bounds.inflate(near);
+    final step = points.length ~/ 16 * 2;
+    var close = 0;
+    for (var i = 0; i < points.length; i += step) {
+      final x = points[i], y = points[i + 1];
+      if (x < room.left || x > room.right || y < room.top || y > room.bottom) {
+        continue;
+      }
+      for (var j = 0; j < track.length; j += 2) {
+        final dx = x - track[j], dy = y - track[j + 1];
+        if (dx * dx + dy * dy > near * near) continue;
+        if (++close == 3) return true;
+        break;
+      }
+    }
+    return false;
+  }
+
+  static Float64List _trackOf(IconPiece line) =>
+      _tracks[line] ??= line.outline.curve.roughSample(
+        (line.length / 1.5).clamp(16, 64).ceil() + 1,
+      );
+
+  static final Expando<Float64List> _tracks = Expando<Float64List>('Kin');
+
+  late final InkMap _before = InkMap.ofAll(goes, _pens.$1);
+  late final InkMap _after = InkMap.ofAll(comes, _pens.$2);
+  late final InkMap _both = _before & _after;
+
+  /// How much of their edges the two share, one's part and the other's taken
+  /// together. For an outline and its solid form it is about one and a half.
+  late final double _edges =
+      _before.edgeSharedWith(_after) + _after.edgeSharedWith(_before);
+
+  /// Whether they have enough in common for one to be a state of the other.
+  bool get _isClose {
+    if (_edges > 1) return true;
+    if (!goes.followedBy(comes).any((part) => part.ink.fill)) return false;
+    final a = _before.area, b = _after.area, both = _both.area;
+    // What has other edges may yet be the same, only bolder or sharper.
+    return both > 0.6 * math.min(a, b) &&
+        (_edges > 0.7 || both > 0.6 * (a + b - both));
+  }
+
+  /// Whether there are both lines and solids among them. Neither has anything in the
+  /// other to bend into.
+  bool get isMixed {
+    final parts = goes.followedBy(comes);
+    return parts.any((p) => p.ink.fill) && !parts.every((p) => p.ink.fill);
+  }
+
+  /// Whether they are one part each, put together in the same way, and so could well
+  /// be one thing that has moved or changed its shape.
+  late final bool isOne = () {
+    if (isMixed || goes.length > 1 || comes.length > 1) return false;
+    final a = goes.single, b = comes.single;
+    return a.ink.fill
+        ? Figure.of(a).isBuiltLike(Figure.of(b))
+        : a.outline.isClosed == b.outline.isClosed;
+  }();
+
+  /// Whether it would be a mess for the one to bend into the other, with [half] for
+  /// ink half way.
+  ///
+  /// There is no bending a ring into one that a slash has cut open. What is the same
+  /// in both would be gone on the way, only to come back.
+  bool isMessy(InkMap half) {
+    final both = _both.area, apart = _before.area + _after.area - 2 * both;
+    final lost = (_both - half).area, stray = (half - (_before | _after)).area;
+    if (isOne) {
+      // A knob that slides takes a bite out of what it slides on, but no more than
+      // half of what it changes there. And without a hole, there is no knob.
+      final slides = Figure.of(goes.single).holes.isNotEmpty;
+      return lost > 0.1 * both && lost > 0.6 * apart ||
+          _edges > 1 && lost > 0.3 * both && !slides;
+    }
+    // The more alike the two are, the less of a detour there is reason for.
+    return _edges > 1
+        ? lost > 0.06 * both || lost + stray > 0.3 * both
+        : lost > 0.2 * both ||
+            lost + stray > math.max(0.15 * both, 0.75 * apart);
+  }
+
+  /// Whether the second is a solid that comes up over the first, as it does over the
+  /// lines of an icon that is drawn in those.
+  bool get fillsIn => _covers(_after, _before);
+
+  /// The same the other way round.
+  bool get empties => _covers(_before, _after);
+
+  bool _covers(InkMap solid, InkMap part) =>
+      solid.area > 1.25 * part.area && _both.area > 0.95 * part.area;
+
+  /// Each part with the one on the other side that it has the most in common with.
+  List<(IconPiece, IconPiece)> get couples {
+    double shared(IconPiece a, IconPiece b) =>
+        InkMap.of(a, _pens.$1).sharedWith(InkMap.of(b, _pens.$2));
+    final found = <(IconPiece, IconPiece)>[
+      for (final a in goes)
+        (a, comes.reduce((b, c) => shared(a, c) > shared(a, b) ? c : b)),
+    ];
+    for (final b in comes) {
+      if (found.any((couple) => identical(couple.$2, b))) continue;
+      found.add((
+        goes.reduce((a, c) => shared(c, b) > shared(a, b) ? c : a),
+        b,
+      ));
+    }
+    return found;
+  }
+}
+
+/// Where a drawing has ink, for telling how much of it another has as well.
+///
+/// It is looked at along lines across the icon and down it, half a unit apart, and
+/// what is known of each is where on it the ink begins and ends.
+final class InkMap {
+  InkMap._(this._across, this._down);
+
+  InkMap._of(_Chords chords, {bool evenOdd = false})
+    : _across = _Lines.through(chords, 0, evenOdd: evenOdd),
+      _down = _Lines.through(chords, 1, evenOdd: evenOdd);
+
+  /// The ink within [contours], each given by the joints of chords along it.
+  factory InkMap.within(
+    Iterable<Float64List> contours, {
+    bool evenOdd = false,
+  }) {
+    final chords = _Chords();
+    contours.forEach(chords.addShape);
+    return InkMap._of(chords, evenOdd: evenOdd);
+  }
+
+  /// The ink of [lines] that are [width] units wide and end in [cap], each given by
+  /// the joints of chords along it and by whether it is closed.
+  factory InkMap.along(
+    Iterable<(Float64List, bool)> lines,
+    double width,
+    StrokeCap cap,
+  ) {
+    final chords = _Chords();
+    for (final (xy, isClosed) in lines) {
+      chords.addLine(xy, width / 2, isClosed: isClosed, cap: cap);
+    }
+    return InkMap._of(chords);
+  }
+
+  /// The ink of a [part], whose lines are drawn with a [pen] that is always the same
+  /// for the same part.
+  factory InkMap.of(IconPiece part, double pen) =>
+      _made[part] ??= _read(part, pen);
+
+  static InkMap _read(IconPiece part, double pen) {
+    final ink = part.ink;
+    final lines = <(Float64List, bool)>[
+      for (final c in part.contours) (c.curve.flattened(0.1), c.isClosed),
+    ];
+    InkMap solid() =>
+        InkMap.within(lines.map((l) => l.$1), evenOdd: ink.evenOdd);
+    InkMap drawn() => InkMap.along(lines, pen * ink.weight, ink.cap);
+    if (!ink.stroke) return solid();
+    return ink.fill ? solid() | drawn() : drawn();
+  }
+
+  /// The ink of all of [parts].
+  factory InkMap.ofAll(Iterable<IconPiece> parts, double pen) =>
+      parts.map((part) => InkMap.of(part, pen)).reduce((a, b) => a | b);
+
+  static final Expando<InkMap> _made = Expando<InkMap>('InkMap');
+
+  final _Lines _across, _down;
+
+  /// How much ink there is, in square units.
+  late final double area = (_across.length + _down.length) / 2 * _Lines.apart;
+
+  // Which of the four there is ink on: neither, this, the other and both.
+  InkMap operator |(InkMap other) => _with(other, 0xE);
+  InkMap operator &(InkMap other) => _with(other, 0x8);
+  InkMap operator -(InkMap other) => _with(other, 0x2);
+
+  InkMap _with(InkMap other, int which) => InkMap._(
+    _across.combined(other._across, which),
+    _down.combined(other._down, which),
+  );
+
+  /// The same as the area of this & [other], at a fraction of the cost.
+  double sharedWith(InkMap other) =>
+      (_across.lengthSharedWith(other._across) +
+          _down.lengthSharedWith(other._down)) /
+      2 *
+      _Lines.apart;
+
+  /// How much of the edge of this is that of [other] too, from 0 to 1.
+  double edgeSharedWith(InkMap other) {
+    final of = _across.ends + _down.ends;
+    return of == 0
+        ? 0
+        : (_across.endsSharedWith(other._across) +
+                _down.endsSharedWith(other._down)) /
+            of;
+  }
+}
+
+/// The chords that make up the outlines of some shapes, as four numbers each.
+final class _Chords {
+  Float64List xy = Float64List(256);
+  int length = 0;
+
+  void _add(double ax, double ay, double bx, double by) {
+    final i = length;
+    if (i == xy.length) xy = Float64List(2 * i)..setRange(0, i, xy);
+    xy[i] = ax;
+    xy[i + 1] = ay;
+    xy[i + 2] = bx;
+    xy[i + 3] = by;
+    length = i + 4;
+  }
+
+  /// Adds a shape with these [corners]. Whatever is filled is closed.
+  void addShape(Float64List corners) {
+    final n = corners.length;
+    for (var i = 2; i < n; i += 2) {
+      _add(corners[i - 2], corners[i - 1], corners[i], corners[i + 1]);
+    }
+    _add(corners[n - 2], corners[n - 1], corners[0], corners[1]);
+  }
+
+  /// Adds what a line through [joints] covers that reaches [half] of its width to
+  /// either side: a heap of strips, with a disc on every corner and round end.
+  void addLine(
+    Float64List joints,
+    double half, {
+    required bool isClosed,
+    required StrokeCap cap,
+  }) {
+    final last = joints.length - 2;
+    if (cap == StrokeCap.round && !isClosed) {
+      _addDisc(joints[0], joints[1], half);
+      _addDisc(joints[last], joints[last + 1], half);
+    }
+    final reach = cap == StrokeCap.square && !isClosed ? 1.0 : 0.0;
+    var ux = 0.0, uy = 0.0;
+    for (var i = 0; i < last; i += 2) {
+      var ax = joints[i], ay = joints[i + 1];
+      var bx = joints[i + 2], by = joints[i + 3];
+      final d = math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+      if (d == 0) continue;
+      final vx = (bx - ax) / d * half, vy = (by - ay) / d * half;
+      // Less of a turn than this leaves no gap worth speaking of.
+      if (ux * vx + uy * vy < 0.9 * half * half && (i > 0 || isClosed)) {
+        _addDisc(ax, ay, half);
+      }
+      ux = vx;
+      uy = vy;
+      if (i == 0) {
+        ax -= reach * vx;
+        ay -= reach * vy;
+      }
+      if (i + 2 == last) {
+        bx += reach * vx;
+        by += reach * vy;
+      }
+      _add(ax - vy, ay + vx, ax + vy, ay - vx);
+      _add(ax + vy, ay - vx, bx + vy, by - vx);
+      _add(bx + vy, by - vx, bx - vy, by + vx);
+      _add(bx - vy, by + vx, ax - vy, ay + vx);
+    }
+  }
+
+  /// An octagon as large as the disc would be.
+  void _addDisc(double x, double y, double radius) {
+    final r = 1.053 * radius, c = r * 0.38268343, s = r * 0.92387953;
+    _add(x + s, y - c, x + s, y + c);
+    _add(x + s, y + c, x + c, y + s);
+    _add(x + c, y + s, x - c, y + s);
+    _add(x - c, y + s, x - s, y + c);
+    _add(x - s, y + c, x - s, y - c);
+    _add(x - s, y - c, x - c, y - s);
+    _add(x - c, y - s, x + c, y - s);
+    _add(x + c, y - s, x + s, y - c);
+  }
+}
+
+/// What a drawing has on it of a bundle of parallel lines.
+final class _Lines {
+  _Lines._(this._at, this._first);
+
+  /// What the shapes made up of [chords] have in them of the lines that run [along]
+  /// x, which is 0, or y.
+  factory _Lines.through(_Chords chords, int along, {required bool evenOdd}) {
+    final xy = chords.xy, n = chords.length, across = 1 - along;
+    final first = Int32List(count + 1);
+    for (var i = 0; i < n; i += 4) {
+      final a = xy[i + across], b = xy[i + 2 + across];
+      final end = _after(math.max(a, b));
+      for (var k = _after(math.min(a, b)); k < end; k++) {
+        first[k + 1]++;
+      }
+    }
+    for (var k = 0; k < count; k++) {
+      first[k + 1] += first[k];
+    }
+
+    // Where each line is crossed, in order, and which way.
+    final at = Float64List(first[count]), turn = Int8List(first[count]);
+    final next = Int32List(count)..setRange(0, count, first);
+    for (var i = 0; i < n; i += 4) {
+      final x = xy[i + along], dx = xy[i + 2 + along] - x;
+      // As they are, or two chords could disagree over a line where they meet.
+      final a = xy[i + across], b = xy[i + 2 + across];
+      final end = _after(math.max(a, b));
+      for (var k = _after(math.min(a, b)); k < end; k++) {
+        final here = x + dx * ((k + 0.5) * apart - a) / (b - a);
+        // In order as they come, for there are never many.
+        var j = next[k]++;
+        for (; j > first[k] && at[j - 1] > here; j--) {
+          at[j] = at[j - 1];
+          turn[j] = turn[j - 1];
+        }
+        at[j] = here;
+        turn[j] = b > a ? 1 : -1;
+      }
+    }
+
+    final ink = _Ink(first[count]);
+    for (var k = 0; k < count; k++) {
+      var winding = 0;
+      for (var j = first[k]; j < first[k + 1]; j++) {
+        final before = evenOdd ? winding.isOdd : winding != 0;
+        winding += turn[j];
+        if ((evenOdd ? winding.isOdd : winding != 0) != before) ink.add(at[j]);
+      }
+      ink.finish(k);
+    }
+    return ink.lines;
+  }
+
+  static const int count = 48;
+  static const double apart = 24 / count;
+
+  /// The first of the lines that is not before [at].
+  static int _after(double at) {
+    final line = (at / apart - 0.5).ceil();
+    return line < 0
+        ? 0
+        : line > count
+        ? count
+        : line;
+  }
+
+  /// Where on each line ink begins and ends, by turns.
+  final Float64List _at;
+
+  /// Where among those the ones of each line begin.
+  final Int32List _first;
+
+  /// How often ink begins or ends.
+  int get ends => _at.length;
+
+  /// How much ink there is on all of the lines.
+  double get length {
+    var sum = 0.0;
+    for (var i = 0; i < _at.length; i += 2) {
+      sum += _at[i + 1] - _at[i];
+    }
+    return sum;
+  }
+
+  /// The ink that is on neither of the two, on this, on the [other] or on both, as
+  /// the bits of [which] have it.
+  _Lines combined(_Lines other, int which) {
+    final a = _at, b = other._at;
+    final ink = _Ink(a.length + b.length);
+    for (var k = 0; k < count; k++) {
+      final a0 = _first[k], a1 = _first[k + 1];
+      final b0 = other._first[k], b1 = other._first[k + 1];
+      var i = a0, j = b0, isOn = 0;
+      while (i < a1 || j < b1) {
+        final at = j >= b1 || i < a1 && a[i] <= b[j] ? a[i++] : b[j++];
+        final now = which >> ((i - a0) & 1 | ((j - b0) & 1) << 1) & 1;
+        if (now == isOn) continue;
+        isOn = now;
+        ink.add(at);
+      }
+      ink.finish(k);
+    }
+    return ink.lines;
+  }
+
+  /// How much ink there is on both.
+  double lengthSharedWith(_Lines other) {
+    final a = _at, b = other._at;
+    var sum = 0.0;
+    for (var k = 0; k < count; k++) {
+      final a1 = _first[k + 1], b1 = other._first[k + 1];
+      var i = _first[k], j = other._first[k];
+      while (i < a1 && j < b1) {
+        final from = math.max(a[i], b[j]), to = math.min(a[i + 1], b[j + 1]);
+        if (to > from) sum += to - from;
+        a[i + 1] < b[j + 1] ? i += 2 : j += 2;
+      }
+    }
+    return sum;
+  }
+
+  /// How far apart two edges may be and still pass for one.
+  static const double _near = 0.4;
+
+  /// How many of the [ends] the [other] has as well.
+  int endsSharedWith(_Lines other) {
+    final a = _at, b = other._at;
+    var on = 0;
+    for (var k = 0; k < count; k++) {
+      final a1 = _first[k + 1], b1 = other._first[k + 1];
+      var j = other._first[k];
+      for (var i = _first[k]; i < a1; i++) {
+        while (j < b1 && b[j] < a[i] - _near) {
+          j++;
+        }
+        if (j < b1 && b[j] <= a[i] + _near) on++;
+      }
+    }
+    return on;
+  }
+}
+
+/// Collects where ink begins and ends, line by line.
+final class _Ink {
+  _Ink(int most) : _at = Float64List(most);
+
+  final Float64List _at;
+  final Int32List _first = Int32List(_Lines.count + 1);
+  int _n = 0, _start = 0;
+
+  /// Where two shapes meet there is nothing between them, and no edge either.
+  static const double _nothing = 0.05;
+
+  void add(double at) =>
+      _n > _start && at - _at[_n - 1] < _nothing ? _n-- : _at[_n++] = at;
+
+  void finish(int line) => _first[line + 1] = _start = _n;
+
+  _Lines get lines => _Lines._(Float64List.sublistView(_at, 0, _n), _first);
+}

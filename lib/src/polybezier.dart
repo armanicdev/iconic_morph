@@ -394,9 +394,13 @@ final class Polybezier {
 
   /// The joints of as many chords as it takes to stray from the curve by no more
   /// than [give].
-  Float64List flattened(double give) {
+  Float64List flattened(double give) => flatten(xy, straight, give);
+
+  /// The same of a contour of which there is no more than its [xy], and which of
+  /// its segments are [straight].
+  static Float64List flatten(Float64List xy, Uint8List straight, double give) {
     final out = <double>[xy[0], xy[1]];
-    for (var k = 0; k < segments; k++) {
+    for (var k = 0; k < straight.length; k++) {
       final i = 6 * k;
       if (straight[k] == 1) {
         out.addAll(<double>[xy[i + 6], xy[i + 7]]);

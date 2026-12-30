@@ -567,6 +567,196 @@ void main() {
     });
   });
 
+  group('what is the same but for a detail', () {
+    IconGeometry solid(String d, {String rule = 'evenodd'}) =>
+        IconGeometry.parse(
+          '<svg viewBox="0 0 24 24"><path fill="red" fill-rule="$rule" '
+          'd="$d"/></svg>',
+        );
+    IconGeometry lines(String d) => IconGeometry.parse(
+      '<svg viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2" '
+      'stroke-linecap="round" stroke-linejoin="round"><path d="$d"/></svg>',
+    );
+    const linear = ShapeMorphSpec(curve: Curves.linear);
+    ShapeMorphPainter shape(
+      IconGeometry a,
+      IconGeometry b,
+      double t, {
+      Color color = black,
+    }) => ShapeMorphPainter(
+      geometry: ShapeMorphGeometry.build(a, b, linear),
+      spec: linear,
+      animation: AlwaysStoppedAnimation<double>(t),
+      color: color,
+    );
+
+    /// Watches [a] become [b], and that back again. What both have stays all the
+    /// while, and there is nothing where neither has anything.
+    Future<void> watch(
+      WidgetTester tester,
+      IconGeometry a,
+      IconGeometry b, {
+      Color color = black,
+    }) async {
+      for (final (from, to) in [(a, b), (b, a)]) {
+        final first = await inkOf(tester, still(from, color: color));
+        final last = await inkOf(tester, still(to, color: color));
+        for (var i = 1; i < 20; i++) {
+          final now = await inkOf(
+            tester,
+            shape(from, to, i / 20, color: color),
+          );
+          var missing = 0.0, stray = 0.0;
+          for (var y = 0; y < 96; y++) {
+            for (var x = 0; x < 96; x++) {
+              final p = first.at(x, y), q = last.at(x, y), r = now.at(x, y);
+              missing += math.max(0, math.min(p, q) - r);
+              stray += math.max(0, r - math.max(p, q));
+            }
+          }
+          final all = math.max(first.amount, last.amount);
+          expect(missing / all, lessThan(0.01), reason: 'missing at $i');
+          expect(stray / all, lessThan(0.01), reason: 'stray at $i');
+        }
+      }
+    }
+
+    final locked = solid(
+      'M5 10h2v-3a5 5 0 0 1 10 0v3h2v11h-14zM9 10h6v-3a3 3 0 0 0-6 0z',
+    );
+    final open = solid(
+      'M5 10h2v-3a5 5 0 0 1 10 0h-2a3 3 0 0 0-6 0v3h10v11h-14z',
+    );
+
+    testWidgets('a padlock opens, and nothing else about it changes', (
+      tester,
+    ) async {
+      await watch(tester, locked, open);
+      // The bit of the shackle that goes does so evenly.
+      for (final t in const [0.25, 0.5, 0.75]) {
+        final ink = await inkOf(tester, shape(locked, open, t));
+        expect(ink.at(16 * 4, 34), closeTo(1 - t, 0.02));
+      }
+    });
+
+    testWidgets('and does in translucent ink, too', (tester) async {
+      await watch(tester, locked, open, color: const Color(0x80000000));
+    });
+
+    testWidgets('a slash cuts through a solid', (tester) async {
+      final sheet = solid('M4 4h16v16h-16z');
+      // With the bar as a part of its own, and as one with what is left of it.
+      final cut = solid('M4 4h5v16h-5zM15 4h5v16h-5zM11 1h2v22h-2z');
+      final joined = solid('M4 4h7v-3h2v22h-2v-3h-7zM15 4h5v16h-5z');
+      await watch(tester, sheet, cut);
+      await watch(tester, sheet, joined);
+    });
+
+    testWidgets('an outline drawn as a solid is cut the same way', (
+      tester,
+    ) async {
+      final frame = solid('M3 3h18v18h-18zM5 5h14v14h-14z');
+      // Two halves of a frame, each an angle, and no ring any more.
+      final cut = solid(
+        'M3 3h15v2h-13v13h-2zM21 6v15h-15v-2h13v-13z'
+        'M7 18l11-11l-1-1l-11 11z',
+      );
+      await watch(tester, frame, cut);
+    });
+
+    testWidgets('a mark takes the place of another beside it', (tester) async {
+      final plus = solid('M2 2h12v12h-12zM18 14h2v3h3v2h-3v3h-2v-3h-3v-2h3z');
+      final minus = solid('M2 2h12v12h-12zM15 17h8v2h-8z');
+      final g = ShapeMorphGeometry.build(plus, minus, linear);
+      expect(g.still, hasLength(1));
+      expect(g.pairs, hasLength(1));
+    });
+
+    testWidgets('but a knob slides to where it goes', (tester) async {
+      IconGeometry toggle(int x) => solid(
+        'M7 6h10a6 6 0 0 1 0 12h-10a6 6 0 0 1 0-12z'
+        'M$x 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z',
+      );
+      final ink = await inkOf(tester, shape(toggle(7), toggle(17), 0.5));
+      expect(ink.at(48, 48), 0);
+      expect(ink.at(7 * 4, 48), 1);
+      expect(ink.at(17 * 4, 48), 1);
+    });
+
+    testWidgets('and an arrow turns round', (tester) async {
+      final right = solid('M3 11h12v-5l6 6l-6 6v-5h-12z');
+      final left = solid('M21 11h-12v-5l-6 6l6 6v-5h12z');
+      final ink = await inkOf(tester, shape(right, left, 0.5));
+      expect(ink.at(62, 30), 0, reason: 'its head has set off');
+      expect(ink.at(12 * 4, 48), 1);
+    });
+
+    testWidgets('a line may be drawn smaller where it is interrupted', (
+      tester,
+    ) async {
+      final whole = lines(
+        'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-14a2 2 0 0 '
+        '1-2-2v-14a2 2 0 0 1 2-2z',
+      );
+      final cut = lines(
+        'M8 4h10a2 2 0 0 1 2 2v10M19.4 19.4a2 2 0 0 1-1.4.6h-12a2 2 0 0 '
+        '1-2-2v-12c0-.55.22-1.05.59-1.41M3 3l18 18',
+      );
+      for (final (a, b) in [(whole, cut), (cut, whole)]) {
+        final g = ShapeMorphGeometry.build(a, b, linear);
+        expect(g.gaps.single.parts, hasLength(2));
+        expect(g.gaps.single.opens, a == whole);
+        expect(g.pairs, isEmpty);
+      }
+    });
+
+    testWidgets('or have become a stretch of another', (tester) async {
+      // A flag and its pole. What is left of the pole goes on along the hem.
+      final flag = lines('M5 21v-18h14v12h-14');
+      final cut = lines('M5 21v-14M10 3h9v9M12 15h-7M3 3l18 18');
+      final joined = lines('M5 21v-6h7M5 11v-4M10 3h9v9M3 3l18 18');
+      for (final to in [cut, joined]) {
+        final first = await inkOf(tester, still(flag));
+        final last = await inkOf(tester, still(to));
+        for (final (a, b) in [(flag, to), (to, flag)]) {
+          for (var i = 1; i < 20; i++) {
+            final ink = await inkOf(tester, shape(a, b, i / 20));
+            for (final (x, y) in const [
+              (5, 18),
+              (5, 9),
+              (14, 3),
+              (19, 9),
+              (8, 15),
+            ]) {
+              expect(first.at(4 * x, 4 * y), 1);
+              expect(last.at(4 * x, 4 * y), 1);
+              expect(
+                ink.at(4 * x, 4 * y),
+                greaterThan(0.99),
+                reason: '$x $y $i',
+              );
+            }
+          }
+        }
+      }
+    });
+
+    testWidgets('a ring put together from arcs shows no joints', (
+      tester,
+    ) async {
+      // As some sets have it: four strips in one path, side by side.
+      final ring = solid(
+        'M12 3a9 9 0 0 1 9 9h-2a7 7 0 0 0-7-7zM21 12a9 9 0 0 1-9 9v-2a7 7 0 0 '
+        '0 7-7zM12 21a9 9 0 0 1-9-9h2a7 7 0 0 0 7 7zM3 12a9 9 0 0 1 9-9v2a7 7 '
+        '0 0 0-7 7z',
+        rule: 'nonzero',
+      );
+      final disc = solid('M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM11 7v10h2v-10z');
+      expect(ring.pieces.length, greaterThan(1));
+      await watch(tester, ring, disc);
+    });
+  });
+
   testWidgets('icons that differ in nothing but the pen still change', (
     tester,
   ) async {

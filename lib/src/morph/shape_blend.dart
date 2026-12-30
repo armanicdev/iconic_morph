@@ -175,6 +175,9 @@ final class LineBlend {
     return out;
   }
 
+  /// The joints of chords along the contour as it is half way.
+  Float64List get halfWay => Polybezier.flatten(_at(0.5), _straight, 0.05);
+
   static Rect _boxOf(Float64List xy) {
     var left = xy[0], top = xy[1], right = left, bottom = top;
     for (var i = 2; i < xy.length; i += 2) {
@@ -350,19 +353,18 @@ typedef _Span = ({double from, double to, double stray, Polybezier part});
 final class LineGaps {
   LineGaps._(this._whole, this._kept);
 
-  /// What of [whole] is left in [parts], or null unless every one of them lies
-  /// along it, within [tolerance].
-  static LineGaps? find(
+  /// What of [whole] is left in those of [parts] that lie along it, within
+  /// [tolerance], and which of them these are. Null if there are none, or if two of
+  /// them lie on top of each other.
+  static (LineGaps, Set<Polybezier>)? find(
     Polybezier whole,
-    List<Polybezier> parts,
+    Iterable<Polybezier> parts,
     double tolerance,
   ) {
-    final kept = <_Span>[];
-    for (final part in parts) {
-      final span = _spanOf(whole, part, tolerance);
-      if (span == null) return null;
-      kept.add(span);
-    }
+    final kept = <_Span>[
+      for (final part in parts)
+        if (_spanOf(whole, part, tolerance) case final span?) span,
+    ];
     if (kept.isEmpty) return null;
     kept.sort((a, b) => a.from.compareTo(b.from));
     for (var i = 1; i < kept.length; i++) {
@@ -372,7 +374,22 @@ final class LineGaps {
     if (kept.last.to > total && kept.last.to - total > kept.first.from) {
       return null;
     }
-    return LineGaps._(whole, kept);
+    final remains = <Polybezier>{for (final span in kept) span.part};
+    return (LineGaps._(whole, kept), remains);
+  }
+
+  /// Whether [part] could be a stretch of [whole], going by its length and by the
+  /// room it takes.
+  static bool isInReach(Polybezier whole, Polybezier part, double tolerance) {
+    // A dot lies along anything it touches, and that means nothing.
+    if (part.isClosed || part.length < 1 || part.length > whole.length - 0.5) {
+      return false;
+    }
+    final box = whole.bounds.inflate(tolerance), inner = part.bounds;
+    return inner.left >= box.left &&
+        inner.right <= box.right &&
+        inner.top >= box.top &&
+        inner.bottom <= box.bottom;
   }
 
   final Polybezier _whole;
@@ -458,32 +475,36 @@ final class LineGaps {
   /// Where along [whole] the line [part] lies, or null if it strays from it by
   /// more than [tolerance].
   static _Span? _spanOf(Polybezier whole, Polybezier part, double tolerance) {
+    if (!isInReach(whole, part, tolerance)) return null;
     final total = whole.length;
-    // A dot lies along anything it touches, and that means nothing.
-    if (part.isClosed || part.length < 1 || part.length > total - 0.5) {
-      return null;
-    }
-    final box = whole.bounds.inflate(tolerance), inner = part.bounds;
-    if (inner.left < box.left ||
-        inner.right > box.right ||
-        inner.top < box.top ||
-        inner.bottom > box.bottom) {
-      return null;
-    }
     const dense = 192;
     final track = _tracks[whole] ??= whole.roughSample(dense + 1);
+    // Either way round, on a line that comes back to where it starts.
+    double wrapped(double step) =>
+        !whole.isClosed || step.abs() <= total / 2
+            ? step
+            : step - total * step.sign;
+
+    // Where on the line the point [p] is: anywhere, or no further than [reach] from
+    // the place [last].
     var stray = 0.0;
-    double? locate(Offset p) {
+    double? locate(Offset p, [double? last, double reach = 0]) {
       var best = double.infinity;
       var at = 0.0;
       for (var i = 0; i < dense; i++) {
+        if (last != null && wrapped(i / dense * total - last).abs() > reach) {
+          continue;
+        }
         final ax = track[2 * i], ay = track[2 * i + 1];
         final dx = track[2 * i + 2] - ax, dy = track[2 * i + 3] - ay;
         final l2 = dx * dx + dy * dy;
+        final u = l2 > 0 ? ((p.dx - ax) * dx + (p.dy - ay) * dy) / l2 : 0.0;
         final t =
-            l2 <= 0
+            u < 0
                 ? 0.0
-                : (((p.dx - ax) * dx + (p.dy - ay) * dy) / l2).clamp(0.0, 1.0);
+                : u > 1
+                ? 1.0
+                : u;
         final ex = p.dx - ax - dx * t, ey = p.dy - ay - dy * t;
         final d = ex * ex + ey * ey;
         if (d < best) {
@@ -491,8 +512,9 @@ final class LineGaps {
           at = (i + t) / dense * total;
         }
       }
+      if (best > tolerance * tolerance) return null;
       stray = math.max(stray, best);
-      return best <= tolerance * tolerance ? at : null;
+      return at;
     }
 
     // That is near enough to follow the part along the line. Its ends have to be
@@ -506,40 +528,46 @@ final class LineGaps {
     }
 
     const probes = 12;
-    final pace = part.length / probes;
-    double? first, previous;
-    var travelled = 0.0;
-    for (var i = 0; i <= probes; i++) {
-      final p = part.pointAt(part.length * i / probes);
-      var at = locate(p);
-      if (at == null) return null;
-      if (i == 0 || i == probes) at = settle(at, p);
-      if (previous != null) {
-        var step = at - previous;
-        if (whole.isClosed) {
-          if (step > total / 2) step -= total;
-          if (step < -total / 2) step += total;
-        }
-        // Where a line crosses itself, the nearest place on it may be on the
-        // other branch. Then there is no telling which one this is.
-        if ((step.abs() - pace).abs() > 0.8 * pace + 0.5) return null;
-        travelled += step;
+    final pace = part.length / probes, give = 0.8 * pace + 0.5;
+    // How far it runs along the line from the place [at], which its point [from] is
+    // at, to its beginning or to its end.
+    double? follow(double at, int from, int way) {
+      var run = 0.0;
+      for (var i = from + way; i >= 0 && i <= probes; i += way) {
+        final p = part.pointAt(part.length * i / probes);
+        var next = locate(p, at, pace + give);
+        if (next == null) return null;
+        if (i == 0 || i == probes) next = settle(next, p);
+        final step = wrapped(next - at);
+        if ((step.abs() - pace).abs() > give) return null;
+        run += step;
+        at = next;
       }
-      first ??= at;
-      previous = at;
+      return run;
     }
-    // Lying on the line is not enough; it has to run along it, once.
-    if ((travelled.abs() - part.length).abs() > 0.08 * part.length + 0.5) {
-      return null;
+
+    // Where the line crosses itself, or an end of it lies on the rest, a point is in
+    // two places at once. Not all of the part is, and from any other point there is
+    // no mistaking which way it goes.
+    for (final from in const <int>[6, 4, 8]) {
+      stray = 0;
+      final at = locate(part.pointAt(part.length * from / probes));
+      if (at == null) return null;
+      final back = follow(at, from, -1), on = follow(at, from, 1);
+      if (back == null || on == null) continue;
+      // Lying on the line is not enough; it has to run along it, once.
+      final travelled = on - back, slack = 0.08 * part.length + 2 * tolerance;
+      if ((travelled.abs() - part.length).abs() > slack) continue;
+      final first = at + math.min(back, on);
+      final start = whole.isClosed ? first % total : first;
+      return (
+        from: start,
+        to: start + travelled.abs(),
+        stray: math.sqrt(stray),
+        part: part,
+      );
     }
-    final from = travelled >= 0 ? first! : first! + travelled;
-    final start = whole.isClosed ? from % total : from;
-    return (
-      from: start,
-      to: start + travelled.abs(),
-      stray: math.sqrt(stray),
-      part: part,
-    );
+    return null;
   }
 
   static final Expando<Float64List> _tracks = Expando<Float64List>('LineGaps');

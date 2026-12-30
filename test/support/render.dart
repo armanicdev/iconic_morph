@@ -172,19 +172,23 @@ class Faded extends CustomPainter {
 }
 
 /// An icon standing still.
-CustomPainter still(IconGeometry geometry, {double? strokeWidth}) =>
-    _Still(geometry, strokeWidth);
+CustomPainter still(
+  IconGeometry geometry, {
+  double? strokeWidth,
+  Color color = black,
+}) => _Still(geometry, strokeWidth, color);
 
 class _Still extends CustomPainter {
-  _Still(this.geometry, this.strokeWidth);
+  _Still(this.geometry, this.strokeWidth, this.color);
 
   final IconGeometry geometry;
   final double? strokeWidth;
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.scale(size.shortestSide / geometry.viewBox);
-    geometry.paint(canvas, geometry.pen(black, strokeWidth));
+    geometry.paint(canvas, geometry.pen(color, strokeWidth));
   }
 
   @override

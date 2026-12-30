@@ -107,13 +107,15 @@ class IconContour {
 /// and each part is inked the way its SVG authored it. In an outline icon every
 /// line is its own piece, in document order.
 class IconPiece {
-  IconPiece._(this.contours, this._ink) : assert(contours.isNotEmpty);
+  IconPiece._(this.contours, this._ink, this._shape)
+    : assert(contours.isNotEmpty);
 
   /// The lines of this piece: one for a stroke, the outline and its holes for a
   /// filled figure.
   final List<IconContour> contours;
 
   final Ink _ink;
+  final Object? _shape;
 
   /// Whether the piece is a filled silhouette with no stroke of its own.
   bool get isFill => ink.fill && !ink.stroke;
@@ -240,9 +242,10 @@ IconContour contourAlong(Polybezier curve, {double sampleStep = 0.6}) {
   return IconContour._(curve, sampleStep);
 }
 
-/// A piece made of [contours], painted as [ink] says.
-IconPiece pieceOf(List<IconContour> contours, Ink ink) =>
-    IconPiece._(contours, ink);
+/// A piece made of [contours], painted as [ink] says. Those that are given the same
+/// [shape] were drawn as one.
+IconPiece pieceOf(List<IconContour> contours, Ink ink, {Object? shape}) =>
+    IconPiece._(contours, ink, shape);
 
 /// The workings of a contour.
 extension ContourInternals on IconContour {
@@ -260,6 +263,9 @@ extension ContourInternals on IconContour {
 extension PieceInternals on IconPiece {
   /// How the piece is painted.
   Ink get ink => _ink;
+
+  /// What it is a piece of: the same object for all of a shape's.
+  Object get shape => _shape ?? this;
 
   /// Paints the piece at [scale] times its size about [center], its line with
   /// it.

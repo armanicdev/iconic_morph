@@ -88,14 +88,19 @@ final class Ink {
       canvas.saveLayer(
         // However sharp its corners, they reach no further.
         pen.maskFilter == null ? path.getBounds().inflate(2 * width) : null,
-        _fading(color.a * a),
+        _fading(color.a * a)..blendMode = pen.blendMode,
       );
-      pen.color = color.withValues(alpha: 1);
+      final blendMode = pen.blendMode;
+      pen
+        ..color = color.withValues(alpha: 1)
+        ..blendMode = BlendMode.srcOver;
       _lay(canvas, path, pen, PaintingStyle.fill, 1, null, null, null);
       if (width >= _noWidth) {
         _lay(canvas, path, pen, PaintingStyle.stroke, 1, width, cap, join);
       }
-      pen.color = color;
+      pen
+        ..color = color
+        ..blendMode = blendMode;
       canvas.restore();
       return;
     }

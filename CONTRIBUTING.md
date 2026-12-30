@@ -24,9 +24,10 @@ What moves it:
 - **`morph/morph_geometry.dart`** plans the morph in which one line travels: which
   line, where to, and by what route. `morph/icon_morph.dart` paints it.
 - **`morph/shape_morph.dart`** plans and paints the morph in place: what holds
-  still, where a gap opens, what fills in, what becomes what. The matching and the
-  blending are in `morph/shape_blend.dart`, and what there is to know of a solid, its
-  holes and whatever it covers, in `morph/shape_figure.dart`.
+  still, where a gap opens, what fills in or fades, what becomes what. The matching
+  and the blending are in `morph/shape_blend.dart`. `morph/shape_ink.dart` tells how
+  much two parts have in common, and `morph/shape_figure.dart` takes a solid apart
+  into its edge and its holes.
 - **`playback.dart`** decides when anything starts, rests, turns round or stops,
   once, for every widget. The widgets only say what that looks like.
 

@@ -622,12 +622,19 @@ class IconGeometry {
     for (var i = 0; i < n; i++) {
       (groups[root(i)] ??= <IconContour>[]).add(contours[i]);
     }
-    return <IconPiece>[for (final g in groups.values) _pieceOf(g, ink)];
+    return <IconPiece>[
+      for (final g in groups.values) _pieceOf(g, ink, shape: contours),
+    ];
   }
 
-  static IconPiece _pieceOf(List<IconContour> contours, Ink ink) => pieceOf(
+  static IconPiece _pieceOf(
+    List<IconContour> contours,
+    Ink ink, {
+    Object? shape,
+  }) => pieceOf(
     contours,
     ink.stroke && contours.every((c) => c.isClosed) ? ink.forRing : ink,
+    shape: shape,
   );
 
   static double _area(IconContour c) => c.bounds.width * c.bounds.height;

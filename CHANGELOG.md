@@ -61,8 +61,8 @@ And below the widgets:
 - `ShapeMorphGeometry.still`, `exits` and `enters` hold pieces too, and
   `ShapeMorphPair` has no public constructor. `gaps` is new, and a painter of your
   own has to draw it: an outline that is only interrupted in the other icon is there
-  now, and not among the pairs. A solid that is drawn over several lines is in a pair
-  with each of them.
+  now, and not among the pairs. A part may be in several of those, as a solid is with
+  each line it takes the place of.
 - `Projector3D.matrixFor` and `projectInto` are gone, and with them the bundled
   `Matrix4` and `Vector3`. `project` and `projectPolyline` are still there.
 - `samples` and `sampleStep` only decide which points your own code sees. Nothing
@@ -88,12 +88,11 @@ And below the widgets:
   an artboard left behind the icon does not cover it.
 - **Solid icons take part in everything.** They are drawn on as an outline that
   floods, turn in 3D without vanishing edge-on, and morph into outlines and back.
-- **Outlines that fill in.** When one icon is the solid form of the other, a shape
-  morph leaves the lines where they are, and the solid comes up around them. What is
-  a line in both stays put, too, even if one file has it as a thin shape.
-- **Gaps that open.** When one icon is the other with an interruption in it, as a
-  crossed-out bell is, a shape morph leaves the outline where it is and opens the
-  gap (`ShapeMorphGap`).
+- **What two icons share stays where it is** in a shape morph, however their files
+  put it. An outline fills in where it is when the other icon is its solid form. A
+  line that is interrupted to let a slash through opens a gap (`ShapeMorphGap`). And
+  where a solid is cut or opened, like a bell that is muted or a padlock, only the
+  difference fades. What is left bends, slides, leaves or arrives.
 - SVG markup wherever an icon is asked for, and `IconicMorph.svg`, which the README
   had been promising.
 - `onEnd` on `IconicAnimatedIcon`, `IconicMorph`, `IconicShapeMorph` and
@@ -191,7 +190,7 @@ on a 2.1 GHz Xeon. The effects left out cost about what they did.
 
 The raster thread gains as well: 144 morphs on one screen take a software renderer
 4.8 ms a frame, where they took 16.0. Working out a morph takes longer than it did,
-some 80 µs instead of 25, for the sake of a better one. It happens once for a pair of
+some 150 µs instead of 25, for the sake of a better one. It happens once for a pair of
 icons, though, and no longer for every widget that shows them.
 
 ## 1.10.0
