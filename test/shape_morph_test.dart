@@ -664,6 +664,19 @@ void main() {
       await watch(tester, frame, cut);
     });
 
+    testWidgets('two frames become the one around both', (tester) async {
+      // They share no more than their outer edges, but there is nothing between
+      // two rings and one either.
+      final pause = solid(
+        'M5 4h5v16h-5zM6.5 5.5v13h2v-13zM14 4h5v16h-5zM15.5 5.5v13h2v-13z',
+      );
+      final stop = solid('M5 4h14v16h-14zM6.5 5.5v13h11v-13z');
+      final g = ShapeMorphGeometry.build(pause, stop, linear);
+      expect(g.pairs, hasLength(2));
+      expect(g.pairs.map((pair) => pair.target).toSet(), stop.pieces.toSet());
+      await watch(tester, pause, stop);
+    });
+
     testWidgets('a mark takes the place of another beside it', (tester) async {
       final plus = solid('M2 2h12v12h-12zM18 14h2v3h3v2h-3v3h-2v-3h-3v-2h3z');
       final minus = solid('M2 2h12v12h-12zM15 17h8v2h-8z');
