@@ -36,8 +36,9 @@ class IconicAnimatedIcon extends StatefulWidget {
   /// The icon: the path of an SVG asset, or SVG markup itself.
   final String asset;
 
-  /// What to play. Handing over a different effect plays the new one; one that
-  /// is equal to the last changes nothing.
+  /// What to play. Handing over a different effect plays the new one, unless
+  /// [autoplay] is off and nothing is playing; one that is equal to the last
+  /// changes nothing.
   final IconEffect effect;
 
   /// Width and height, in logical pixels, or null for the size the surrounding

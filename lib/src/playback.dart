@@ -36,7 +36,7 @@ mixin IconRequests<W extends StatefulWidget> on State<W> {
       }
       if (ready.length == icons.length) return ready;
     } on FormatException catch (error, stack) {
-      reportIcons(icons, error, stack);
+      reportBrokenIcons(icons, error, stack);
       whenBroken?.call();
       return null;
     }
@@ -48,7 +48,7 @@ mixin IconRequests<W extends StatefulWidget> on State<W> {
       },
       onError: (Object error, StackTrace stack) {
         if (!mounted || ticket != _ticket) return;
-        reportIcons(icons, error, stack);
+        reportBrokenIcons(icons, error, stack);
         whenBroken?.call();
       },
     );
@@ -57,25 +57,6 @@ mixin IconRequests<W extends StatefulWidget> on State<W> {
 
   /// Forgets what was asked for, if it is still on its way.
   void dropRequest() => _ticket++;
-
-  /// Says what went wrong with [icons], the way Flutter says it of an image.
-  static void reportIcons(List<String> icons, Object error, StackTrace stack) {
-    String name(String icon) {
-      final line = icon.trim().replaceAll(RegExp(r'\s+'), ' ');
-      return line.length > 80 ? '${line.substring(0, 80)}…' : line;
-    }
-
-    FlutterError.reportError(
-      FlutterErrorDetails(
-        exception: error,
-        stack: stack,
-        library: 'iconic_morph',
-        context: ErrorDescription(
-          'while showing ${icons.map((i) => '"${name(i)}"').join(' and ')}',
-        ),
-      ),
-    );
-  }
 
   /// Asks for the icons again; see [reassemble].
   void reloadIcons();

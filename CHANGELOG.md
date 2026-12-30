@@ -13,10 +13,12 @@ visibly differently from Chromium, and this release 0.6%.
 Most code compiles and runs as it is. What to look at:
 
 - **Icons keep their own weight.** Each is drawn at the stroke width its SVG names,
-  with its caps and joins, where all of them used to be 2 units wide with round
-  ends. `strokeWidth: 2` brings that back.
-- **Silhouettes are filled.** A shape with no `fill` attribute is a solid one, as
-  SVG has it. It used to be drawn as an outline.
+  or at 1 where it names a stroke but no width, as SVG has it, and with its own caps
+  and joins. All of them used to be 2 units wide with round ends. `strokeWidth: 2`
+  brings that width back.
+- **Silhouettes are filled**, at rest and in motion. An SVG that names neither a
+  `fill` nor a `stroke` is a solid one, unless none of its lines encloses anything.
+  It used to be drawn as an outline, and a solid icon turned into one as it moved.
 - **Size and colour come from the `IconTheme` too**, so an icon in an
   `IconButton`, a tab or a navigation bar looks as an `Icon` there would. The
   colour of the text still counts wherever that is set closer by. `size` and
@@ -32,6 +34,15 @@ Most code compiles and runs as it is. What to look at:
 - **Under reduced motion, `onSettled` comes when the morph would have ended**, not
   at once. A flow that waits for it keeps its pace, and one that answers with the
   next icon does not flash through them.
+- **Bake again.** A manifest from an earlier release still loads, but it holds bare
+  paths, so its icons look as they did until `dart run iconic_morph:bake` has written
+  it anew. A `resolver` supplies no more than that either. If what you have is SVGs,
+  the new `IconGeometry.bundle` does.
+- **Letting go of `scrub`**, by setting it back to null, carries a morph on to its
+  end, or with `autoplay: false` back to its start. It used to drop back to the first
+  icon.
+- **An action asked for during a morph** is played once the hero rests. It used to be
+  ignored.
 - **Flutter 3.29 or newer.** The last release asked for Dart 3.10 and so, in
   effect, for Flutter 3.38.
 
@@ -40,18 +51,25 @@ And below the widgets:
 - `IconGeometry.pieces` are what moves: each line of an outline, and each figure of
   a solid icon together with its holes. `heroTargetIndex`, `sourceIndex` and
   `accentIndices` count those.
+- The pen an effect of yours is handed fills a solid icon, where it always stroked.
+  One that draws `contours` one by one fills in the holes. Draw the pieces instead,
+  with `piece.paint(canvas, paint)`.
 - `MorphGeometry` has no `master`, `cum`, `samples` or public constructor any more.
   Ask `pointAt`, `tangentAt` and `lTot` instead. `srcRest` and `flips` hold pieces.
 - `ShapeMorphGeometry.still`, `exits` and `enters` hold pieces too, and
-  `ShapeMorphPair` has no public constructor.
+  `ShapeMorphPair` has no public constructor. `gaps` is new, and a painter of your
+  own has to draw it: an outline that is only interrupted in the other icon is there
+  now, and not among the pairs.
 - `Projector3D.matrixFor` and `projectInto` are gone, and with them the bundled
   `Matrix4` and `Vector3`. `project` and `projectPolyline` are still there.
 - `samples` and `sampleStep` only decide which points your own code sees. Nothing
   the package draws depends on them.
 - An effect that *implements* `IconEffect`, rather than extending it, needs a
-  `stillFrom`.
-
-Manifests baked by an earlier release still load, though a new bake carries more.
+  `double get stillFrom => 1;`. One that extends an effect of the package adds its
+  own settings to `props`, or a change of them goes unnoticed.
+- `IconImage.asset` and `IconImage.svg` take a `String`, no longer a `String?`.
+- A `timeScale` of 0 and an `IconStep` that leaves 0..1 fail an assertion.
+- `useManifest` no longer goes through `resolver`, so one cannot wrap the other.
 
 ### Added
 
@@ -70,13 +88,15 @@ Manifests baked by an earlier release still load, though a new bake carries more
   had been promising.
 - `onEnd` on `IconicAnimatedIcon`, `IconicMorph`, `IconicShapeMorph` and
   `IconicBlurSwap`; `reverse` and `scrub` on `IconicShapeMorph`.
-- `IconGeometry.precache`, for icons that must be there on the first frame.
+- `IconGeometry.precache`, for icons that must be there on the first frame, and
+  `IconGeometry.bundle`, for SVGs that live somewhere other than the app's assets.
 - For effects of your own: `IconPiece`, `IconGeometry.paint` and `pen`,
   `IconContour.pointAt`, `tangentAt`, `bounds` and `appendRange`,
   `IconEffectEquality`, and `IconEffect.stillFrom` for a loop that acts and then
   waits.
-- `IconMorphPlan.flightContained`, on by default, keeps a flight inside the icon's
-  box and out of knots. `IconTrace.glow` is the colour of the light.
+- A flight keeps inside the icon's box and out of knots. One whose numbers you set
+  yourself is flown as you say, unless you turn `IconMorphPlan.flightContained` on.
+- `IconTrace.glow`, the colour of the light.
 - The widget inspector shows which icon each widget has and what it does with it.
 - `iconic_morph:bake` reads every path as it goes, names the icons it cannot read,
   and then writes nothing, rather than a manifest with some of them missing.
@@ -94,7 +114,7 @@ Manifests baked by an earlier release still load, though a new bake carries more
   little when there is no brighter colour for it to turn.
 - `IconLineShrink` shortens a line along its own slant, and without thinning it.
 - Changing an `IconicMorphHero` again during a morph turns it round, or carries on
-  from the nearer end. It used to jump.
+  from the nearer end. It used to finish the one before it set off on the next.
 - A loop sets off from the pose the icon rests in, and is brought back to it before
   the icon does anything else. Stopping an effect or a morph does the same. They
   all used to snap.
@@ -125,7 +145,8 @@ Manifests baked by an earlier release still load, though a new bake carries more
 - Overlapping steps of an `IconSequence` did not cross-fade.
 - Icons were cut off at the edges of their box, and sat to one side in a box that
   was not square.
-- Many widgets asking for one icon at once each parsed it.
+- Many widgets asking for one icon at once each parsed it, and markup was parsed
+  anew by every one that showed it.
 - Hot reload kept showing the old version of an edited SVG.
 - An idle `IconBlink` kept the screen drawing at full rate between blinks. It now
   asks for no frames at all until the next one.

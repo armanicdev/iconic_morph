@@ -13,9 +13,10 @@ import 'ink.dart';
 
 /// The stroke width most icon sets are drawn at: 2 on a 24-unit box.
 ///
-/// Icons are stroked at the width their own SVG names. This is what stands in
-/// when it names none, and a handy value to pass when you want every icon at
-/// the same weight.
+/// Icons are stroked at the width their own SVG names, which where it speaks of a
+/// stroke but not of its width is 1, as in any browser. This is what stands in
+/// for an SVG that says nothing at all, and a handy value to pass when you want
+/// every icon at the same weight.
 const double kIconStrokeWidth = 2;
 
 /// An icon animation: given an [IconGeometry] and a progress, it paints one
@@ -29,9 +30,11 @@ const double kIconStrokeWidth = 2;
 ///    effect composes inside an [IconSequence], which hands each step its own
 ///    stretch of the clock.
 ///  * **Draw in viewBox space.** The canvas is already scaled, and the pen
-///    already has the icon's colour, weight, caps and joins. Draw with it, or
-///    let [IconGeometry.paint] and [IconPiece.paint] do so, and leave it as you
-///    found it.
+///    already has the icon's colour, weight, caps and joins, and fills where the
+///    icon is solid. Draw with it, and leave it as you found it.
+///  * **Draw pieces, not contours**, with [IconPiece.paint] or
+///    [IconGeometry.paint]. A hole in a solid icon is a contour too, and filled
+///    by itself it is no hole.
 ///  * **Give settings value equality**, most simply with [IconEffectEquality].
 ///    A widget restarts its animation when it is handed a different effect, and
 ///    without equality every rebuild of the parent hands it one.
@@ -53,8 +56,9 @@ abstract class IconEffect {
   /// which rests complete, and 0 for a spin, which rests facing forward.
   ///
   /// It is where the icon waits to be played, where it returns when it is
-  /// stopped, and where a loop sets off from and stays under reduced motion. A
-  /// play that has run its course ends at 1, whatever this is.
+  /// stopped, where a loop that runs forward and back sets off from, and where
+  /// any loop stays under reduced motion. A play that has run its course ends at
+  /// 1, whatever this is.
   double get restValue => 0;
 
   /// The progress from which a cycle holds still until the next one begins, or

@@ -1203,6 +1203,49 @@ void main() {
       expect(settled, 1);
     });
 
+    testWidgets(
+      'an icon that cannot be had leaves it where it is, and says so',
+      (tester) async {
+        Gate().open('slow broken');
+        await tester.pumpWidget(hero(Icons.menu));
+        await tester.pump();
+        settled = 0;
+        for (final broken in ['slow broken', '<svg><path d="M1 1Lx"/></svg>']) {
+          settled = 0;
+          await tester.pumpWidget(hero(broken));
+          await tester.pump();
+          await tester.pump();
+          expect(tester.takeException(), isNotNull);
+          await tester.pump();
+          expect(settled, 1);
+          final ink = await inkOf(tester, painter(tester));
+          final menu = await inkOf(tester, _stillPainter(Icons.menu));
+          expect(ink.differenceFrom(menu), 0);
+        }
+        // And it is none the worse for it.
+        await tester.pumpWidget(hero(Icons.close));
+        await tester.pumpAndSettle();
+        expect(settled, 2);
+      },
+    );
+
+    testWidgets('a first icon that cannot be had holds nobody up either', (
+      tester,
+    ) async {
+      Gate().open('slow broken');
+      await tester.pumpWidget(hero('slow broken', intro: const Still()));
+      await tester.pump();
+      await tester.pump();
+      expect(tester.takeException(), isStateError);
+      expect(settled, 1);
+      await tester.pumpWidget(hero(Icons.close));
+      await tester.pumpAndSettle();
+      final ink = await inkOf(tester, painter(tester));
+      final close = await inkOf(tester, _stillPainter(Icons.close));
+      expect(ink.differenceFrom(close), 0);
+      expect(settled, 2);
+    });
+
     testWidgets('settles, morphs on change, and settles again', (tester) async {
       await tester.pumpWidget(hero(Icons.menu));
       expect(settled, 1);
@@ -1794,6 +1837,22 @@ void main() {
       list.removeLast();
       await tester.pumpWidget(sequence(list: list));
       expect(shown(tester), Icons.menu);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('goes on from a first icon that will not load', (tester) async {
+      Gate().open('slow broken');
+      await tester.pumpWidget(
+        sequence(list: const ['slow broken', Icons.menu, Icons.heart]),
+      );
+      final seen = await watch(tester, const Duration(milliseconds: 2300));
+      expect(tester.takeException(), isStateError);
+      expect(seen.take(4), [
+        'slow broken',
+        Icons.menu,
+        Icons.heart,
+        Icons.menu,
+      ]);
       await tester.pumpWidget(const SizedBox());
     });
 

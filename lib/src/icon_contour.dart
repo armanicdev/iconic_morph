@@ -22,8 +22,9 @@ class IconContour {
   /// A contour of straight lines through [points].
   ///
   /// [cumLength] is the running length at each point, as [IconContour.cumLength]
-  /// reports it. Icons parsed from SVG build their own contours; this is for
-  /// geometry you generate yourself.
+  /// reports it. Points of a closed contour end with the one they begin with.
+  /// Icons parsed from SVG build their own contours; this is for geometry you
+  /// generate yourself.
   IconContour(List<Offset> points, List<double> cumLength, bool isClosed)
     : _curve = Polybezier.through(points, isClosed: isClosed),
       _sampleStep = 0,

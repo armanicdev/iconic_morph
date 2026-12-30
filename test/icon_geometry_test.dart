@@ -459,6 +459,19 @@ void main() {
       );
     });
 
+    test('markup made up as an app goes does not pile up', () {
+      String gauge(int value) =>
+          '<svg><path stroke="red" d="M0 9h$value"/></svg>';
+      final first = IconGeometry.peek(gauge(1));
+      final kept = IconGeometry.peek(Icons.menu);
+      for (var i = 2; i < 400; i++) {
+        IconGeometry.peek(gauge(i));
+        // Whatever is still being asked for stays.
+        expect(IconGeometry.peek(Icons.menu), same(kept));
+      }
+      expect(IconGeometry.peek(gauge(1)), isNot(same(first)));
+    });
+
     test('an asset is ready once it has loaded', () async {
       serve({'a.svg': Icons.menu});
       expect(IconGeometry.peek('a.svg'), isNull);
@@ -486,6 +499,38 @@ void main() {
       await expectLater(IconGeometry.load('late.svg'), throwsFlutterError);
       files['late.svg'] = Icons.menu;
       expect((await IconGeometry.load('late.svg')).pieces, hasLength(3));
+    });
+
+    test('getting icons ready reports a broken one, and goes on', () async {
+      serve({'a.svg': Icons.menu, 'odd.svg': '<svg><path d="M1 1Lx"/></svg>'});
+      final reported = <FlutterErrorDetails>[];
+      final report = FlutterError.onError;
+      FlutterError.onError = reported.add;
+      addTearDown(() => FlutterError.onError = report);
+      await IconGeometry.precache([
+        'none.svg',
+        'odd.svg',
+        '<svg><path',
+        'a.svg',
+      ]);
+      FlutterError.onError = report;
+      expect(IconGeometry.peek('a.svg'), isNotNull);
+      expect(reported.map((e) => '${e.context}'), [
+        contains('"none.svg"'),
+        contains('"odd.svg"'),
+      ]);
+    });
+
+    test('icons can come from a bundle of your own, a manifest too', () async {
+      addTearDown(() => IconGeometry.bundle = rootBundle);
+      IconGeometry.bundle = _Shelf({
+        'menu': Icons.menu,
+        'all.json': '{"line":{"vb":24,"fill":false,"d":["M4 12h16"]}}',
+      });
+      expect((await IconGeometry.load('menu')).pieces, hasLength(3));
+      IconGeometry.useManifest('all.json');
+      expect((await IconGeometry.load('line')).pieces, hasLength(1));
+      await expectLater(IconGeometry.load('none'), throwsA(isA<StateError>()));
     });
 
     test('markup that cannot be read fails the load, and does not throw', () {
@@ -608,4 +653,17 @@ class _Draw extends CustomPainter {
 
   @override
   bool shouldRepaint(_Draw old) => true;
+}
+
+/// A bundle that has [files] and nothing else.
+class _Shelf extends CachingAssetBundle {
+  _Shelf(this.files);
+  final Map<String, String> files;
+
+  @override
+  Future<ByteData> load(String key) async {
+    final file = files[key];
+    if (file == null) throw StateError('no $key on the shelf');
+    return ByteData.sublistView(utf8.encode(file));
+  }
 }

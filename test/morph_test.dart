@@ -393,6 +393,36 @@ void main() {
       expect(plan.copyWith(headLead: 3).flightBow, 0.3);
     });
 
+    test('the engine improves on a flight until you set its numbers', () {
+      const plan = IconMorphPlan(heroAnchor: Offset(12, 16));
+      expect(plan.flightContained, isTrue);
+      expect(plan.copyWith(flightContained: false).flightContained, isFalse);
+      for (final own in [
+        plan.copyWith(flightLaunch: 1),
+        plan.copyWith(flightLand: 1),
+        plan.copyWith(flightBow: 0.4),
+        plan.copyWith(flightBias: 0.4),
+        plan.copyWith(flightRunway: 1),
+      ]) {
+        expect(own.flightContained, isFalse);
+        expect(own.copyWith(flightContained: true).flightContained, isTrue);
+      }
+      // Which side a flight swings out to is up to you, then.
+      double swing(double bow) {
+        final g = MorphGeometry.build(
+          icons['menu']!,
+          icons['heart']!,
+          IconMorphPlan(flightBow: bow, sourceIndex: 0, heroTargetIndex: 0),
+        );
+        final from = g.pointAt(g.lSrc), way = g.pointAt(g.sEntry) - from;
+        final mid = g.pointAt((g.lSrc + g.sEntry) / 2) - from;
+        return (way.dx * mid.dy - way.dy * mid.dx) / way.distanceSquared;
+      }
+
+      expect(swing(0.6) - swing(0), greaterThan(0.1));
+      expect(swing(-0.6) - swing(0), lessThan(-0.1));
+    });
+
     test('every setting counts when plans are compared, and copies', () {
       const plan = IconMorphPlan();
       final all = <IconMorphPlan>{

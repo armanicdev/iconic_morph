@@ -140,7 +140,8 @@ class IconicMorph extends StatefulWidget {
   /// to [from].
   ///
   /// Changing this on a morph that is already on screen turns it round from
-  /// wherever it is. For an icon that stands for a state, see
+  /// wherever it is. One that is only waiting for [controller] shows the icon it
+  /// would now set off from. For an icon that stands for a state, see
   /// [IconicMorph.toggle].
   final bool reverse;
 
@@ -252,7 +253,7 @@ class _IconicMorphState extends State<IconicMorph>
       _geometry = MorphGeometry.build(icons[0], icons[1], _plan);
     } on ArgumentError catch (error, stack) {
       _geometry = null;
-      IconRequests.reportIcons(<String>[widget.from, widget.to], error, stack);
+      reportBrokenIcons(<String>[widget.from, widget.to], error, stack);
     }
   }
 

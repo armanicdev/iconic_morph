@@ -43,9 +43,10 @@ What the two have in common holds still, and the rest bends across. Tap again ha
 way and it turns round in mid-air. Colour and size come from the button, as they
 would for an `Icon`.
 
-Everywhere an icon is asked for you can give the path of an SVG asset or SVG
-markup itself. Three icons come with the package (`MorphIcons`), so you can try it
-before you have any of your own.
+Everywhere an icon is asked for you can give the path of an SVG asset, listed under
+`flutter: assets:` in your `pubspec.yaml` like any other, or SVG markup itself. Three
+icons come with the package (`MorphIcons`), so you can try it before you have any of
+your own.
 
 ## Which one do I want?
 
@@ -148,7 +149,11 @@ its parts have. Masks, clip paths, dashes, text and images are ignored.
 it is shown. To have assets ready the first time too:
 
 ```dart
-await IconGeometry.precache(['assets/icons/menu.svg', 'assets/icons/close.svg']);
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await IconGeometry.precache(['assets/icons/menu.svg', 'assets/icons/close.svg']);
+  runApp(const MyApp());
+}
 ```
 
 **Baking.** In an app with many icons you can read them all once, at build time,
@@ -158,6 +163,9 @@ and ship one small file in place of the SVGs:
 dart run iconic_morph:bake assets/icons assets/icons.json
 ```
 
+List `assets/icons.json` in your `pubspec.yaml` where the folder of SVGs was, and
+point the app to it:
+
 ```dart
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -166,8 +174,14 @@ void main() {
 }
 ```
 
-The names you give your widgets stay the same. If your icons live somewhere else
-altogether, set `IconGeometry.resolver`.
+The names you give your widgets stay the same.
+
+**From elsewhere.** SVGs can come from any `AssetBundle`. Flutter has one for the
+network, though not for the web:
+
+```dart
+IconGeometry.bundle = NetworkAssetBundle(Uri.parse('https://example.com/icons/'));
+```
 
 ## Feel
 

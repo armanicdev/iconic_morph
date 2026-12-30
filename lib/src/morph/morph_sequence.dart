@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import '../icon_animation_profile.dart';
 import '../icon_canvas.dart';
 import '../icon_effect.dart';
+import '../icon_geometry.dart';
 import '../playback.dart';
 import 'morph_hero.dart';
 import 'morph_plan.dart';
@@ -142,6 +143,17 @@ class _IconicMorphSequenceState extends State<IconicMorphSequence>
   void _onSettled() {
     _resting = true;
     _schedule();
+    // The hero comes to rest for want of an icon, too. It has said so already;
+    // what matters here is not to come back to it.
+    final icon = _icons[_index];
+    unawaited(
+      IconGeometry.load(icon).then<void>(
+        (_) {},
+        onError: (Object _) {
+          _broken.add(icon);
+        },
+      ),
+    );
   }
 
   void _hold() {

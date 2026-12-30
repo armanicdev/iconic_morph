@@ -94,6 +94,10 @@ class IconicMorphHero extends StatefulWidget {
   /// Called each time the hero comes to rest on [icon]: after its first
   /// appearance, and after each morph. Not for an icon it only passed through.
   /// Under reduced motion it is called when the motion would have ended.
+  ///
+  /// An icon that cannot be loaded or read leaves the hero on the one it has. It
+  /// is reported, and this is called all the same, so that a flow which waits for
+  /// it goes on.
   final VoidCallback? onSettled;
 
   /// Played on the resting icon when [actionController] says so, without
@@ -248,9 +252,17 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
       _perform(intro, _Phase.intro, then: () => _rest(signal: true));
     }
 
-    final ready = requestIcons(<String>[icon], (loaded) => show(loaded.single));
+    final ready = requestIcons(
+      <String>[icon],
+      (loaded) => show(loaded.single),
+      whenBroken: _stay,
+    );
     if (ready != null) show(ready.single);
   }
+
+  /// The icon asked for cannot be had. There is nothing more to come, and nobody
+  /// is to wait for it in vain.
+  void _stay() => _signal(Duration.zero);
 
   @override
   void didUpdateWidget(IconicMorphHero old) {
@@ -306,10 +318,12 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
       _skipped = Timer(after, tell);
       return;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      // Told after the frame, so the listener is free to rebuild its parent.
-      if (mounted) tell();
-    });
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        // Told after the frame, so the listener is free to rebuild its parent.
+        if (mounted) tell();
+      })
+      ..ensureVisualUpdate(); // which there may be no other reason for
   }
 
   /// Plays [effect] once on the icon shown, and [then] whatever follows.
@@ -369,9 +383,11 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
     if (icon == _shown) {
       dropRequest(); // changed back before it had left
     } else {
-      final ready = requestIcons(<String>[
-        icon,
-      ], (loaded) => _goTo(icon, loaded.single));
+      final ready = requestIcons(
+        <String>[icon],
+        (loaded) => _goTo(icon, loaded.single),
+        whenBroken: _stay,
+      );
       if (ready != null) return _goTo(icon, ready.single);
     }
     // The icon on screen carries on as it was until the next one is ready.
@@ -396,7 +412,7 @@ class _IconicMorphHeroState extends State<IconicMorphHero>
               ? MorphGeometry.build(geometry, here, plan)
               : MorphGeometry.build(here, geometry, plan);
     } on ArgumentError catch (error, stack) {
-      IconRequests.reportIcons(<String>[_shown, icon], error, stack);
+      reportBrokenIcons(<String>[_shown, icon], error, stack);
       return appear();
     }
     final trip = _Trip(icon, geometry, route, plan, back: back);

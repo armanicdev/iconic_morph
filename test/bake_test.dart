@@ -56,6 +56,21 @@ void main() {
     expect(manifest().keys.first, 'menu.svg');
   });
 
+  test('says what a key looks like, and leaves out where it was run', () {
+    final here = Directory.current;
+    addTearDown(() => Directory.current = here);
+    Directory.current = folder;
+    for (final icons in ['icons', './icons', '././icons/', './/icons']) {
+      final (code, out, _) = run([icons, 'out/icons.json']);
+      expect(code, 0);
+      expect(out, contains('such as "icons/menu.svg"'), reason: icons);
+      expect(manifest().keys.first, 'icons/menu.svg', reason: icons);
+    }
+    Directory.current = Directory('icons');
+    run(['.', '../out/icons.json']);
+    expect(manifest().keys.first, 'menu.svg');
+  });
+
   test('what is baked is what would have been parsed', () {
     run(['${folder.path}/icons', '${folder.path}/out/icons.json', '--prefix=']);
     final live = SvgIcon.parse(Icons.duotone);

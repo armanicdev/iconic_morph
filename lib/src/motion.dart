@@ -64,7 +64,10 @@ abstract final class IconMotion {
   /// where a motion ends instead of playing it.
   ///
   /// Read it in `didChangeDependencies` or `build`, not in a listener or after an
-  /// await, where the widget may have left the tree.
+  /// await, where the widget may have left the tree. Reading it does not make a
+  /// widget rebuild when Reduce Motion is switched on an iPhone or iPad. Those
+  /// here notice by themselves. One of yours can look again when a
+  /// [WidgetsBindingObserver] is told `didChangeAccessibilityFeatures`.
   static bool reduced(BuildContext context) =>
       (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
       // What iOS calls Reduce Motion is a flag of its own, and the one above

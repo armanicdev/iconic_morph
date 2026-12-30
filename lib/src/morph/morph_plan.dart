@@ -70,7 +70,7 @@ class IconMorphPlan {
     this.flightBow = -0.40,
     this.flightBias = 0.5,
     this.flightRunway = 2.0,
-    this.flightContained = true,
+    bool? flightContained,
     this.headLead = 2.2,
     this.headFade = 0.45,
     this.flipStart = 0.55,
@@ -85,7 +85,8 @@ class IconMorphPlan {
     this.exit = MorphExit.trim,
     this.flipSource = false,
     this.flipTarget = false,
-  }) : assert(
+  }) : _contained = flightContained,
+       assert(
          headLead >= 1,
          'headLead must be at least 1, or the tail would overtake the head',
        ),
@@ -111,7 +112,11 @@ class IconMorphPlan {
   final int? heroTargetIndex;
 
   /// Picks the line that travels: the piece of the first icon whose balance
-  /// point is nearest here. The default is the lower edge of the icon.
+  /// point is nearest here.
+  ///
+  /// The default is the lower edge of the icon. It counts once the plan names the
+  /// line to land on, or flips one. A plan that says nothing of either leaves the
+  /// choice to the engine; see [choosesHeroes].
   final Offset? sourceAnchor;
 
   /// Picks the line that travels by its place in the first icon's pieces. Wins
@@ -139,12 +144,22 @@ class IconMorphPlan {
   /// viewBox units. Never more than 45% of the distance.
   final double flightRunway;
 
-  /// Whether the engine may choose a gentler flight than the one described here
-  /// when that one would leave the icon's box or tie itself in a knot, as a
-  /// generous launch does between two lines that lie close together.
+  /// Whether the engine may fly more gently than the numbers above say, or bow
+  /// to the other side, where they would take the line out of the icon's box or
+  /// tie it in a knot, as a generous launch does between two lines that lie close
+  /// together.
   ///
-  /// Turn it off to fly exactly these numbers.
-  final bool flightContained;
+  /// Unless you say, it may as long as all of those numbers are the defaults.
+  /// Once you have set one, they are taken at their word.
+  bool get flightContained =>
+      _contained ??
+      (flightLaunch == _usual.flightLaunch &&
+          flightLand == _usual.flightLand &&
+          flightBow == _usual.flightBow &&
+          flightBias == _usual.flightBias &&
+          flightRunway == _usual.flightRunway);
+  final bool? _contained;
+  static const IconMorphPlan _usual = IconMorphPlan();
 
   /// How far ahead of the tail the head runs, at least 1. At 1 the line slides
   /// along at its own length; higher stretches it out over the flight.
@@ -159,20 +174,19 @@ class IconMorphPlan {
   /// arrive.
   final double flipStart;
 
-  /// Delay from one arriving piece to the next. It shrinks to fit an icon of
-  /// many pieces.
+  /// Delay from one arriving piece to the next, as a share of the timeline. It
+  /// shrinks to fit an icon of many pieces.
   final double flipStagger;
 
   /// The point in a leaving piece's exit at which its line starts to thin.
   /// Has no effect unless [taperFloor] is below 1.
   final double exitTaper;
 
-  /// The point on the timeline measured back from which a leaving piece
-  /// dissolves: at 0.75 the dissolve lasts the remaining quarter, about 160 ms.
-  /// 1 turns it off.
+  /// How long a leaving piece takes to dissolve, counted from 1 down: 0.75 gives
+  /// it a quarter of the timeline, about 160 ms, and 1 no time at all.
   ///
-  /// It always ends just before the piece would be too short to read as a line,
-  /// so there is never a last dot left to blink out.
+  /// It is always gone just before it would be too short to read as a line, so
+  /// there is never a last dot left to blink out.
   final double exitFade;
 
   /// The share of its own draw an arriving piece takes to fade in. 0 turns it
@@ -222,11 +236,14 @@ class IconMorphPlan {
   /// The default [sourceAnchor]: the lower edge of the icon.
   static const Offset kSourceAnchor = Offset(12, 20);
 
-  /// The place in [targets] of the line to land on.
+  /// The place in [targets] of the line this plan names to land on. While it
+  /// [choosesHeroes], that is not the one a morph takes, which is
+  /// `MorphGeometry.targetHero`.
   int resolveHeroTarget(List<IconContour> targets) =>
       _pick(targets, heroAnchor, heroTargetIndex);
 
-  /// The place in [sources] of the line that travels.
+  /// The place in [sources] of the line this plan names to travel. While it
+  /// [choosesHeroes], see `MorphGeometry.sourceHero` in the same way.
   int resolveSource(List<IconContour> sources) =>
       _pick(sources, sourceAnchor, sourceIndex);
 
@@ -272,7 +289,7 @@ class IconMorphPlan {
     flightBow: flightBow ?? this.flightBow,
     flightBias: flightBias ?? this.flightBias,
     flightRunway: flightRunway ?? this.flightRunway,
-    flightContained: flightContained ?? this.flightContained,
+    flightContained: flightContained ?? _contained,
     headLead: headLead ?? this.headLead,
     headFade: headFade ?? this.headFade,
     flipStart: flipStart ?? this.flipStart,
@@ -305,7 +322,7 @@ class IconMorphPlan {
           other.flightBow == flightBow &&
           other.flightBias == flightBias &&
           other.flightRunway == flightRunway &&
-          other.flightContained == flightContained &&
+          other._contained == _contained &&
           other.headLead == headLead &&
           other.headFade == headFade &&
           other.flipStart == flipStart &&
@@ -336,7 +353,7 @@ class IconMorphPlan {
     flightBow,
     flightBias,
     flightRunway,
-    flightContained,
+    _contained,
     headLead,
     headFade,
     flipStart,

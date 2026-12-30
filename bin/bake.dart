@@ -19,7 +19,7 @@ Usage:
                   to match the icon names you give the widgets
   -h, --help      show this
 
-Then, at startup:
+Then list <out.json> under "flutter: assets:" in pubspec.yaml, and at startup:
   IconGeometry.useManifest('<out.json>');
 ''';
 
@@ -67,7 +67,10 @@ int bake(List<String> args, {StringSink? out, StringSink? err}) {
 
   String slashed(String path) => path.replaceAll(r'\', '/');
   final root = slashed(folder.path).replaceFirst(RegExp(r'/+$'), '');
-  var base = slashed(prefix ?? root);
+  // However the folder was typed, a widget asks for assets/icons/a.svg.
+  var base = slashed(
+    prefix ?? root.replaceFirst(RegExp(r'^\.(/+\.)*(/+|$)'), ''),
+  );
   if (base.isNotEmpty && !base.endsWith('/')) base = '$base/';
 
   final files =
@@ -81,6 +84,7 @@ int bake(List<String> args, {StringSink? out, StringSink? err}) {
   // One icon to a line: compact enough to ship, and a change to one icon is a
   // change to one line.
   final lines = <String>[];
+  String? first;
   var broken = 0;
   for (final file in files) {
     final name = slashed(file.path).substring(root.length + 1);
@@ -92,9 +96,9 @@ int bake(List<String> args, {StringSink? out, StringSink? err}) {
       if (icon.shapes.isEmpty) {
         err.writeln('bake: $name draws nothing');
       }
-      lines.add(
-        '${json.encode('$base$name')}:${json.encode(icon.toManifest())}',
-      );
+      final key = json.encode('$base$name');
+      first ??= key;
+      lines.add('$key:${json.encode(icon.toManifest())}');
     } on FormatException catch (e) {
       err.writeln('bake: $name: $e');
       broken++;
@@ -113,7 +117,10 @@ int bake(List<String> args, {StringSink? out, StringSink? err}) {
   final target = File(positional[1]);
   target.parent.createSync(recursive: true);
   target.writeAsStringSync('{\n${lines.join(',\n')}\n}\n');
-  out.writeln('bake: ${lines.length} icons → ${target.path}');
+  out.writeln(
+    'bake: ${lines.length} icons → ${target.path}'
+    '${first == null ? '' : ', such as $first'}',
+  );
   return 0;
 }
 

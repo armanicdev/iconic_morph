@@ -95,8 +95,8 @@ class IconGeometry {
   final bool isFill;
 
   /// The stroke width the SVG was drawn with, on the box of [viewBox]. Where it
-  /// names a stroke but no width that is 1, as SVG has it, and where it names
-  /// neither it is 2.
+  /// names a stroke but no width, that is 1 unit of the SVG's own box, as SVG has
+  /// it, and where it names neither it is 2 on this one.
   final double strokeWidth;
 
   /// How the SVG ends its lines.
@@ -192,6 +192,13 @@ class IconGeometry {
   static final Map<(String, double), Future<IconGeometry>> _loading =
       <(String, double), Future<IconGeometry>>{};
 
+  /// Icons read from markup, the one asked for last at the end. An app has only
+  /// so many assets, but markup may be made up as it goes, a gauge for every
+  /// value, say. So only the latest are kept, and any other is read again.
+  static final Map<(String, double), IconGeometry> _markup =
+      <(String, double), IconGeometry>{};
+  static const int _mostMarkup = 256;
+
   static IconGeometryResolver? _resolver;
   static Future<Map<String, Object?>>? _manifest;
   static String? _manifestAsset;
@@ -201,12 +208,22 @@ class IconGeometry {
   /// changing where icons come from.
   static void evict() {
     _cache.clear();
+    _markup.clear();
     _loading.clear();
     _manifest = null;
   }
 
-  /// Supplies icons from your own store instead of the asset bundle. Set it
-  /// once at startup, before any icon paints.
+  /// Where every SVG that an icon names is read from, and a manifest as well: the
+  /// app's own assets, unless you set it to something else. Do so once at startup,
+  /// before any icon paints.
+  ///
+  /// ```dart
+  /// IconGeometry.bundle = NetworkAssetBundle(Uri.parse('https://example.com/'));
+  /// ```
+  static AssetBundle bundle = rootBundle;
+
+  /// Supplies the paths of an icon from a store of your own. Set it once at
+  /// startup, before any icon paints.
   ///
   /// ```dart
   /// IconGeometry.resolver = (icon) async {
@@ -215,6 +232,10 @@ class IconGeometry {
   ///   return (viewBox: e.viewBox, isFill: e.isFill, pathData: e.paths);
   /// };
   /// ```
+  ///
+  /// Paths are all it can supply. Their lines are drawn 2 wide with round ends,
+  /// whatever the SVG said of them, and at full opacity. If what you have is
+  /// SVGs, set [bundle] instead.
   static IconGeometryResolver? get resolver => _resolver;
 
   static set resolver(IconGeometryResolver? value) {
@@ -245,14 +266,15 @@ class IconGeometry {
 
   /// The icon if it is ready now, else null.
   ///
-  /// SVG markup is always ready: it is parsed on the spot and remembered. An
-  /// asset is ready once [load] has finished with it, which is why a widget
-  /// shows on its first frame every time after the first.
+  /// SVG markup is always ready: it is parsed on the spot, and the latest few
+  /// hundred are remembered. An asset is ready once [load] has finished with it,
+  /// which is why a widget shows on its first frame every time after the first.
   static IconGeometry? peek(String icon, {double sampleStep = 0.6}) {
     final key = (icon, sampleStep);
-    final hit = _cache[key];
-    if (hit != null || !isMarkup(icon)) return hit;
-    return _cache[key] = parse(icon, sampleStep: sampleStep);
+    if (!isMarkup(icon)) return _cache[key];
+    final geometry = _markup.remove(key) ?? parse(icon, sampleStep: sampleStep);
+    if (_markup.length >= _mostMarkup) _markup.remove(_markup.keys.first);
+    return _markup[key] = geometry;
   }
 
   /// Loads, parses and caches an icon.
@@ -295,8 +317,19 @@ class IconGeometry {
   /// ```dart
   /// await IconGeometry.precache([MorphIcons.user, 'assets/icons/menu.svg']);
   /// ```
+  ///
+  /// One that cannot be loaded or read is reported the way a missing image is,
+  /// and does not keep the others, or the app, waiting.
   static Future<void> precache(Iterable<String> icons) =>
-      Future.wait(<Future<IconGeometry>>[for (final i in icons) load(i)]);
+      Future.wait(<Future<void>>[
+        for (final icon in icons)
+          load(icon).then<void>(
+            (_) {},
+            onError: (Object error, StackTrace stack) {
+              reportBrokenIcons(<String>[icon], error, stack);
+            },
+          ),
+      ]);
 
   static Future<IconGeometry> _read(String icon, double sampleStep) async {
     final resolve = _resolver;
@@ -335,14 +368,12 @@ class IconGeometry {
     }
     // The geometry is what gets remembered. Letting the bundle keep the text as
     // well would hold every SVG in memory twice, and hold on to a failure.
-    final svg = await rootBundle.loadString(icon, cache: false);
+    final svg = await bundle.loadString(icon, cache: false);
     return parse(svg, sampleStep: sampleStep);
   }
 
   static Future<Map<String, Object?>> _readManifest(String asset) async {
-    final decoded = json.decode(
-      await rootBundle.loadString(asset, cache: false),
-    );
+    final decoded = json.decode(await bundle.loadString(asset, cache: false));
     if (decoded is Map<String, Object?>) return decoded;
     throw FormatException('Not an icon manifest: $asset');
   }
@@ -584,6 +615,25 @@ final class _Shape {
 
 /// Whether [icon] is SVG markup, rather than the name of something to load.
 bool isMarkup(String icon) => icon.contains('<');
+
+/// Says what went wrong with [icons], the way Flutter says it of an image.
+void reportBrokenIcons(List<String> icons, Object error, StackTrace stack) {
+  String name(String icon) {
+    final line = icon.trim().replaceAll(RegExp(r'\s+'), ' ');
+    return line.length > 80 ? '${line.substring(0, 80)}…' : line;
+  }
+
+  FlutterError.reportError(
+    FlutterErrorDetails(
+      exception: error,
+      stack: stack,
+      library: 'iconic_morph',
+      context: ErrorDescription(
+        'while loading ${icons.map((i) => '"${name(i)}"').join(' and ')}',
+      ),
+    ),
+  );
+}
 
 /// The workings of an icon, for the rest of the package. Not exported.
 extension GeometryInternals on IconGeometry {

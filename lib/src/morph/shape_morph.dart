@@ -76,7 +76,8 @@ class ShapeMorphSpec {
   /// Overlapping the two keeps it one gesture rather than two in a row.
   final double inStart;
 
-  /// Delay from one leaving or arriving part to the next.
+  /// Delay from one leaving or arriving part to the next, as a share of the time
+  /// they all have to do it in.
   final double stagger;
 
   /// The point in a part's exit at which it starts to dissolve.
@@ -297,6 +298,9 @@ class ShapeMorphPair {
 /// A part that is the same in both icons but for gaps in one of them, such as
 /// an outline interrupted to let a slash through. It stays where it is while
 /// the gaps open or close.
+///
+/// It is not among the pairs, so a painter of your own has to draw it as well:
+/// [whole] as long as the gaps are closed, and [parts] once they are open.
 class ShapeMorphGap {
   ShapeMorphGap._(this.whole, this.parts, this._line, {required this.opens});
 
@@ -815,7 +819,8 @@ class IconicShapeMorph extends StatefulWidget {
   /// Whether to play the morph backwards, from [to] to [from].
   ///
   /// Changing this on a morph that is already on screen turns it round from
-  /// wherever it is. For an icon that stands for a state, see
+  /// wherever it is. One that is only waiting for [controller] shows the icon it
+  /// would now set off from. For an icon that stands for a state, see
   /// [IconicShapeMorph.toggle].
   final bool reverse;
 

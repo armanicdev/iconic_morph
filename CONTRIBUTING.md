@@ -45,8 +45,6 @@ What moves it:
 
 ## Checks
 
-These are the ones CI runs, on the oldest Flutter supported and on the newest:
-
 ```bash
 dart format .
 ```
@@ -58,6 +56,15 @@ flutter analyze
 ```bash
 flutter test
 ```
+
+```bash
+cd example && flutter test
+```
+
+CI runs these on the oldest Flutter supported and on the newest, but for the
+formatting, which changes from one to the next and goes by the newest. It also
+insists on full marks from [pana](https://pub.dev/packages/pana), which is what
+pub.dev scores a package with.
 
 `example/tool/benchmark.dart` says what a frame costs, and `example/tool/media.dart`
 films the README's pictures again. Both explain themselves at the top.
@@ -71,4 +78,5 @@ films the README's pictures again. Both explain themselves at the top.
 
 The tag is tested, published to pub.dev and made into a GitHub release. What
 pub.dev needs to be told once, before the first time, is at the top of
-[`publish.yml`](.github/workflows/publish.yml).
+[`publish.yml`](.github/workflows/publish.yml). Should publishing fail for want of
+it, tell pub.dev and run the failed jobs again.
