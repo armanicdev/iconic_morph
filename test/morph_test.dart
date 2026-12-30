@@ -150,6 +150,26 @@ void main() {
       }
     });
 
+    test('folds over where it has no room to turn, and ties no knot', () {
+      // The ends of a menu's bar and of a cross all but touch, and the line has
+      // to turn right round between them.
+      for (final (from, to) in [('menu', 'close'), ('close', 'menu')]) {
+        final g = MorphGeometry.build(
+          icons[from]!,
+          icons[to]!,
+          const IconMorphPlan(),
+        );
+        // How much of the way is spent turning within the width of a stroke.
+        const step = 0.02;
+        var tied = 0.0;
+        for (var s = g.lSrc; s < g.sEntry; s += step) {
+          final a = g.tangentAt(s), b = g.tangentAt(s + step);
+          if ((b - a).distance > step) tied += step;
+        }
+        expect(tied, lessThan(0.6), reason: '$from to $to');
+      }
+    });
+
     test('the flight leaves and lands without a corner', () {
       // The joints between the lines and the flight are where a corner would be.
       for (final (a, b) in const [

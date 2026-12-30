@@ -457,8 +457,10 @@ final class _Flight {
     required double bow,
     required double bias,
     required double runway,
+    double? strain,
   }) : gap = (to - from).distance,
-       bias = bias.clamp(0.05, 0.95) {
+       bias = bias.clamp(0.05, 0.95),
+       _strain = strain {
     final r = runway.clamp(0.0, gap * 0.45);
     p = from + heading * r;
     q = to - arriving * r;
@@ -479,6 +481,7 @@ final class _Flight {
   /// between lines that lie close, or near an edge, the very same numbers tie
   /// the path in a knot or throw it out of the picture, over whatever sits next
   /// to the icon. So gentler launches are tried too, and bows to the other side.
+  /// Where not even those leave room to turn, the line folds over instead.
   factory _Flight.between(
     Offset from,
     Offset heading,
@@ -486,7 +489,7 @@ final class _Flight {
     Offset arriving,
     IconMorphPlan plan,
   ) {
-    _Flight fly(double k, double side) => _Flight(
+    _Flight fly(double k, double side, {double? strain}) => _Flight(
       from,
       heading,
       to,
@@ -496,6 +499,7 @@ final class _Flight {
       bow: plan.flightBow * k * side,
       bias: plan.flightBias,
       runway: plan.flightRunway * k,
+      strain: strain,
     );
 
     var best = fly(1, 1);
@@ -507,7 +511,8 @@ final class _Flight {
         if (other.strain + 0.25 * (2 - k) < best.strain) best = other;
       }
     }
-    return best;
+    // It says no more for or against these two lines than the knot did.
+    return best._isKnot ? fly(0.1, 0, strain: best.strain) : best;
   }
 
   final Offset from, heading, to, arriving;
@@ -544,7 +549,12 @@ final class _Flight {
 
   /// How hard the flight is to look at: how far it strays outside the icon, and
   /// how much of it bends too tightly for the line to be seen turning.
-  late final double strain = _judge();
+  late final double strain = _strain ?? _judge();
+  final double? _strain;
+
+  /// Whether the line turns back within its own width, and so touches itself and
+  /// comes out as a blob. Known once [strain] is.
+  bool _isKnot = false;
 
   static const int _looks = 24;
 
@@ -565,6 +575,7 @@ final class _Flight {
     if (isPointless) return 0;
     const edge = 1.0; // half a stroke, so the line itself stays inside
     const tightest = 1.8; // the least radius that still reads as a curve
+    const touching = 1.0; // that at which the inside of a stroke closes up
     const box = IconGeometry.grid - edge;
     // Lines that already run outside are not the flight's fault.
     final left = math.min(edge, math.min(from.dx, to.dx));
@@ -575,7 +586,7 @@ final class _Flight {
     final ax = v0.dx, ay = v0.dy, bx = v1.dx, by = v1.dy;
     final hx = hump.dx, hy = hump.dy;
 
-    var bends = 0.0, strays = 0.0;
+    var bends = 0.0, strays = 0.0, tied = 0.0, tiedAlong = 0.0;
     var x0 = from.dx, y0 = from.dy, wx = heading.dx, wy = heading.dy;
     for (var i = 0; i <= _looks; i++) {
       final e = _basis[4 * i], f = _basis[4 * i + 1];
@@ -595,6 +606,10 @@ final class _Flight {
       final cos = wx * nx + wy * ny, sin = (wx * ny - wy * nx).abs();
       final turn = cos > 0 ? sin * (1 + 0.17 * sin * sin) : 3 - sin;
       if (turn > d / tightest) bends += turn - d / tightest;
+      if (turn > d / touching) {
+        tied += turn;
+        tiedAlong += d;
+      }
       final out =
           math.max(0.0, left - x) +
           math.max(0.0, x - right) +
@@ -606,6 +621,8 @@ final class _Flight {
       wx = nx;
       wy = ny;
     }
+    // A corner is no knot. The whole of its turn is in one spot.
+    _isKnot = tied > 1.4 && tiedAlong > 0.3;
     return 3 * bends + 6 * strays;
   }
 
